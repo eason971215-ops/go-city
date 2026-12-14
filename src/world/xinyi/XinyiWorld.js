@@ -78,8 +78,9 @@ export async function buildXinyiWorld(world, report) {
   const tower = findTaipei101(map);
   world.textures.street = createStreetTextures(seed + 21, world.anisotropy);
   const streetscape = new Streetscape({ textures: world.textures, surface: roads.surface, collision: world.collision, seed: seed + 17 });
-  const buildings = buildOsmBuildings(map, { textures: world.textures, heightAt, collision: world.collision, seed: seed + 13, exclude: tower?.exclude, streetscape });
+  const buildings = buildOsmBuildings(map, { textures: world.textures, heightAt, collision: world.collision, seed: seed + 13, exclude: tower?.exclude, streetscape, footprints });
   world.windowMaterials = buildings.userData.windowMaterials;
+  world.buildingDetails = buildings.userData.details ?? null; // [建築細節] 玩家附近的公寓：立體的鐵窗、陽台、冷氣
   world.root.add(buildings);
   streetscape.busStops(graph, map.points.busStops, heightAt);
   const street = streetscape.build();

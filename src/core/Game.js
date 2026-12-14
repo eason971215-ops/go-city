@@ -545,6 +545,7 @@ export class Game {
     this.save.update(dt); // 有變動時幾秒內自動存檔
 
     this._updateCamera(dt);
+    if (!this.interiors.active) this.world.buildingDetails?.update(this.camera, this.quality.level); // [建築細節] 玩家附近的公寓：立體的鐵窗、陽台、冷氣（走遠了拆掉）
     this._updateCockpit(dt);
     this.playerCar.update(dt); // [V12 超跑] 發動／熄火、儀表、車燈、引擎聲（要在 _updateAudio 之前）
     this._updateCharacter(this.playing ? dt : 0);

@@ -5,6 +5,7 @@ import { createRandom } from '../../utils/random.js';
 import { clamp } from '../../utils/math.js';
 import { FACADE_LAYOUT } from '../textures.js';
 import { ARCADE_DEPTH, ARCADE_HEIGHT } from './Streetscape.js';
+import { BuildingDetails } from './BuildingDetails.js'; // [建築細節] 公寓外牆立體的鐵窗、陽台、冷氣
 
 const REGION = 480; // 分區大小（公尺）
 const WALL_THICKNESS = 0.6; // 碰撞用的牆厚
@@ -46,8 +47,10 @@ function parseColour(text) {
  * 外牆依用途選擇貼圖（公寓、辦公大樓、玻璃帷幕、磚牆），屋頂是平頂。
  * 每一面外牆登記成一個斜的碰撞方塊（人和車都撞得到）。
  */
-export function buildOsmBuildings(map, { textures, heightAt, collision, seed, exclude = null, streetscape = null }) {
+export function buildOsmBuildings(map, { textures, heightAt, collision, seed, exclude = null, streetscape = null, footprints = null }) {
   const rand = createRandom(seed);
+  const cells = textures.facades.apartment?.cells;
+  const details = cells ? new BuildingDetails({ cells, footprints }) : null; // [建築細節]
   const regions = new Map();
   const region = (x, z) => {
     const key = `${Math.floor(x / REGION)},${Math.floor(z / REGION)}`;
@@ -108,7 +111,9 @@ export function buildOsmBuildings(map, { textures, heightAt, collision, seed, ex
     const v0 = (y0 - ground) / metersV;
     const v1 = (y1 - ground) / metersV;
     wallCount += addWalls(walls, ring, y0, y1, u, v0, v1, metersU, color, false, kinds, ground, metersV);
-    if (kinds) streetscape.decorate(ring, kinds, ground, y1);
+    const signs = kinds ? streetscape.decorate(ring, kinds, ground, y1) : null;
+    // [建築細節] 公寓：登記外牆（玩家走近時才做出立體的鐵窗、陽台、冷氣）
+    if (details && style === 'apartment' && b.minH < 0.5) details.add(ring, { col0: Math.round(u * FACADE_LAYOUT.columns), floor, ground, top: y1, color, kinds, signs });
     if (streetscape && style === 'apartment' && !b.part && b.h >= 8 && b.h <= 45 && b.holes.length === 0) streetscape.roof(ring, y1);
     for (const hole of b.holes) wallCount += addWalls(walls, hole, y0, y1, u, v0, v1, metersU, color, true);
 
@@ -147,6 +152,11 @@ export function buildOsmBuildings(map, { textures, heightAt, collision, seed, ex
     if (!r.roofs.isEmpty) group.add(staticMesh(r.roofs.build(), roofMaterial, { cast: true, receive: true, name: `Roofs ${key}` }));
   }
   group.userData.wallCount = wallCount;
+  if (details && details.stats.walls > 0) {
+    details.material = material('apartment'); // 和公寓外牆同一個材質（晚上窗戶的燈一起亮）
+    group.add(details.group);
+    group.userData.details = details;
+  }
   return group;
 }
 

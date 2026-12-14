@@ -10,6 +10,7 @@ import { createRandom } from '../utils/random.js';
 export const FACADE_LAYOUT = { columns: 8, rows: 8, bayWidth: 3, floorHeight: 3.5 };
 
 const CELL = 64; // 每個窗格在貼圖上的像素
+export const FACADE_CELL = CELL; // [建築細節]
 const FACADE_SIZE = CELL * FACADE_LAYOUT.columns;
 
 function createCanvas(width, height = width) {
@@ -187,7 +188,8 @@ function drawBrickFacade(color, rough, glow, rand, glowRand) {
  * 台灣公寓外牆：二丁掛磁磚、加裝鐵窗（上面有遮雨棚、裡面放盆栽）、陽台（晾衣服）、窗型冷氣。
  * 底色是淺米色，每棟樓會再乘上自己的顏色（米白、淺灰、粉紅磚、淡綠…）。
  */
-function drawApartmentFacade(color, rough, glow, rand, glowRand) {
+function drawApartmentFacade(color, rough, glow, rand, glowRand, layout) {
+  const cells = (layout.cells = []); // [建築細節] 記下每一格畫了什麼（BuildingDetails 照著做出立體的鐵窗、陽台、冷氣）
   color.fillStyle = '#ddd6ca';
   color.fillRect(0, 0, FACADE_SIZE, FACADE_SIZE);
   // 磁磚縫：橫縫每 3 像素、直縫交錯
@@ -220,6 +222,7 @@ function drawApartmentFacade(color, rough, glow, rand, glowRand) {
       color.fillStyle = 'rgba(90, 82, 72, 0.22)'; // 樓板線
       color.fillRect(x, y + CELL - 3, CELL, 3);
       const kind = rand.next();
+      const cell = (cells[row * FACADE_LAYOUT.columns + col] = { kind: 'grille', ac: null });
       if (kind < 0.5) {
         // 鐵窗：窗戶外面一個凸出的鐵籠，上面有遮雨棚
         const wx = x + 9;
@@ -266,6 +269,7 @@ function drawApartmentFacade(color, rough, glow, rand, glowRand) {
         color.fillRect(wx - 3, wy - 3, ww + 6, 2);
       } else if (kind < 0.74) {
         // 陽台：下半是矮牆，上半是落地窗，常常晾著衣服
+        cell.kind = 'balcony';
         const bx = x + 5;
         const by = y + 8;
         const bw = CELL - 10;
@@ -298,6 +302,8 @@ function drawApartmentFacade(color, rough, glow, rand, glowRand) {
         glow.fillRect(bx - 2, by + 30, bw + 4, CELL - 41);
       } else if (kind < 0.9) {
         // 一般鋁窗加窗型冷氣
+        cell.kind = 'window';
+        cell.ac = { x: CELL - 17, y: 30 };
         const wx = x + 12;
         const wy = y + 14;
         const ww = CELL - 30;
@@ -316,6 +322,7 @@ function drawApartmentFacade(color, rough, glow, rand, glowRand) {
         drawAirConditioner(color, glow, x + CELL - 17, y + 30);
       } else {
         // 小窗（浴室、樓梯間）與冷氣室外機
+        cell.kind = 'small';
         const wx = x + 22;
         const wy = y + 18;
         color.fillStyle = '#a6aaab';
@@ -323,7 +330,10 @@ function drawApartmentFacade(color, rough, glow, rand, glowRand) {
         color.fillStyle = hsl(200, 10, 45);
         color.fillRect(wx, wy, 18, 12);
         paintGlow(glow, glowRand, wx, wy, 18, 12, 0.25, 'warm');
-        if (rand.chance(0.7)) drawAirConditioner(color, glow, x + 8, y + 40);
+        if (rand.chance(0.7)) {
+          drawAirConditioner(color, glow, x + 8, y + 40);
+          cell.ac = { x: 8, y: 40 };
+        }
       }
     }
   }
@@ -429,8 +439,10 @@ export function createTextureSet(seed, anisotropy = 1) {
     const glow = glowCanvas.getContext('2d');
     glow.fillStyle = '#000';
     glow.fillRect(0, 0, FACADE_SIZE, FACADE_SIZE);
-    paint(colorCanvas.getContext('2d'), roughCanvas.getContext('2d'), glow, rand, glowRand);
+    const layout = {};
+    paint(colorCanvas.getContext('2d'), roughCanvas.getContext('2d'), glow, rand, glowRand, layout);
     facades[style] = {
+      cells: layout.cells ?? null, // [建築細節] 貼圖每一格的內容（目前只有公寓有）
       map: toTexture(colorCanvas, { anisotropy }),
       roughnessMap: toTexture(roughCanvas, { srgb: false, anisotropy }),
       emissiveMap: toTexture(glowCanvas, { anisotropy }),

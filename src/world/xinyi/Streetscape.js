@@ -7,7 +7,7 @@ import { CURB } from './OsmRoads.js';
 
 export const ARCADE_HEIGHT = 3.8; // 騎樓高度
 export const ARCADE_DEPTH = 3.4; // 騎樓深度（店面往內退多少）
-const SHOP_TOP = 3.6; // 沒有騎樓時，店面的高度
+export const SHOP_TOP = 3.6; // 沒有騎樓時，店面的高度
 const FLOOR_TOP = CURB + 0.03; // 騎樓地板比人行道高一點點
 const SHOP_WIDTH = 4.2; // 一間店面的寬度
 const COLUMN = 0.6; // 騎樓柱子的粗細
@@ -117,8 +117,12 @@ export class Streetscape {
     return kinds;
   }
 
-  /** 店面、騎樓與招牌（kinds 來自 classify；ground 地面高度、top 屋頂高度） */
+  /**
+   * 店面、騎樓與招牌（kinds 來自 classify；ground 地面高度、top 屋頂高度）。
+   * 回傳直立招牌的位置 [{ i 第幾面牆, s 離牆起點幾公尺, y0, y1 }]（[建築細節] 立體的鐵窗、冷氣要避開）
+   */
   decorate(ring, kinds, ground, top) {
+    const placedSigns = [];
     const n = ring.length / 2;
     const { signs, shops } = this.textures.street;
     const rand = this.rand;
@@ -244,6 +248,7 @@ export class Streetscape {
         const W = rand.range(0.85, 1.15);
         const H = Math.min(room, W * 6 * rand.range(0.8, 1));
         if (H < 2.4) continue;
+        placedSigns.push({ i, s, y0: yb, y1: yb + H });
         const T = 0.3;
         const gap = 0.15;
         const px = ax + tx * s;
@@ -264,6 +269,7 @@ export class Streetscape {
         this.stats.signs++;
       }
     }
+    return placedSigns;
   }
 
   /**
