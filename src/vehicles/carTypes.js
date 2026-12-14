@@ -122,6 +122,7 @@ export const CAR_TYPES = {
   sedan: {
     ...BASE_CAR,
     label: '轎車',
+    sunroof: true, // [汽車細節] 車頂有天窗
     length: 4.62,
     width: 1.8,
     height: 1.45,
@@ -176,6 +177,7 @@ export const CAR_TYPES = {
   suv: {
     ...BASE_CAR,
     label: '休旅車',
+    sunroof: true, // [汽車細節] 車頂有天窗
     length: 4.65,
     width: 1.88,
     height: 1.7,

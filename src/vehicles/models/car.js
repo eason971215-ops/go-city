@@ -11,6 +11,7 @@ import {
   makeStations,
   newParts,
   plate,
+  rectX,
   rectZ,
   roundIn,
   taillight,
@@ -280,13 +281,157 @@ function sideMirrors(profile, parts, zm) {
   const mirrors = [];
   for (const side of [1, -1]) {
     const cx = side * xm;
-    parts.paint.box(cx - 0.1, ym - 0.055, zm - 0.07, cx + 0.1, ym + 0.055, zm + 0.04, COLORS.white);
+    // [汽車細節] 鏡殼：前面圓、後面平（鏡面在後面），外側下緣有一條方向燈
+    mirrorHousing(parts.paint, cx - 0.1, cx + 0.1, ym, zm - 0.07, zm + 0.04, 0.055, COLORS.white);
+    rectZ(parts.trim, cx + side * 0.045, ym - 0.014, 0.09, 0.014, zm - 0.0715, -1, COLORS.amber);
     const x0 = side * (profile.halfW(zm) - 0.02);
     parts.trim.box(Math.min(x0, cx), ym - 0.06, zm - 0.03, Math.max(x0, cx), ym - 0.025, zm + 0.02, COLORS.black);
     rectZ(parts.glass, cx, ym, 0.18, 0.09, zm + 0.042, 1, COLORS.mirror);
     mirrors.push({ x: cx, y: ym, z: zm + 0.046, w: 0.18, h: 0.09, side });
   }
   return mirrors;
+}
+
+/**
+ * [汽車細節] 後照鏡殼：沿著 x 的八角柱（前面的兩個角切得多、看起來是圓的；後面的角切得少，鏡面才放得下）。
+ * x0～x1 寬度、cy 中心高度、zf 前緣、zb 後緣、hy 半高
+ */
+function mirrorHousing(builder, x0, x1, cy, zf, zb, hy, color) {
+  const bf = 0.035; // 前面的倒角
+  const bb = 0.01; // 後面的倒角
+  const ring = [
+    [cy - hy + bf, zf],
+    [cy + hy - bf, zf],
+    [cy + hy, zf + bf],
+    [cy + hy, zb - bb],
+    [cy + hy - bb, zb],
+    [cy - hy + bb, zb],
+    [cy - hy, zb - bb],
+    [cy - hy, zf + bf],
+  ];
+  const cz = (zf + zb) / 2;
+  for (let k = 0; k < ring.length; k++) {
+    const [ya, za] = ring[k];
+    const [yb, zb2] = ring[(k + 1) % ring.length];
+    builder.face([[x0, ya, za], [x1, ya, za], [x1, yb, zb2], [x0, yb, zb2]], [0, (ya + yb) / 2 - cy, (za + zb2) / 2 - cz], color);
+  }
+  builder.face(ring.map(([y, z]) => [x0, y, z]), [-1, 0, 0], color);
+  builder.face(ring.map(([y, z]) => [x1, y, z]), [1, 0, 0], color);
+}
+
+/**
+ * [汽車細節] 車身上的細節：引擎蓋和後車廂（或尾門）的縫、油箱蓋、天窗。
+ * 縫是貼在車身表面上一條很細的黑線（離表面 2 公釐），沿著表面的弧度分成好幾段。
+ */
+function bodyDetails(profile, parts, spec) {
+  const { zF, zR, zWs, zRf, zRr, zRg, zDoorEnd, axles, archR } = profile;
+  const W = 0.009; // 縫的寬度
+  const lift = 0.002;
+  const gbx = (z) => profile.halfW(z) - spec.shoulder;
+  const deckY = (x, z) => profile.topY(z) + spec.crown * (1 - (x / gbx(z)) ** 2) + lift; // 引擎蓋、後車廂蓋的表面
+  const seamX = (z) => gbx(z) * 0.8;
+  // 沿著 z 的縫（x 跟著車身變窄）
+  const alongZ = (side, z0, z1, n = 8) => {
+    for (let k = 0; k < n; k++) {
+      const za = lerp(z0, z1, k / n);
+      const zb = lerp(z0, z1, (k + 1) / n);
+      const xa = side * seamX(za);
+      const xb = side * seamX(zb);
+      parts.trim.face([[xa - W / 2, deckY(xa, za), za], [xa + W / 2, deckY(xa, za), za], [xb + W / 2, deckY(xb, zb), zb], [xb - W / 2, deckY(xb, zb), zb]], [0, 1, 0], COLORS.gloss);
+    }
+  };
+  // 橫的縫（固定 z）
+  const acrossX = (z, surface, x0, x1, n = 8) => {
+    for (let k = 0; k < n; k++) {
+      const xa = lerp(x0, x1, k / n);
+      const xb = lerp(x0, x1, (k + 1) / n);
+      parts.trim.face([[xa, surface(xa, z), z - W / 2], [xb, surface(xb, z), z - W / 2], [xb, surface(xb, z), z + W / 2], [xa, surface(xa, z), z + W / 2]], [0, 1, 0], COLORS.gloss);
+    }
+  };
+
+  // 引擎蓋：前緣一條橫的、兩側沿著翼子板各一條
+  const zh = zF + 0.14;
+  if (zWs - zh > 0.3) {
+    acrossX(zh, deckY, -seamX(zh), seamX(zh));
+    for (const side of [1, -1]) alongZ(side, zh, zWs - 0.03);
+  }
+  // 後車廂：轎車是車廂蓋（上面一圈）；掀背、休旅車是尾門（車頂後緣一條橫的，車尾兩側各一條直的）
+  if (zR - zRg >= 0.4) {
+    const zt = zRg + 0.06;
+    acrossX(zt, deckY, -seamX(zt), seamX(zt));
+    for (const side of [1, -1]) alongZ(side, zt, zR - 0.08, 6);
+  } else {
+    const zt = zRr - 0.02;
+    const roof = (x, z) => profile.surfaceY(x, z) + lift;
+    const xr = profile.halfW(zt) - spec.tumble - spec.roofRadius - 0.04;
+    if (xr > 0.2) acrossX(zt, roof, -xr, xr);
+    const rb = profile.bottomY(zR);
+    const rt = profile.topY(zR);
+    const wR = profile.halfW(zR);
+    const y0 = rb + (rt - rb) * 0.36;
+    for (const side of [1, -1]) rectZ(parts.trim, side * (wR - 0.07), (y0 + rt - 0.02) / 2, W, rt - 0.02 - y0, zR + 0.002, 1, COLORS.gloss);
+  }
+
+  // 油箱蓋：左後方，後車門的縫後面、後輪拱上方（碰到輪拱或尾燈就不做）
+  const L = 0.17;
+  const H = 0.13;
+  const za = axles[axles.length - 1];
+  const archTop = (z) => (Math.abs(z - za) < archR ? spec.wheelRadius + Math.sqrt(archR * archR - (z - za) ** 2) : 0);
+  const zc = zDoorEnd + 0.06 + L / 2;
+  const yc = profile.topY(zc) - 0.17;
+  if (zc + L / 2 < zR - 0.35 && yc - H / 2 > Math.max(archTop(zc - L / 2), archTop(zc), archTop(zc + L / 2)) + 0.04) {
+    const x = -(profile.halfW(zc) + spec.bulge + 0.003);
+    rectX(parts.trim, x, zc, yc + H / 2, L, W, -1, COLORS.gloss);
+    rectX(parts.trim, x, zc, yc - H / 2, L, W, -1, COLORS.gloss);
+    rectX(parts.trim, x, zc - L / 2, yc, W, H, -1, COLORS.gloss);
+    rectX(parts.trim, x, zc + L / 2, yc, W, H, -1, COLORS.gloss);
+  }
+
+  // 天窗：車頂前半部一片深色玻璃，四周黑色的框
+  if (spec.sunroof) {
+    const z0 = zRf + 0.14;
+    const z1 = Math.min(z0 + 0.72, lerp(zRf, zRr, 0.62));
+    const xr = Math.min(0.42, profile.halfW((z0 + z1) / 2) - spec.tumble - spec.roofRadius - 0.1);
+    if (z1 - z0 > 0.3 && xr > 0.25) {
+      const roof = (x, z) => profile.surfaceY(x, z) + 0.004;
+      const nx = 4;
+      const nz = 3;
+      for (let i = 0; i < nx; i++) {
+        for (let j = 0; j < nz; j++) {
+          const xa = lerp(-xr, xr, i / nx);
+          const xb = lerp(-xr, xr, (i + 1) / nx);
+          const za = lerp(z0, z1, j / nz);
+          const zb = lerp(z0, z1, (j + 1) / nz);
+          parts.glass.face([[xa, roof(xa, za), za], [xb, roof(xb, za), za], [xb, roof(xb, zb), zb], [xa, roof(xa, zb), zb]], [0, 1, 0], COLORS.glass);
+        }
+      }
+      // 框：四條黑邊（和玻璃不重疊，遠看才不會閃）
+      const F = 0.028;
+      const frame = (x, z) => profile.surfaceY(x, z) + 0.003;
+      acrossFrame(parts, frame, -xr - F, xr + F, z0 - F, z0);
+      acrossFrame(parts, frame, -xr - F, xr + F, z1, z1 + F);
+      sideFrame(parts, frame, -xr - F, -xr, z0, z1);
+      sideFrame(parts, frame, xr, xr + F, z0, z1);
+    }
+  }
+}
+
+/** 天窗框的橫邊（x 方向，z0～z1 寬） */
+function acrossFrame(parts, surface, x0, x1, z0, z1, n = 6) {
+  for (let k = 0; k < n; k++) {
+    const xa = lerp(x0, x1, k / n);
+    const xb = lerp(x0, x1, (k + 1) / n);
+    parts.trim.face([[xa, surface(xa, z0), z0], [xb, surface(xb, z0), z0], [xb, surface(xb, z1), z1], [xa, surface(xa, z1), z1]], [0, 1, 0], COLORS.gloss);
+  }
+}
+
+/** 天窗框的直邊（z 方向，x0～x1 寬） */
+function sideFrame(parts, surface, x0, x1, z0, z1, n = 4) {
+  for (let k = 0; k < n; k++) {
+    const za = lerp(z0, z1, k / n);
+    const zb = lerp(z0, z1, (k + 1) / n);
+    parts.trim.face([[x0, surface(x0, za), za], [x1, surface(x1, za), za], [x1, surface(x1, zb), zb], [x0, surface(x0, zb), zb]], [0, 1, 0], COLORS.gloss);
+  }
 }
 
 /** 雨刷：躺在前擋風玻璃底部的兩支黑色細桿（駕駛座看得到） */
@@ -386,6 +531,7 @@ export function buildCar(spec) {
   wipers(profile, parts);
   frontFascia(profile, parts, spec.plate);
   rearFascia(profile, parts, spec.plate, spec.exhaust);
+  bodyDetails(profile, parts, spec); // [汽車細節] 引擎蓋、後車廂的縫、油箱蓋、天窗
 
   // 第三煞車燈：轎車在後車廂蓋前緣；掀背、休旅車在後擋風玻璃上方
   const hatchback = zR - zRg < 0.4;

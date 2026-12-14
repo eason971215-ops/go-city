@@ -34,6 +34,7 @@ export const COLORS = {
   chrome: rgb('#c2c7cd'),
   mirror: rgb('#86919b'),
   lens: rgb('#e4e9ee'),
+  reflector3d: rgb('#6a737c'), // [汽車細節] 頭燈的反光罩（玻璃批次，會反光）
 };
 
 /** 燈光批次的頂點顏色＝通道：r 尾燈與煞車燈、g 頭燈、b 招牌燈（亮度由每台車的顏色決定） */
@@ -82,10 +83,12 @@ export function plate(parts, plateKey, cx, cy, z, facing, w = 0.33, h = 0.138) {
   rectZ(parts.trim, cx, cy, w, h, z + facing * 0.004, facing, COLORS.white, uvs);
 }
 
-/** 頭燈：深色燈殼、兩顆投射燈、一條日行燈，外面再貼一片會發光的片子 */
+/** 頭燈：反光罩（[汽車細節] 會反射天空，白天看得出是燈）、兩顆投射燈、日行燈、外側的方向燈，外面再貼一片會發光的片子 */
 export function headlight(parts, cx, cy, w, h, z, facing = -1) {
-  rectZ(parts.trim, cx, cy, w, h, z, facing, COLORS.lampHousing);
+  rectZ(parts.trim, cx, cy, w + 0.02, h + 0.02, z + facing * 0.001, facing, COLORS.lampHousing); // 燈殼邊框
+  rectZ(parts.glass, cx, cy, w, h, z + facing * 0.002, facing, COLORS.reflector3d);
   const d = facing * 0.004;
+  if (Math.abs(cx) > 0.1) rectZ(parts.trim, cx + Math.sign(cx) * w * 0.43, cy + h * 0.08, w * 0.12, h * 0.56, z + d, facing, COLORS.amber); // 方向燈（外側）
   const r = Math.min(h * 0.34, w * 0.15);
   for (const f of [-0.22, 0.18]) rectZ(parts.glass, cx + f * w, cy + h * 0.08, r * 2, r * 2, z + d, facing, COLORS.lens);
   rectZ(parts.trim, cx, cy - h * 0.36, w * 0.92, h * 0.14, z + d, facing, COLORS.drl);
