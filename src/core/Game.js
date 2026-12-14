@@ -25,6 +25,7 @@ import { Minimap } from '../ui/Minimap.js';
 import { BigMap } from '../ui/BigMap.js'; // [地圖導航] 按 M 打開的全螢幕地圖
 import { Navigation } from '../game/Navigation.js'; // [地圖導航] 沿著道路的導航（GPS）
 import { TouchControls, wantsTouch } from '../ui/TouchControls.js'; // [手機觸控] 手機、平板的搖桿與按鈕
+import { LiveWeather, WEATHER_CREDIT, taipeiNow } from '../world/LiveWeather.js'; // [即時天氣] 台北現在的時間和天氣
 import { planOsmParking } from '../world/xinyi/OsmParking.js';
 import { drawXinyiMinimap } from '../world/xinyi/OsmMinimap.js';
 import { CURB, ROAD_SURFACE_Y } from '../world/xinyi/OsmRoads.js';
@@ -129,6 +130,9 @@ export class Game {
     this._onResize = this._onResize.bind(this);
 
     this.day = 0; // 遊戲裡過了幾天（拜拜、領補助一天一次）
+    // [即時天氣] 時間、天氣要不要跟著台北現在（一開始都要；按住 T 快轉、睡覺會關掉時間的，按 R 會關掉天氣的，按 Y 全部打開）
+    this.sync = { time: true, weather: true };
+    this._liveWeatherSeen = false;
     this._nearbyDoor = null; // 附近可以按 E 的店家門口
     this._wasted = null; // 昏倒送醫的過程：{ timer, respawned }
     this._nearCars = [];
@@ -340,6 +344,11 @@ export class Game {
       lampMaterial: world.lampMaterial,
       config: config.time,
     });
+    // [即時天氣] 存檔記得玩家用 Y 選的（預設跟著台北現在）；從台北現在的時間開始
+    const liveSettings = this.save.data.settings ?? {};
+    this.sync.time = liveSettings.realTime !== false;
+    this.sync.weather = liveSettings.realWeather !== false;
+    if (this.sync.time) this.dayNight.setHour(taipeiNow().hour);
     this.nightLights = new NightLights({
       scene: this.scene,
       streetLights: world.layout.streetLights,
@@ -354,6 +363,9 @@ export class Game {
       config: config.weather,
       seed: config.seed + 909,
     });
+    // [即時天氣] 台北現在的天氣（Open-Meteo）：抓到就套用；抓不到（沒有網路）照舊用遊戲自己的天氣，之後會再試
+    this.liveWeather = new LiveWeather({ onData: (data) => this._onLiveWeather(data) });
+    if (this.sync.weather) this.liveWeather.refresh(); // 玩家關掉同步（Y）時不抓
 
     await step(0.86, '畫小地圖、安排任務…');
     this.minimap = new Minimap({ canvas: hud.el.minimap, layout: world.layout, cityMap: xinyi ? drawXinyiMinimap(world.map, world.graph) : null });
@@ -501,7 +513,14 @@ export class Game {
         if (input.wasPressed('KeyV')) this._toggleView();
         if (input.wasPressed('KeyF')) this._onUseKey();
         if (input.wasPressed('KeyE')) this._onInteractKey();
-        if (input.wasPressed('KeyR')) this.hud.showToast(`天氣：${this.weather.next()}`, 1600);
+        if (input.wasPressed('KeyR')) {
+          // [即時天氣] 自己換天氣：不再跟著台北的天氣（按 Y 換回來）
+          const wasLive = this.weather.isLive;
+          this.sync.weather = false;
+          const label = this.weather.next();
+          this.hud.showToast(wasLive ? `天氣：${label}（按 Y 換回台北現在的天氣）` : `天氣：${label}`, wasLive ? 2400 : 1600);
+        }
+        if (input.wasPressed('KeyY')) this._toggleLiveSync(); // [即時天氣] Y：時間和天氣跟著台北現在（開／關）
         if (input.wasPressed('KeyM')) this._openMap(); // [地圖導航] M：全螢幕地圖
         if (input.wasPressed('KeyN')) {
           // [地圖導航] 聲音開關改用 N（M 給地圖用）
@@ -976,6 +995,7 @@ export class Game {
 
   /** 時間往前跳（旅館休息、上課） */
   _advanceHours(hours) {
+    this.sync.time = false; // [即時天氣] 睡覺、休息跳過時間：改成遊戲時間（按 Y 回到台北現在的時間）
     const total = this.dayNight.hour + hours;
     this.day += Math.floor(total / 24);
     this.dayNight.setHour(total);
@@ -1065,9 +1085,56 @@ export class Game {
     return `新聞快報：現在 ${this.dayNight.label}，信義區${this.weather.label}，氣溫 ${Math.round(this._temperature())}°C`;
   }
 
-  /** 氣溫：下午最熱、半夜最涼，下雨再涼一點 */
+  /** 氣溫：[即時天氣] 跟著台北天氣時是真的氣溫；不然看季節和時間估計（下午最熱、半夜最涼，下雨涼一點） */
   _temperature() {
-    return 26 + 4 * Math.cos(((this.dayNight.hour - 14) / 24) * Math.PI * 2) - this.weather.rain * 3;
+    return this.weather.temperature(this.dayNight.hour);
+  }
+
+  // ---------- [即時天氣] 台北現在的時間和天氣 ----------
+
+  /** 抓到台北現在的天氣（每 10 分鐘一次） */
+  _onLiveWeather(data) {
+    this.hud.setWeatherCredit(WEATHER_CREDIT); // CC BY 4.0：畫面上要標示資料來源
+    if (!this.sync.weather) return;
+    this.weather.setLive(data, { instant: !this._liveWeatherSeen && !this.playing }); // 還沒開始玩時直接變過去，玩的時候慢慢變
+    this._liveWeatherSeen = true;
+  }
+
+  /** Y：時間和天氣跟著台北現在；都已經跟著時再按一次，改回遊戲自己的時間和天氣 */
+  _toggleLiveSync() {
+    const on = !(this.sync.time && this.sync.weather);
+    this.sync.time = on;
+    this.sync.weather = on;
+    const settings = this.save.data.settings;
+    if (settings) {
+      settings.realTime = on; // 存起來：下次打開遊戲也一樣（按 T、R、睡覺只是暫時的）
+      settings.realWeather = on;
+      this.save.markDirty();
+    }
+    if (!on) {
+      this.weather.clearLive();
+      this.hud.showToast('即時同步：關閉（時間照遊戲的速度走、天氣自己變化；再按 Y 打開）', 2600);
+      return;
+    }
+    this.dayNight.setHour(taipeiNow().hour);
+    const live = this.liveWeather;
+    if (live.usable) {
+      this.weather.setLive(live.data);
+      this._liveWeatherSeen = true;
+      this.hud.showToast(`即時同步：台北現在 ${this.dayNight.label}　${live.data.label} ${Math.round(live.data.temperature)}°C`, 2600);
+    } else {
+      const why = live.status === 'offline' ? '抓不到天氣（可能沒有網路），' : '天氣讀取中，'; // 先看上次的結果，再重新抓
+      live.refresh();
+      this.hud.showToast(`即時同步：台北現在 ${this.dayNight.label}（${why}先用遊戲裡的天氣）`, 2800);
+    }
+  }
+
+  /** 畫面右上角顯示的同步狀態 */
+  _syncMark() {
+    const liveWeather = this.weather.isLive;
+    if (this.sync.time && liveWeather) return '台北即時';
+    if (this.sync.time) return '台北時間';
+    return liveWeather ? '天氣即時' : '遊戲時間';
   }
 
   // ---------- 視角與鏡頭 ----------
@@ -1174,12 +1241,20 @@ export class Game {
   /** 日夜與天氣：時間往前走（按住 T 快轉），城市的燈光跟著天色亮起來；雲、雨、閃電 */
   _updateTimeOfDay(dt) {
     const { dayNight, weather } = this;
+    if (this.sync.weather) this.liveWeather.update(); // [即時天氣] 時間到了（每 10 分鐘）才會真的去抓；關掉同步時不抓
     weather.update(dt, { camera: this.camera, lights: dayNight.lights, running: this.playing });
     const hourBefore = dayNight.hour;
+    const fast = this.playing && !this._busy && this.input.isDown('KeyT');
+    if (fast && this.sync.time) {
+      // [即時天氣] 按住 T 快轉：改成遊戲時間（按 Y 回到台北現在的時間）
+      this.sync.time = false;
+      this.hud.showToast('快轉時間：改成遊戲時間（按 Y 回到台北現在的時間）', 2600);
+    }
+    if (this.sync.time) dayNight.setHour(taipeiNow().hour); // [即時天氣] 跟著台北現在的時間
     dayNight.update(dt, {
       camera: this.camera,
-      fast: this.playing && !this._busy && this.input.isDown('KeyT'),
-      running: this.playing,
+      fast,
+      running: this.playing && !this.sync.time,
       overcast: weather.overcast,
       rain: weather.rain,
     });
@@ -1330,7 +1405,7 @@ export class Game {
       if (this.interiors.active) state = `室內・${state}`;
     }
     this.hud.setStats({
-      time: `${this.dayNight.label} ${this.weather.label}`,
+      time: `${this.dayNight.label} ${this.weather.label} ${Math.round(this._temperature())}°C · ${this._syncMark()}`, // [即時天氣]
       fps: this.quality.fps,
       quality: this.quality.level.name,
       x: where.x,

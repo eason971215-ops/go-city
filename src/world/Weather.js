@@ -3,6 +3,7 @@ import { approach, damp, lerp, smoothstep } from '../utils/math.js';
 import { createRandom, pickWeighted } from '../utils/random.js';
 import { surface } from '../vehicles/Vehicle.js';
 import { Rain } from './Rain.js';
+import { estimateTemperature, taipeiNow } from './LiveWeather.js'; // [即時天氣]
 
 /**
  * 天氣種類：overcast 雲量（0 晴朗～1 整片烏雲）、rain 雨量、wind 風速（公尺／秒）、
@@ -46,6 +47,7 @@ export class Weather {
     this._strikeTime = Infinity;
     this._nextStrike = this.rand.range(4, 10);
     this._appliedWetness = -1;
+    this._live = null; // [即時天氣] 跟著台北現在的天氣時，這是目標（雲量、雨量、風、說明、氣溫）
 
     this.surfaces = wetSurfaces.map((s) => ({
       ...s,
@@ -61,11 +63,46 @@ export class Weather {
   }
 
   get label() {
-    return STATES[this.state].label;
+    return this._live ? this._live.label : STATES[this.state].label;
+  }
+
+  /** [即時天氣] 現在是不是跟著台北現在的天氣 */
+  get isLive() {
+    return this._live !== null;
+  }
+
+  /**
+   * [即時天氣] 跟著台北現在的天氣（LiveWeather 的資料）：不再自己隨機變化。
+   * instant：一開始就直接變成那樣（開始遊戲時），不然雲和雨慢慢變過去。
+   */
+  setLive(data, { instant = false } = {}) {
+    this._live = { label: data.label, overcast: data.overcast, rain: data.rain, wind: data.wind, thunder: data.thunder, temperature: data.temperature };
+    this.state = data.state;
+    this._quick = !instant;
+    if (instant) {
+      this.overcast = data.overcast;
+      this.rain = data.rain * smoothstep(0.6, 0.95, data.overcast);
+      this.wetness = this.rain > 0.05 ? 1 : 0;
+      this.windSpeed = data.wind;
+    }
+  }
+
+  /** [即時天氣] 不再跟著台北的天氣：從現在的天氣開始照遊戲自己的方式變化 */
+  clearLive() {
+    if (!this._live) return;
+    this._live = null;
+    this.timer = this.rand.range(...STATES[this.state].duration);
+  }
+
+  /** [即時天氣] 氣溫（°C）：跟著台北天氣時是真的氣溫，不然看季節和時間估計 */
+  temperature(hour) {
+    if (this._live) return this._live.temperature;
+    return estimateTemperature(hour, taipeiNow().month, this.rain);
   }
 
   /** 按 R：換成下一種天氣，而且變化得比較快 */
   next() {
+    this._live = null; // [即時天氣] 自己換天氣就不再跟著台北的天氣
     const i = ORDER.indexOf(this.state);
     this._enter(ORDER[(i + 1) % ORDER.length], true);
     return this.label;
@@ -84,8 +121,8 @@ export class Weather {
 
   /** running：遊戲進行中（暫停時天氣不會改變，但雨還是會下） */
   update(dt, { camera, lights, running }) {
-    const target = STATES[this.state];
-    if (running) {
+    const target = this._live ?? STATES[this.state]; // [即時天氣] 跟著台北天氣時不會自己變
+    if (running && !this._live) {
       this.timer -= dt;
       if (this.timer <= 0) this._enter(pickWeighted(this.rand, target.next), false);
     }
@@ -124,7 +161,8 @@ export class Weather {
   }
 
   _updateLightning(dt, running) {
-    if (running && this.rain > 0.75) {
+    const thunder = this._live ? this._live.thunder : true; // [即時天氣] 真的天氣只有雷雨才打雷（大雨不一定）
+    if (running && thunder && this.rain > 0.75) {
       this._nextStrike -= dt;
       if (this._nextStrike <= 0) {
         this._strikeTime = 0;

@@ -91,8 +91,20 @@ export class HUD {
   setMap(name, credit) {
     this._mapName = name;
     if (name) this.el.subtitle.textContent = name;
+    this._mapCredit = credit ?? '';
+    this._renderCredit();
+  }
+
+  /** [即時天氣] 用了即時天氣時，資料來源加上「天氣：Open-Meteo.com」（CC BY 4.0 規定要標示） */
+  setWeatherCredit(credit) {
+    this._weatherCredit = credit ?? '';
+    this._renderCredit();
+  }
+
+  _renderCredit() {
+    const credit = [this._mapCredit, this._weatherCredit].filter(Boolean).join(' · ');
     for (const el of [this.el.mapCredit, this.el.overlayCredit]) {
-      el.textContent = credit ?? '';
+      el.textContent = credit;
       el.hidden = !credit;
     }
   }

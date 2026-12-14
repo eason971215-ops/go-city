@@ -413,11 +413,11 @@ export class PlayerCar {
     return s;
   }
 
-  /** 氣溫：下午最熱、半夜最涼，下雨再涼一點（和一般車的儀表一樣） */
+  /** 氣溫：和一般車的儀表一樣（[即時天氣] 跟著台北天氣時是真的氣溫，不然看季節和時間估計） */
   _temperature() {
     const { dayNight, weather } = this.game;
-    if (!dayNight) return 27;
-    return 26 + 4 * Math.cos(((dayNight.hour - 14) / 24) * Math.PI * 2) - (weather ? weather.rain * 3 : 0);
+    if (!dayNight || !weather) return 20;
+    return weather.temperature(dayNight.hour);
   }
 
   // ---------- 引擎聲 ----------

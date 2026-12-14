@@ -41,6 +41,7 @@ const BUTTONS = [
   { id: 'time', key: 'KeyT', label: '快轉', bar: true, hold: true },
   { id: 'weather', key: 'KeyR', label: '天氣', bar: true },
   { id: 'sound', key: 'KeyN', label: '聲音', bar: true },
+  { id: 'sync', key: 'KeyY', label: '同步', bar: true }, // [即時天氣] 台北現在的時間和天氣
   { id: 'pause', label: '暫停', bar: true, action: 'pause' },
 ];
 
