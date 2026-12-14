@@ -1,0 +1,31 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+*.local
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# 只留在這台電腦、不放上 GitHub 的檔案
+# （Claude 的工作設定與交接筆記：裡面有電腦路徑和工作紀錄；原始下載的地圖資料：網站用不到，需要時可以用 tools/download-map.mjs 重新下載）
+.claude/
+HANDOFF_NEXT_SESSION.md
+V12_SUPERCAR.md
+data/raw/

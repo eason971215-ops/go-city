@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <title>V12 引擎聲測試（開發用）</title>
+    <style>
+      body { font: 14px/1.6 system-ui, "Microsoft JhengHei", sans-serif; background: #111; color: #eee; padding: 16px; }
+      button { font: inherit; margin: 4px; padding: 6px 12px; }
+      pre { background: #000; padding: 8px; white-space: pre-wrap; }
+    </style>
+  </head>
+  <body>
+    <h3>V12 引擎聲測試（開發用）</h3>
+    <p>聲音是即時合成的（不是錄音）。按「試聽」會播一段：發動 → 怠速 → 全油門升檔 → 鬆油門放炮 → 熄火。</p>
+    <button id="play">試聽</button>
+    <button id="measure">離線測量</button>
+    <pre id="out"></pre>
+    <script type="module">
+      import workletUrl from '/src/audio/v12-worklet.js?url';
+      const out = document.getElementById('out');
+      const log = (s) => (out.textContent += s + '\n');
+
+      // 每個測試點：rpm、油門、負載、斷火、點火、啟動馬達
+      const POINTS = [
+        ['怠速 1000', { rpm: 1000, throttle: 0.07, load: 0.05, firing: 1 }],
+        ['冷車怠速 1300', { rpm: 1300, throttle: 0.09, load: 0.05, firing: 1 }],
+        ['3000 半油門', { rpm: 3000, throttle: 0.5, load: 0.5, firing: 1 }],
+        ['6000 全油門', { rpm: 6000, throttle: 1, load: 1, firing: 1 }],
+        ['8500 全油門', { rpm: 8500, throttle: 1, load: 1, firing: 1 }],
+        ['6000 滑行斷油', { rpm: 6000, throttle: 0, load: -0.6, firing: 1, pops: 0.8 }],
+        ['8700 斷火', { rpm: 8700, throttle: 1, load: 1, firing: 1, cut: 1 }],
+        ['發動中 250', { rpm: 250, throttle: 0, load: 0, firing: 0, starter: 1 }],
+      ];
+
+      async function render(point, seconds = 1) {
+        const ctx = new OfflineAudioContext(2, 48000 * seconds, 48000);
+        await ctx.audioWorklet.addModule(workletUrl);
+        const node = new AudioWorkletNode(ctx, 'v12-engine', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
+        for (const [k, v] of Object.entries({ pops: 0.3, valve: 0.6, cut: 0, starter: 0, ...point })) node.parameters.get(k).value = v;
+        node.connect(ctx.destination);
+        return ctx.startRendering();
+      }
+
+      function analyse(buffer) {
+        const res = [];
+        for (let ch = 0; ch < 2; ch++) {
+          const d = buffer.getChannelData(ch).subarray(12000);
+          let sum = 0;
+          let peak = 0;
+          for (const v of d) {
+            sum += v * v;
+            peak = Math.max(peak, Math.abs(v));
+          }
+          // 粗略的頻譜：找出 40～4000 Hz 最強的幾個頻率
+          const N = 8192;
+          const mags = [];
+          for (let f = 40; f <= 4000; f += 5) {
+            let re = 0;
+            let im = 0;
+            for (let i = 0; i < N; i++) {
+              const w = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N);
+              const a = (2 * Math.PI * f * i) / 48000;
+              re += d[i] * w * Math.cos(a);
+              im -= d[i] * w * Math.sin(a);
+            }
+            mags.push([f, Math.hypot(re, im)]);
+          }
+          const peaks = mags.filter((m, i) => i > 0 && i < mags.length - 1 && m[1] > mags[i - 1][1] && m[1] >= mags[i + 1][1]).sort((a, b) => b[1] - a[1]).slice(0, 5).map((m) => m[0]);
+          res.push({ rms: +Math.sqrt(sum / d.length).toFixed(3), peak: +peak.toFixed(3), peaks });
+        }
+        return res;
+      }
+
+      document.getElementById('measure').onclick = async () => {
+        out.textContent = '';
+        window.results = {};
+        for (const [name, p] of POINTS) {
+          const buffer = await render(p);
+          const [ex, inn] = analyse(buffer);
+          window.results[name] = { ex, inn };
+          log(`${name}：排氣 rms ${ex.rms} peak ${ex.peak} 頻率 ${ex.peaks.join('/')}｜進氣 rms ${inn.rms} peak ${inn.peak}`);
+        }
+        log('完成');
+      };
+
+      // 試聽：用真的 V12Engine（含車外殘響）跑一段腳本
+      document.getElementById('play').onclick = async () => {
+        const { V12Engine } = await import('/src/audio/V12Engine.js');
+        const ctx = new AudioContext();
+        const master = ctx.createGain();
+        master.gain.value = 0.9;
+        master.connect(ctx.destination);
+        const engine = new V12Engine({ ctx, master, muted: false });
+        await engine.init();
+        log('狀態：' + engine.status);
+        const t0 = performance.now();
+        const script = (t) => {
+          // 0～1.2 發動、1.2～4 怠速、4～11 全油門升檔、11～14 鬆油門、14～16 熄火
+          if (t < 0.8) return { rpm: 230 + 30 * Math.sin(t * 40), firing: 0, starter: 1, throttle: 0, load: 0 };
+          if (t < 1.2) return { rpm: 230 + (t - 0.8) * 5800, firing: 1, starter: 0.3, throttle: 0.5, load: 0.6 };
+          if (t < 4) return { rpm: 1300 - Math.min(1, t - 1.2) * 250, firing: 1, throttle: 0.07, load: 0.05 };
+          if (t < 11) {
+            const k = (t - 4) % 2.3;
+            return { rpm: 3500 + k * 2200, firing: 1, throttle: k < 0.08 ? 0.3 : 1, load: 1, cut: k < 0.07 };
+          }
+          if (t < 14) return { rpm: Math.max(1100, 7000 - (t - 11) * 1900), firing: 1, throttle: 0, load: -0.6 };
+          if (t < 16) return { rpm: Math.max(0, 1050 - (t - 14) * 900), firing: 0, throttle: 0, load: 0 };
+          return null;
+        };
+        let shift = 0;
+        const tick = () => {
+          const t = (performance.now() - t0) / 1000;
+          const s = script(t);
+          if (!s) {
+            engine.update(0.016, { audible: false, rpm: 0, throttle: 0, load: 0, firing: 0, starter: 0, pops: 0, valve: 0, interior: false });
+            log('結束');
+            return;
+          }
+          if (t > 4 && t < 11 && Math.floor((t - 4) / 2.3) !== shift) {
+            shift = Math.floor((t - 4) / 2.3);
+            engine.event({ type: 'shift', up: true, crack: 0.8 });
+          }
+          engine.update(0.016, { audible: true, cut: false, starter: 0, pops: 0.8, valve: 0.9, interior: false, volume: 1, reverb: 1, ...s });
+          requestAnimationFrame(tick);
+        };
+        tick();
+      };
+    </script>
+  </body>
+</html>

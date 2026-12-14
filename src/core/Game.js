@@ -1,0 +1,1359 @@
+import { PerspectiveCamera, Scene, Timer, Vector3 } from 'three';
+import { CONFIG } from '../config.js';
+import { createRenderer } from './Renderer.js';
+import { Input } from './Input.js';
+import { QualityManager } from './QualityManager.js';
+import { Environment } from '../world/Environment.js';
+import { World } from '../world/World.js';
+import { curbOffset, planDrivewayCars, planParkedCars } from '../world/city/Parking.js';
+import { CharacterMotor } from '../physics/CharacterMotor.js';
+import { Player } from '../player/Player.js';
+import { CharacterModel } from '../player/CharacterModel.js';
+import { PLAYER_RIDER, VehicleSystem } from '../vehicles/VehicleSystem.js';
+import { Cockpit } from '../vehicles/Cockpit.js';
+import { PlayerCar } from '../vehicles/svj/PlayerCar.js'; // [V12 超跑] 玩家的超跑：引擎、儀表、車燈、引擎聲、重生
+import { RoadNetwork } from '../traffic/RoadNetwork.js';
+import { TrafficLights } from '../traffic/TrafficLights.js';
+import { TrafficSystem, planTrafficCars } from '../traffic/TrafficSystem.js';
+import { PedestrianSystem } from '../pedestrians/PedestrianSystem.js';
+import { OsmPedestrianSystem, OsmWalks } from '../pedestrians/OsmPedestrianSystem.js';
+import { OsmRoadNetwork } from '../traffic/OsmRoadNetwork.js';
+import { DayNight } from '../world/DayNight.js';
+import { NightLights } from '../world/NightLights.js';
+import { Weather } from '../world/Weather.js';
+import { Minimap } from '../ui/Minimap.js';
+import { BigMap } from '../ui/BigMap.js'; // [地圖導航] 按 M 打開的全螢幕地圖
+import { Navigation } from '../game/Navigation.js'; // [地圖導航] 沿著道路的導航（GPS）
+import { TouchControls, wantsTouch } from '../ui/TouchControls.js'; // [手機觸控] 手機、平板的搖桿與按鈕
+import { planOsmParking } from '../world/xinyi/OsmParking.js';
+import { drawXinyiMinimap } from '../world/xinyi/OsmMinimap.js';
+import { CURB, ROAD_SURFACE_Y } from '../world/xinyi/OsmRoads.js';
+import { MissionSystem } from '../missions/MissionSystem.js';
+import { AudioSystem } from '../audio/AudioSystem.js';
+import { FirstPersonRig } from '../camera/FirstPersonRig.js';
+import { ThirdPersonRig } from '../camera/ThirdPersonRig.js';
+import { VehicleRig } from '../camera/VehicleRig.js';
+import { circleVsObb } from '../physics/obb.js';
+import { SaveGame } from '../game/SaveGame.js';
+import { PlayerLife } from '../game/PlayerLife.js';
+import { Shops, formatMoney } from '../game/Shops.js';
+import { Menu } from '../ui/Menu.js';
+import { InteriorSystem } from '../interiors/InteriorSystem.js';
+import { findHome, pickHome, isApartment, HOME_RULE } from '../game/Home.js';
+import { findOutfit } from '../game/Outfits.js';
+
+const MAX_FRAME_TIME = 0.1; // 單格畫面最多模擬 0.1 秒，避免卡頓後角色瞬移
+const PAUSED_FRAME_INTERVAL = 1 / 30; // 暫停時降低繪製頻率，節省電力
+const STATS_INTERVAL = 0.25;
+const STARTER_CAR_TYPE = 'svj'; // [V12 超跑] 出生點旁那台車：玩家的 V12 超跑（每次重生都會停在附近）
+const STARTER_CAR_COLOR = '#7cc42a'; // 螳螂綠
+const HIDE_CHARACTER_DISTANCE = 0.9; // 第三人稱鏡頭被牆擋到太近時，暫時隱藏角色
+
+// 生命值與店家
+const DOOR_REACH = 2.5; // 離店門口多近可以按 E
+const CAR_HIT_SPEED = 2.5; // 車子以超過這個速度（公尺/秒）撞到走路的玩家才會受傷
+const CAR_HIT_DAMAGE = 6; // 撞擊速度每多 1 公尺/秒扣幾點（約 36 km/h 撞到扣一半）
+const FALL_SAFE_SPEED = 11; // 落地時往下的速度超過這個（大約從 3 公尺高摔下來）才會受傷
+const FALL_DAMAGE = 7;
+const CRASH_SAFE_IMPACT = 7; // 開車撞擊速度超過這個（約 25 km/h）才會受傷
+const CRASH_DAMAGE = 2.5; // 騎機車沒有車殼保護，加倍
+const KNOCKDOWN_FINE = 600; // 開車撞倒行人的罰單
+const HOSPITAL_FEE = 1000; // 昏倒送醫的醫藥費（最多扣光身上的現金，存款不會被扣）
+const WASTED_RESPAWN = 1.8; // 昏倒後畫面全暗時，把玩家送到醫院
+const WASTED_END = 3.6; // 畫面亮回來
+const FADE_OUT = 0.3; // 進出建築：畫面先變黑（秒）
+const FADE_IN = 0.15; // 換好場景之後過多久可以再動
+
+const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+/** 地圖資料裡的名稱放進 HTML 之前要先跳脫（資料來自網路，不能信任） */
+const escapeHtml = (text) => String(text).replace(/[&<>"']/g, (c) => HTML_ESCAPES[c]);
+
+/** 讓瀏覽器有機會把載入進度畫到螢幕上（分頁在背景時也不會卡住） */
+function waitForPaint() {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (!done) {
+        done = true;
+        resolve();
+      }
+    };
+    requestAnimationFrame(() => setTimeout(finish, 0));
+    setTimeout(finish, 150);
+  });
+}
+
+/**
+ * 遊戲主體：建立場景、串接各個系統，並執行每一格畫面的更新。
+ *
+ * 兩種狀態：
+ *   onFoot  走路（第一或第三人稱）
+ *   driving 開車（追車或駕駛座視角）
+ *
+ * 每格畫面的順序：讀取輸入 → 紅綠燈與 AI 司機 → 更新玩家或車輛 → 行人 → 更新鏡頭與角色 → 更新環境 → 繪製
+ */
+export class Game {
+  constructor({ container, hud, config = CONFIG }) {
+    this.container = container;
+    this.hud = hud;
+    // [手機觸控] 手機、平板：用搖桿和按鈕操作（開始畫面也換成觸控的玩法說明）
+    this.touchMode = wantsTouch();
+    if (this.touchMode) document.getElementById('app')?.classList.add('is-touch');
+    this.config = config;
+    this.playing = false;
+
+    this.mode = 'onFoot'; // 'onFoot' 走路｜'driving' 開車
+    this.view = config.camera.defaultView === 'first' ? 'first' : 'third'; // 按 V 切換
+    this.vehicle = null; // 正在開的車
+    this.clock = 0; // 遊戲時間（秒，暫停時不會走）：紅綠燈用
+
+    this._intent = { forward: 0, right: 0, run: false, jump: false };
+    this._trafficContext = { focus: null, playerCar: null, camera: null, pedestrians: [] };
+    this._pedestrianContext = { focus: null, player: null, playerOnFoot: true, cars: null, camera: null };
+    this._nearbyVehicle = null;
+    this._exitPending = false;
+    this._prompt = null;
+    this._shadowFocus = new Vector3();
+    this._lightFocus = new Vector3();
+    this._missionStatus = { x: 0, z: 0, driving: false, speed: 0 };
+    this.audio = new AudioSystem(); // 玩家第一次點擊「開始」時才真的啟動（瀏覽器的規定）
+    this._audioState = { playing: false, driving: false, speed: 0, throttle: 0, skid: 0, horn: false, rain: 0, wind: 0, night: 0, traffic: 0, pitch: 1 };
+    this._cockpitInfo = { clock: '', weather: '', temperature: 27, night: 0 };
+    this._crashTimes = new Map();
+    this._lastStrikes = 0;
+    this._lastKnockdowns = 0;
+    this._lastSteps = 0;
+    this._statsTimer = 0;
+    this._pausedTimer = 0;
+    this._lastUnlockTime = -Infinity;
+    this._onResize = this._onResize.bind(this);
+
+    this.day = 0; // 遊戲裡過了幾天（拜拜、領補助一天一次）
+    this._nearbyDoor = null; // 附近可以按 E 的店家門口
+    this._wasted = null; // 昏倒送醫的過程：{ timer, respawned }
+    this._nearCars = [];
+    this._carHit = { nx: 0, nz: 0, depth: 0, px: 0, pz: 0 };
+    this._transition = null; // 進出建築的淡出淡入：{ timer, action, done }
+    this._outdoor = null; // 進門前的碰撞設定（出門時換回來）
+    this._roomYaw = 0; // 室內的方向換算成外面世界的方向（小地圖用）
+    this._doorPoint = { x: 0, y: 0, z: 0 };
+    this._home = null; // 玩家的家（world.doors 裡的一個門；棋盤城市沒有）
+    this._welcome = null; // 第一次按「開始」時顯示的提示（家在哪裡）
+  }
+
+  async start() {
+    const { hud, config } = this;
+    const step = async (progress, text) => {
+      hud.setLoading(progress, text);
+      await waitForPaint();
+    };
+
+    // 存檔、錢與生命值、店家選單（關掉網頁再打開，錢和生命值都還在）
+    this.save = new SaveGame();
+    this.life = new PlayerLife({ save: this.save, hud, onWasted: () => this._onWasted() });
+    this.menu = new Menu(document.getElementById('menu'));
+    this.shops = new Shops({
+      life: this.life,
+      menu: this.menu,
+      hud,
+      audio: this.audio,
+      seed: config.seed + 1501,
+      hooks: {
+        day: () => this.day,
+        advanceHours: (hours) => this._advanceHours(hours),
+        sleepUntil: (hour) => this._sleepUntil(hour),
+        // 自己的家：睡覺存檔、看新聞、換衣服、叫車
+        saveNow: () => this.save.flush(),
+        clock: () => this.dayNight.label,
+        news: () => this._newsText(),
+        wear: (id) => this._wear(id),
+        summonCar: () => this._summonCar(),
+      },
+    });
+
+    await step(0.02, '啟動 3D 繪圖引擎…');
+    this.renderer = createRenderer(this.container, config.environment);
+    this.renderer.domElement.addEventListener('webglcontextlost', (event) => {
+      event.preventDefault();
+      this.renderer.setAnimationLoop(null);
+      hud.showError('顯示卡資源被系統中斷了，請重新整理頁面（F5）。');
+    });
+    this.scene = new Scene();
+    this.camera = new PerspectiveCamera(config.camera.fov, 1, config.camera.near, config.camera.far);
+    this.quality = new QualityManager({
+      maxPixelRatio: config.graphics.maxPixelRatio,
+      adaptive: config.graphics.adaptiveQuality,
+      onChange: () => this._applyQuality(),
+    });
+    if (this.touchMode) this.quality.index = TouchControls.QUALITY; // [手機觸控] 手機、平板從「低」畫質開始（很順的話會自動調高）
+
+    await step(0.08, '建立天空、太陽與環境光…');
+    this.environment = new Environment({
+      scene: this.scene,
+      renderer: this.renderer,
+      config: config.environment,
+      shadowDistance: config.graphics.shadowDistance,
+    });
+    this._applyQuality();
+    window.addEventListener('resize', this._onResize);
+
+    this.world = new World({
+      scene: this.scene,
+      config,
+      anisotropy: Math.min(8, this.renderer.capabilities.getMaxAnisotropy()),
+    });
+    await this.world.build((progress, text) => step(0.12 + progress * 0.74, text));
+    if (this.world.map) hud.setMap(`${this.world.map.name}（真實街道與地形）`, `${this.world.map.attribution} · 地形：AWS Terrain Tiles`);
+    hud.setDoorsAvailable(Boolean(this.world.doorIndex)); // 有店家門口的地圖才顯示 E 鍵說明
+
+    await step(0.87, '停放路邊車輛、安排車流、紅綠燈與行人…');
+    const { world } = this;
+    const collision = world.collision;
+    const groundHeightAt = (x, z) => world.groundHeightAt(x, z);
+    const spawn = world.spawnPoint;
+    // 玩家的家：每次打開遊戲都從家門口出發（第一次玩時在出生點附近隨機給一間住宅）
+    this._home = world.doorIndex ? this._setupHome(spawn) : null;
+    const start = this._home
+      ? this._doorSpot(this._home)
+      : { x: spawn.x, y: collision.topAt(spawn.x, spawn.z, 1, groundHeightAt(spawn.x, spawn.z)), z: spawn.z, yaw: spawn.yaw };
+    const traffic = config.traffic;
+    this.vehicles = new VehicleSystem({
+      scene: this.scene,
+      collision,
+      groundHeightAt,
+      bounds: world.playBounds,
+      config: config.vehicle,
+    });
+    const { highway } = world;
+    const xinyi = world.mapName === 'xinyi';
+    let parked;
+    if (xinyi) {
+      // 真實地圖：巷子兩旁停汽車、大馬路人行道停一排排機車；出生點旁邊固定停一台車
+      parked = planOsmParking(world.graph, world.footprints, {
+        count: traffic.parkedCars,
+        seed: config.seed + 303,
+        starter: spawn.starter ? { type: STARTER_CAR_TYPE, color: STARTER_CAR_COLOR, ...spawn.starter } : null,
+        keepClear: this._home ? [spawn, start] : [spawn], // 出生點、家門口不停車
+        scooterRows: traffic.parkedScooterRows ?? 0,
+      });
+    } else {
+      parked = planParkedCars(world.layout, {
+        count: traffic.parkedCars,
+        seed: config.seed + 303,
+        // 出生點左前方路邊固定停一台車，一開始就能上車
+        starter: { type: STARTER_CAR_TYPE, color: STARTER_CAR_COLOR, x: spawn.roadX + curbOffset(config.city.roadWidth, STARTER_CAR_TYPE), z: spawn.z - 7, yaw: 0 },
+        // 不要擋到：玩家出生點、高架匝道的出入口、住宅車道
+        keepClear: [spawn, ...(highway ? highway.rampFeet() : []), ...world.layout.driveways.map((d) => ({ x: d.x, z: d.z, radius: 3.6 }))],
+        scooterRows: traffic.parkedScooterRows ?? 0,
+      });
+    }
+    const driveway = xinyi ? [] : planDrivewayCars(world.layout, { count: traffic.drivewayCars ?? 0, seed: config.seed + 313 });
+    const moving = planTrafficCars(traffic.carCount, config.seed + 505, traffic.scooterCount ?? 0);
+    this.vehicles.build([...parked, ...driveway, ...moving]);
+    // 駕駛座視角的駕駛艙（儀表板、方向盤、後照鏡）
+    this.cockpit = new Cockpit({ scene: this.scene, minimap: hud.el.minimap });
+    this.playerCar = new PlayerCar(this); // [V12 超跑]
+
+    if (xinyi) {
+      // 真實地圖：依照真實道路的車道、路口與人行道跑車流、紅綠燈和行人
+      // 燈桿四周 0.4 公尺都要是人行道（不會立在路緣上、更不會在車道上）
+      const onWalk = (x, z) => world.sidewalks.topOffset(x, z) >= 0;
+      const onSidewalk = (x, z) => onWalk(x, z) && onWalk(x + 0.4, z) && onWalk(x - 0.4, z) && onWalk(x, z + 0.4) && onWalk(x, z - 0.4);
+      this.roads = new OsmRoadNetwork(world.graph, { onSidewalk, isWalk: onWalk });
+      this.roads.markParked(parked); // 被路邊停車擋住的車道，AI 不開進去
+      if (this._home) this.playerCar.respawnNear(start.x, start.z); // 超跑停到家門口附近的路邊（用 [V12 超跑] 的重生方法）
+      this.trafficLights = new TrafficLights({
+        scene: this.scene,
+        network: this.roads,
+        collision,
+        heightAt: (x, z) => this.vehicles.heightAt(x, z, groundHeightAt(x, z) + 0.5), // 站在人行道上
+        timing: traffic.signals,
+        seed: config.seed + 404,
+      });
+      this.trafficLights.update(this.clock);
+      this.traffic = new TrafficSystem({
+        vehicles: this.vehicles,
+        network: this.roads,
+        lights: this.trafficLights,
+        collision,
+        highway: null,
+        config: traffic,
+        vehicleConfig: config.vehicle,
+        seed: config.seed + 606,
+      });
+      this.traffic.populate(start);
+      this.pedestrians = new OsmPedestrianSystem({
+        scene: this.scene,
+        lights: this.trafficLights,
+        collision,
+        config: config.pedestrians,
+        seed: config.seed + 707,
+        walks: new OsmWalks(world.graph, this.roads, { surface: world.sidewalks, heightAt: groundHeightAt }),
+      });
+      this.pedestrians.populate(start);
+    } else {
+      this.roads = new RoadNetwork(world.layout, { laneOffset: traffic.laneOffset });
+      this.trafficLights = new TrafficLights({
+        scene: this.scene,
+        network: this.roads,
+        collision,
+        heightAt: this.vehicles.heightAt,
+        timing: traffic.signals,
+        seed: config.seed + 404,
+      });
+      this.trafficLights.update(this.clock);
+      this.traffic = new TrafficSystem({
+        vehicles: this.vehicles,
+        network: this.roads,
+        lights: this.trafficLights,
+        collision,
+        highway,
+        config: traffic,
+        vehicleConfig: config.vehicle,
+        seed: config.seed + 606,
+      });
+      this.traffic.populate(spawn);
+      this.pedestrians = new PedestrianSystem({
+        scene: this.scene,
+        layout: world.layout,
+        roads: this.roads,
+        lights: this.trafficLights,
+        collision,
+        config: config.pedestrians,
+        seed: config.seed + 707,
+      });
+      this.pedestrians.populate(spawn);
+    }
+    this.pedestrians.onKnockDown = (ped, car) => this._onKnockDown(car);
+    // 走進建築：室內場景（櫃台、提款機能做什麼由 Shops 決定）
+    this.interiors = new InteriorSystem({
+      renderer: this.renderer,
+      vehicles: this.vehicles,
+      canUse: (station, door) => this.shops.hasStation(station, door),
+    });
+
+    this.dayNight = new DayNight({
+      scene: this.scene,
+      renderer: this.renderer,
+      environment: this.environment,
+      windowMaterials: world.windowMaterials,
+      lampMaterial: world.lampMaterial,
+      config: config.time,
+    });
+    this.nightLights = new NightLights({
+      scene: this.scene,
+      streetLights: world.layout.streetLights,
+      vehicles: this.vehicles,
+      curbHeight: xinyi ? CURB - ROAD_SURFACE_Y : config.city.curbHeight, // 人行道比路面高多少
+    });
+    this.weather = new Weather({
+      scene: this.scene,
+      container: this.container,
+      wetSurfaces: world.wetSurfaces,
+      traffic: this.traffic,
+      config: config.weather,
+      seed: config.seed + 909,
+    });
+
+    await step(0.86, '畫小地圖、安排任務…');
+    this.minimap = new Minimap({ canvas: hud.el.minimap, layout: world.layout, cityMap: xinyi ? drawXinyiMinimap(world.map, world.graph) : null });
+    if (this._home) this.minimap.home = { x: this._home.ax, z: this._home.az, color: '#ffb02e', label: '家' };
+    this.missions = xinyi ? { update() {}, populate() {} } : new MissionSystem({
+      scene: this.scene,
+      layout: world.layout,
+      hud,
+      minimap: this.minimap,
+      seed: config.seed + 1301,
+      sound: (kind) => this.audio.chime(kind),
+      earn: (reward) => {
+        this.life.earn(reward);
+        this.life.addStat('jobs');
+      },
+    });
+    this.missions.populate(spawn);
+    // [地圖導航] 全螢幕地圖（M）與導航；地圖關掉後繼續遊戲
+    this.navigation = new Navigation(this);
+    this.bigMap = new BigMap(this);
+    this.bigMap.onClose = () => this._closeMap();
+
+    await step(0.9, '放置玩家…');
+    this.motor = new CharacterMotor({
+      collision,
+      groundHeightAt,
+      gravity: config.player.gravity,
+      stepHeight: config.player.stepHeight,
+      bounds: world.playBounds,
+      obstacles: this.vehicles,
+    });
+    this.player = new Player(config.player, this.motor);
+    this.player.spawn(start); // 從家門口出發（棋盤城市：地圖的出生點）
+    if (this.view === 'third') this.player.pitch = -0.2; // 第三人稱一開始稍微往下看，看得到角色和前方的車
+    this.character = new CharacterModel();
+    const outfit = findOutfit(this.life.data.outfit);
+    if (outfit.colors) this.character.setColors(outfit.colors); // 上次在衣櫃換的衣服
+    this.character.setFacing(start.yaw);
+    this.scene.add(this.character.root);
+
+    const cam = config.camera;
+    // 鏡頭不能鑽到地面以下：地形，或鏡頭下方的高架橋面
+    const cameraGround = (x, z, below = Infinity) => Math.max(groundHeightAt(x, z), collision.surfaceTop(x, z, below));
+    this.firstPersonRig = new FirstPersonRig(this.camera, {
+      eyeHeight: config.player.eyeHeight,
+      stepHeight: config.player.stepHeight,
+      walkSpeed: config.player.walkSpeed,
+      fov: cam.fov,
+      runFovBoost: cam.runFovBoost,
+      headBob: cam.headBob,
+    });
+    this.thirdPersonRig = new ThirdPersonRig(this.camera, {
+      ...cam.thirdPerson,
+      collision,
+      groundHeightAt: cameraGround,
+      fov: cam.fov,
+      runFovBoost: cam.runFovBoost,
+      walkSpeed: config.player.walkSpeed,
+    });
+    this.vehicleRig = new VehicleRig(this.camera, {
+      ...cam.vehicle,
+      collision,
+      groundHeightAt: cameraGround,
+      fov: cam.fov,
+      mouseSensitivity: config.player.mouseSensitivity,
+      maxSpeed: config.vehicle.maxSpeed,
+    });
+    this._applyView();
+    this._updateCamera(0);
+    this.character.update(0, this.player);
+    this._updateShadowFocus();
+    this.environment.update(0, this._shadowFocus);
+
+    await step(0.93, '編譯著色器（第一次會比較久）…');
+    this.character.visible = true; // 隱藏的物件不會被預先編譯，先暫時顯示
+    this.cockpit.prewarm(this.vehicles.cars[0]); // 駕駛艙也先顯示一次（第一次上車才不會卡一下）
+    await this.renderer.compileAsync(this.scene, this.camera);
+    this._updateCockpit(0);
+    this._updateCharacter(0);
+
+    this.input = new Input(this.renderer.domElement);
+    this.input.onLockChange = (locked) => {
+      if (!locked && this.bigMap.isOpen) return; // [地圖導航] 打開地圖時放開滑鼠：遊戲已經暫停了，不要顯示暫停畫面
+      this._setPlaying(locked);
+    };
+    this.input.onLockError = () => this._handleLockError();
+    this.input.onEscape = () => {
+      if (this.playing && this.input.dragLook) this._setPlaying(false);
+    };
+    hud.onStart(() => this._requestPlay());
+    // [手機觸控] 搖桿與按鈕（手機、平板一開始就用；觸控筆電手指一碰螢幕就換成觸控）
+    this.touch = new TouchControls(this);
+    if (this.touchMode) this.touch.enable();
+
+    this.timer = new Timer();
+    this.timer.connect(document); // 切換分頁回來時不會累積一大段時間
+    hud.setLoading(1, '載入完成');
+    hud.showReady();
+    this.renderer.setAnimationLoop(() => this._frame());
+    // 分頁切到背景時暫停聲音（畫面停了，引擎聲不要一直響），也順便存檔
+    document.addEventListener('visibilitychange', () => {
+      this.audio.setSuspended(document.hidden);
+      if (document.hidden) this.save.flush();
+    });
+    // 關掉或重新整理網頁前把還沒寫入的進度存起來
+    window.addEventListener('pagehide', () => this.save.flush());
+    window.addEventListener('beforeunload', () => this.save.flush());
+  }
+
+  /** 開始／繼續遊戲：優先鎖定滑鼠；備用模式下直接開始 */
+  _requestPlay() {
+    this.audio.unlock();
+    this.touch?.enterFullscreen(); // [手機觸控] 手機第一次開始時切換成全螢幕（只試一次）
+    if (this.input.dragLook) this._setPlaying(true);
+    else this.input.requestLock();
+  }
+
+  _handleLockError() {
+    // 剛按 Esc 離開時，瀏覽器會要求等一下才能再次鎖定
+    if (performance.now() - this._lastUnlockTime < 1500) {
+      this.hud.showToast('請等一秒後再點一次畫面');
+      return;
+    }
+    // 這個瀏覽器不支援鎖定滑鼠：改用「按住左鍵拖曳」轉動視角
+    this.input.dragLook = true;
+    this.hud.setLookMode('drag');
+    this.hud.showToast('這個瀏覽器無法鎖定滑鼠，已改用「按住滑鼠左鍵拖曳」轉動視角', 5000);
+    this._setPlaying(true);
+  }
+
+  _frame() {
+    // 不傳入 rAF 的時間戳：Timer 內部統一用 performance.now()，經過時間永遠不會是負數
+    this.timer.update();
+    const rawDt = Math.max(0, this.timer.getDelta());
+    const dt = Math.min(rawDt, MAX_FRAME_TIME);
+    const { input } = this;
+
+    const mouse = input.consumeMouseDelta();
+    if (this.playing) {
+      if (this._busy) {
+        // 選單開著或昏倒中：滑鼠不轉視角、按鍵不觸發（選單自己會處理上下選擇與確定）
+        mouse.x = 0;
+        mouse.y = 0;
+      } else {
+        if (input.wasPressed('KeyV')) this._toggleView();
+        if (input.wasPressed('KeyF')) this._onUseKey();
+        if (input.wasPressed('KeyE')) this._onInteractKey();
+        if (input.wasPressed('KeyR')) this.hud.showToast(`天氣：${this.weather.next()}`, 1600);
+        if (input.wasPressed('KeyM')) this._openMap(); // [地圖導航] M：全螢幕地圖
+        if (input.wasPressed('KeyN')) {
+          // [地圖導航] 聲音開關改用 N（M 給地圖用）
+          const muted = this.audio.toggleMute();
+          this.hud.showToast(muted ? '聲音：關閉（再按 N 打開）' : '聲音：開啟', 1600);
+          this.audio.chime('toggle');
+        }
+      }
+      const inside = this.interiors.active; // 在室內時，外面的車流、行人、紅綠燈先暫停
+      if (!inside) {
+        this.clock += dt;
+        this.trafficLights.update(this.clock);
+        this.traffic.update(dt, this._getTrafficContext()); // AI 司機先決定油門方向盤，再一起跑車輛物理
+      }
+      if (this.mode === 'driving') this._updateDriving(dt, mouse);
+      else this._updateOnFoot(dt, mouse);
+      if (!inside) this.pedestrians.update(dt, this._getPedestrianContext()); // 車子動完之後，行人才知道有沒有被撞到
+      this.life.update(dt); // 很久沒受傷會慢慢回血
+      if (this._wasted) this._updateWasted(dt);
+      if (this._transition) this._updateTransition(dt);
+    }
+    this.save.update(dt); // 有變動時幾秒內自動存檔
+
+    this._updateCamera(dt);
+    this._updateCockpit(dt);
+    this.playerCar.update(dt); // [V12 超跑] 發動／熄火、儀表、車燈、引擎聲（要在 _updateAudio 之前）
+    this._updateCharacter(this.playing ? dt : 0);
+    this._updateTimeOfDay(dt);
+    this.navigation.update(dt); // [地圖導航] 剪掉走過的路線、偏離時重新規劃、抵達提示（要在小地圖更新之前）
+    this._updateMissions(dt);
+    this._updateAudio(dt);
+    this._updateShadowFocus();
+    this.environment.update(dt, this._shadowFocus);
+    this.quality.update(rawDt, this.playing);
+    this._updateHud(dt);
+    this.touch?.update(); // [手機觸控] 走路／開車換一組按鈕，依照畫面下方的提示顯示「上車」「互動」
+    input.endFrame();
+
+    if (!this.playing) {
+      this._pausedTimer += rawDt;
+      if (this._pausedTimer < PAUSED_FRAME_INTERVAL) return;
+      this._pausedTimer = 0;
+    }
+    if (this.interiors.active) {
+      this.interiors.render(this.camera); // 在室內：只畫房間
+      return;
+    }
+    // 後照鏡的畫面要在主畫面之前畫好
+    this.cockpit.renderMirrors(this.renderer, this.scene, this.playing ? dt : 1);
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  // ---------- 走路 ----------
+
+  _updateOnFoot(dt, mouse) {
+    const { player } = this;
+    player.look(mouse.x, mouse.y);
+    const inside = this.interiors.active;
+    if (!inside) {
+      this.vehicles.update(dt); // 被撞開的車會繼續滑動一下
+      this._checkCarHits(); // 被車撞到：扣血、被撞飛
+    }
+
+    // 從高處摔下來：落地那一瞬間往下的速度太快就受傷
+    const fallSpeed = player.velocity.y;
+    const airborne = !player.onGround;
+    const startY = player.position.y;
+    player.update(dt, this._readWalkIntent());
+    const landed = airborne && player.onGround && Math.abs(player.position.y - startY) < 3; // 掉出世界被送回出生點的不算
+    if (landed && fallSpeed < -FALL_SAFE_SPEED) this.life.hurt((-fallSpeed - FALL_SAFE_SPEED) * FALL_DAMAGE);
+
+    const p = player.position;
+    if (inside) {
+      // 室內：找旁邊的櫃台、提款機；走到門口再往外走就出去
+      this.interiors.update(dt, player);
+      this._nearbyVehicle = null;
+      this._nearbyDoor = null;
+      if (!this._busy && this.interiors.isWalkingOut(player)) this._startTransition(() => this._exitInterior());
+      return;
+    }
+    this._nearbyVehicle = this.vehicles.findEnterable(p.x, p.z, this.config.vehicle.enterDistance, p.y);
+    this._nearbyDoor = this.world.doorIndex ? this.world.doorIndex.nearest(p.x, p.z, DOOR_REACH, p.y) : null;
+  }
+
+  /** 走路時被開過來的車撞到：撞擊速度越快扣越多血，人會被撞飛一小段 */
+  _checkCarHits() {
+    const { player } = this;
+    const p = player.position;
+    const v = player.velocity;
+    const reach = player.radius + 0.25;
+    for (const car of this.vehicles.query(p.x - 6, p.z - 6, p.x + 6, p.z + 6, this._nearCars)) {
+      if (car.sleeping || car.speed < CAR_HIT_SPEED) continue;
+      if (car.position.y + car.height < p.y || car.position.y > p.y + player.height) continue;
+      const hit = circleVsObb(car, p.x, p.z, reach, this._carHit);
+      if (!hit) continue;
+      const closing = (car.vx - v.x) * hit.nx + (car.vz - v.z) * hit.nz; // 車子朝人衝過來的速度
+      if (closing < CAR_HIT_SPEED) continue;
+      if (!this.life.hurt((closing - 2) * CAR_HIT_DAMAGE)) continue; // 剛被撞過（冷卻中）就不重複計算
+      v.x += car.vx * 0.6 + hit.nx * 1.5;
+      v.z += car.vz * 0.6 + hit.nz * 1.5;
+      v.y = Math.max(v.y, 2 + closing * 0.12);
+      player.onGround = false;
+      this.audio.thud();
+      return;
+    }
+  }
+
+  /** 選單開著、昏倒送醫中、正在進出建築：角色不能動 */
+  get _busy() {
+    return this.menu.isOpen || this._wasted !== null || this._transition !== null;
+  }
+
+  _readWalkIntent() {
+    const { input } = this;
+    const down = (code) => input.isDown(code);
+    const intent = this._intent;
+    if (this._busy) {
+      intent.forward = 0;
+      intent.right = 0;
+      intent.run = false;
+      intent.jump = false;
+      return intent;
+    }
+    intent.forward = (down('KeyW') || down('ArrowUp') ? 1 : 0) - (down('KeyS') || down('ArrowDown') ? 1 : 0);
+    intent.right = (down('KeyD') || down('ArrowRight') ? 1 : 0) - (down('KeyA') || down('ArrowLeft') ? 1 : 0);
+    intent.run = down('ShiftLeft') || down('ShiftRight');
+    intent.jump = input.wasPressed('Space');
+    return intent;
+  }
+
+  /** 給 AI 司機的資訊：玩家在哪、開哪台車、鏡頭朝哪裡、路上有沒有行人 */
+  _getTrafficContext() {
+    const ctx = this._trafficContext;
+    ctx.focus = this.player.position;
+    ctx.playerCar = this.vehicle;
+    ctx.camera = this.camera;
+    const people = ctx.pedestrians;
+    people.length = 0;
+    if (this.mode === 'onFoot') people.push(this.player);
+    for (const ped of this.pedestrians.onRoad) people.push(ped); // 正在過馬路、或跌在馬路上的行人
+    return ctx;
+  }
+
+  /** 給行人的資訊：玩家在哪、是不是用走的、所有車輛、鏡頭 */
+  _getPedestrianContext() {
+    const ctx = this._pedestrianContext;
+    ctx.focus = this.player.position;
+    ctx.player = this.player;
+    ctx.playerOnFoot = this.mode === 'onFoot';
+    ctx.cars = this.vehicles.cars;
+    ctx.camera = this.camera;
+    ctx.rain = this.weather ? this.weather.rain : 0;
+    return ctx;
+  }
+
+  // ---------- 開車 ----------
+
+  _updateDriving(dt, mouse) {
+    const car = this.vehicle;
+    const { input, player } = this;
+    const down = (code) => input.isDown(code);
+    this.vehicleRig.look(mouse.x, mouse.y);
+
+    const controls = car.controls;
+    if (this._wasted) {
+      // 昏倒了：放開油門、車子自己煞停
+      Object.assign(controls, { throttle: 0, brake: 0, steer: 0, handbrake: false, autoBrake: true });
+    } else {
+      controls.throttle = down('KeyW') || down('ArrowUp') ? 1 : 0;
+      controls.brake = down('KeyS') || down('ArrowDown') ? 1 : 0;
+      controls.steer = (down('KeyA') || down('ArrowLeft') ? 1 : 0) - (down('KeyD') || down('ArrowRight') ? 1 : 0);
+      controls.handbrake = down('Space');
+      controls.autoBrake = this._exitPending;
+    }
+    this.vehicles.update(dt);
+    // 開車撞得太用力會受傷（騎機車更危險）
+    if (car.impact > CRASH_SAFE_IMPACT) {
+      const scooter = car.spec.kind === 'scooter';
+      this.life.hurt((car.impact - CRASH_SAFE_IMPACT) * CRASH_DAMAGE * (scooter ? 2 : 1), 0.8);
+    }
+
+    // 玩家跟著車子移動（之後的小地圖、存檔、多人連線都會用到玩家位置）
+    player.position.copy(car.position);
+    player.velocity.set(car.vx, 0, car.vz);
+
+    if (this._exitPending && Math.abs(car.forwardSpeed) < this.config.vehicle.exitSpeed) this._exitVehicle();
+  }
+
+  /** F 鍵：走路時上車（路上停著的車也搶得到）；開車時下車（車速太快會先自動煞車，再按一次 F 取消） */
+  _onUseKey() {
+    if (this.interiors.active) return; // 室內沒有車
+    if (this.mode === 'onFoot') {
+      const p = this.player.position;
+      const car = this.vehicles.findEnterable(p.x, p.z, this.config.vehicle.enterDistance, p.y);
+      if (!car) return;
+      if (car.ai) {
+        this.traffic.release(car);
+        this.hud.showToast('原本的司機嚇得下車跑走了', 2200);
+      }
+      this._enterVehicle(car);
+      return;
+    }
+    if (this._exitPending) {
+      this._exitPending = false;
+      return;
+    }
+    if (Math.abs(this.vehicle.forwardSpeed) < this.config.vehicle.exitSpeed) this._exitVehicle();
+    else this._exitPending = true;
+  }
+
+  _enterVehicle(car) {
+    this.vehicle = car;
+    car.driven = true;
+    car.wake();
+    if (car.spec.kind === 'scooter') this.vehicles.setRiderColors(car, PLAYER_RIDER.shirt, PLAYER_RIDER.helmet); // 騎士換成玩家
+    this.mode = 'driving';
+    this._exitPending = false;
+    this._nearbyVehicle = null;
+    this._nearbyDoor = null;
+    this.player.velocity.set(0, 0, 0);
+    this._applyView();
+    this.audio.door();
+  }
+
+  _exitVehicle() {
+    const car = this.vehicle;
+    const { player } = this;
+    this._exitPending = false;
+    const spot = this.vehicles.findExitSpot(car, this.motor, player.radius, player.height);
+    if (!spot) {
+      this.hud.showToast('這裡沒有空間下車，換個地方再試試');
+      return;
+    }
+    this._leaveVehicle();
+    this.audio.door();
+    player.teleport({ x: spot.x, y: spot.y, z: spot.z, yaw: car.yaw, pitch: this.view === 'third' ? -0.25 : 0 });
+    this.character.setFacing(car.yaw);
+    this._applyView();
+  }
+
+  /** 離開車子（玩家要站到哪裡由呼叫的人決定） */
+  _leaveVehicle() {
+    const car = this.vehicle;
+    car.driven = false;
+    Object.assign(car.controls, { throttle: 0, brake: 0, steer: 0, handbrake: false, autoBrake: false });
+    this.vehicle = null;
+    this.mode = 'onFoot';
+    this._exitPending = false;
+  }
+
+  // ---------- 店家、生命值、罰單 ----------
+
+  /** E 鍵：在門口走進建築；在室內的櫃台、提款機旁邊使用服務（買東西、銀行、醫院…），在門口離開 */
+  _onInteractKey() {
+    if (this.mode !== 'onFoot') return;
+    const v = this.player.velocity;
+    if (this.interiors.active) {
+      const station = this.interiors.nearest;
+      if (!station) return;
+      v.x = 0;
+      v.z = 0;
+      if (station.action === 'exit') this._startTransition(() => this._exitInterior());
+      else this.shops.openStation(station, this.interiors.door);
+      return;
+    }
+    const door = this._nearbyDoor;
+    if (!door) return;
+    v.x = 0;
+    v.z = 0;
+    this._startTransition(() => this._enterInterior(door));
+  }
+
+  // ---------- 進出建築 ----------
+
+  /** 進出建築：畫面先變黑，換好場景再亮回來 */
+  _startTransition(action) {
+    if (this._transition) return;
+    this._transition = { timer: 0, action, done: false };
+    this.hud.setFade(true);
+  }
+
+  _updateTransition(dt) {
+    const t = this._transition;
+    t.timer += dt;
+    if (!t.done && t.timer >= FADE_OUT) {
+      t.done = true;
+      t.action();
+      this.hud.setFade(false);
+    }
+    if (t.timer >= FADE_OUT + FADE_IN) this._transition = null;
+  }
+
+  /**
+   * 走進建築：建好房間，把玩家、碰撞和鏡頭換到室內。回傳有沒有進去。
+   * 自己的家用 home 版面；wake：昏倒送醫後在家裡的床邊醒來（不播開門聲、不顯示名稱）。
+   */
+  _enterInterior(door, { wake = false } = {}) {
+    const isHome = door.id === this._home?.id;
+    let spot;
+    try {
+      spot = this.interiors.enter(door, { night: this.dayNight.lights, isHome, wake });
+    } catch (error) {
+      console.error('室內建立失敗', error);
+      this.interiors.leave();
+      if (!wake) {
+        this.hud.showToast('這棟建築現在進不去');
+        this.shops.open(door); // 至少還能在門口使用服務
+      }
+      return false;
+    }
+    const { motor, thirdPersonRig: rig } = this;
+    this._outdoor = {
+      collision: motor.collision,
+      groundHeightAt: motor.groundHeightAt,
+      bounds: motor.bounds,
+      obstacles: motor.obstacles,
+      cameraCollision: rig.collision,
+      cameraGround: rig.groundHeightAt,
+    };
+    motor.collision = this.interiors.collision;
+    motor.groundHeightAt = () => 0;
+    motor.bounds = this.interiors.bounds;
+    motor.obstacles = null;
+    // 進門的位置被家具擋住的話，往門口挪一點
+    const { player } = this;
+    while (spot.z < -0.7 && !motor.fits(spot.x, 0, spot.z, player.radius, player.height)) spot.z += 0.1;
+    rig.collision = this.interiors.collision;
+    rig.groundHeightAt = () => 0;
+    this.interiors.scene.add(this.character.root);
+    this._roomYaw = Math.atan2(door.nx, door.nz); // 房間的 −Z（往裡面走）＝外面世界往建築裡面的方向
+    this._placePlayer(spot);
+    if (!wake) {
+      this.audio.door();
+      this.shops.describe(door);
+    }
+    return true;
+  }
+
+  /** 走出建築：回到門外，面向外面 */
+  _exitInterior() {
+    const door = this.interiors.door;
+    this._leaveInterior();
+    if (door) this._placePlayer(this._doorSpot(door));
+    this.audio.door();
+  }
+
+  /** 把碰撞、鏡頭和角色換回外面的世界（玩家要站到哪裡由呼叫的人決定） */
+  _leaveInterior() {
+    if (!this.interiors.active) return;
+    this.interiors.leave();
+    const o = this._outdoor;
+    if (o) {
+      const { motor, thirdPersonRig: rig } = this;
+      motor.collision = o.collision;
+      motor.groundHeightAt = o.groundHeightAt;
+      motor.bounds = o.bounds;
+      motor.obstacles = o.obstacles;
+      rig.collision = o.cameraCollision;
+      rig.groundHeightAt = o.cameraGround;
+      this._outdoor = null;
+    }
+    this.scene.add(this.character.root);
+  }
+
+  /** 門外的位置：站在門口再往外一點，面向外面 */
+  _doorSpot(door) {
+    const { world } = this;
+    const x = door.ax + door.nx * 0.6;
+    const z = door.az + door.nz * 0.6;
+    const y = world.collision.topAt(x, z, door.y + 0.6, world.groundHeightAt(x, z));
+    return { x, y, z, yaw: Math.atan2(-door.nx, -door.nz) };
+  }
+
+  /** 把玩家放到某個位置（進出建築、送醫） */
+  _placePlayer(spot) {
+    this.player.teleport({ ...spot, pitch: this.view === 'third' ? -0.2 : 0 });
+    this.character.setFacing(spot.yaw);
+    this._nearbyVehicle = null;
+    this._nearbyDoor = null;
+    this._applyView();
+  }
+
+  /** 玩家在外面世界的位置（在室內時是走進來的那個門口） */
+  _worldPosition() {
+    if (this.interiors.active) {
+      const door = this.interiors.door;
+      const w = this._doorPoint;
+      w.x = door.ax;
+      w.y = door.y;
+      w.z = door.az;
+      return w;
+    }
+    return this.mode === 'driving' ? this.vehicle.position : this.player.position;
+  }
+
+  /** 室內的方向換算成外面世界的方向 */
+  _worldYaw(yaw) {
+    return this.interiors.active ? yaw + this._roomYaw : yaw;
+  }
+
+  /** 行人被撞倒：是玩家開的車就開罰單（有店家可以繳罰單的地圖才開） */
+  _onKnockDown(car) {
+    if (!car || car !== this.vehicle || !this.world.doorIndex) return;
+    this.life.addFine(KNOCKDOWN_FINE);
+    this.hud.showToast(`撞到行人了！罰單 ${formatMoney(KNOCKDOWN_FINE)}（可以到警察局、郵局或便利商店繳）`, 3400);
+  }
+
+  /** 生命值歸零：畫面慢慢變暗 → 送到最近的醫院 → 付醫藥費、生命值回滿 */
+  _onWasted() {
+    if (this._transition) {
+      this._transition = null; // 正在進出建築：取消
+      this.hud.setFade(false);
+    }
+    this._wasted = { timer: 0, respawned: false };
+    this.menu.close();
+    this._exitPending = false;
+    this.hud.setWasted(true, '');
+    this.audio.chime('fail');
+  }
+
+  _updateWasted(dt) {
+    const state = this._wasted;
+    state.timer += dt;
+    if (!state.respawned && state.timer >= WASTED_RESPAWN) {
+      state.respawned = true;
+      const where = this._sendToHospital();
+      const fee = Math.min(this.life.cash, HOSPITAL_FEE);
+      if (fee > 0) this.life.pay(fee);
+      this.life.revive();
+      this.hud.setWasted(true, fee > 0 ? `在${where}醒來，付了醫藥費 ${formatMoney(fee)}` : `在${where}醒來`);
+    }
+    if (state.timer >= WASTED_END) {
+      this._wasted = null;
+      this.hud.setWasted(false);
+    }
+  }
+
+  /**
+   * 昏倒：送醫治療之後回家，在家裡的床邊醒來；沒有家的地圖（棋盤城市）在最近的醫院門口醒來
+   * （地圖上沒有醫院就回出生點）。回傳醒來的地點
+   */
+  _sendToHospital() {
+    if (this.mode === 'driving') this._leaveVehicle();
+    const p = this._worldPosition();
+    this._leaveInterior(); // 在室內昏倒：先回到外面
+    const { world } = this;
+    const home = this._home;
+    let hospital = null;
+    let best = Infinity;
+    for (const door of home ? [] : (world.doors ?? [])) {
+      if (door.use !== 'hospital') continue;
+      const d = Math.hypot(door.ax - p.x, door.az - p.z);
+      if (d < best) {
+        best = d;
+        hospital = door;
+      }
+    }
+    let spot;
+    if (home) {
+      spot = this._doorSpot(home); // 先到家門口（超跑停在這附近），再進到家裡
+    } else if (hospital) {
+      spot = this._doorSpot(hospital); // 站在醫院門口再往外一點，面向外面
+    } else {
+      const s = world.spawnPoint;
+      spot = { x: s.x, y: world.collision.topAt(s.x, s.z, 1, world.groundHeightAt(s.x, s.z)), z: s.z, yaw: s.yaw };
+    }
+    this._placePlayer(spot);
+    this.playerCar.respawnNear(spot.x, spot.z); // [V12 超跑] 每次重生，超跑都停在附近的路邊
+    if (home) return this._enterInterior(home, { wake: true }) ? '家裡' : '家門口';
+    return hospital ? hospital.name : '出生點附近';
+  }
+
+  /** 時間往前跳（旅館休息、上課） */
+  _advanceHours(hours) {
+    const total = this.dayNight.hour + hours;
+    this.day += Math.floor(total / 24);
+    this.dayNight.setHour(total);
+  }
+
+  /** 睡到明天（或今天）的某個時間 */
+  _sleepUntil(hour) {
+    let wait = (hour - this.dayNight.hour + 24) % 24;
+    if (wait < 0.25) wait += 24;
+    this._advanceHours(wait);
+  }
+
+  // ---------- 自己的家 ----------
+
+  /**
+   * 玩家的家（只有信義區）。存檔記住門的 id，和用第幾版規則分配的（homeRule）：
+   * - 存檔裡的家還在就用它。舊規則分到的平房（2026-12-14 開發中的版本），附近有公寓時搬到公寓，只搬一次。
+   * - 同時開著好幾個分頁時，用別的分頁剛用新規則分到的家，大家才會是同一間。
+   * - 第一次玩：在 near 附近隨機挑一間門口站得下人的公寓（優先挑面向馬路的，見 Home.js）。
+   * 以後做買房子時直接 life.setHome(door.id) 就好，homeRule 不用動，買的房子不會被換掉。
+   */
+  _setupHome(near) {
+    const { world, config } = this;
+    const data = this.life.data;
+    const welcomeBack = (door) => `你在家門口：${door.address || '我的家'}（小地圖上的「家」）`;
+    const settle = (door) => {
+      if (data.homeRule !== HOME_RULE) {
+        data.homeRule = HOME_RULE;
+        this.save.markDirty();
+      }
+      return door;
+    };
+    const saved = findHome(world, this.life.home);
+    if (saved && (data.homeRule === HOME_RULE || isApartment(saved))) {
+      this._welcome = welcomeBack(saved);
+      return settle(saved);
+    }
+    const stored = this.save.stored();
+    const shared = stored?.homeRule === HOME_RULE ? findHome(world, stored.home) : null;
+    if (shared) {
+      this.life.setHome(shared.id);
+      this._welcome = welcomeBack(shared);
+      return settle(shared);
+    }
+    const probe = new CharacterMotor({
+      collision: world.collision,
+      groundHeightAt: (x, z) => world.groundHeightAt(x, z),
+      gravity: config.player.gravity,
+      stepHeight: config.player.stepHeight,
+      bounds: world.playBounds,
+    });
+    const fits = (door) => {
+      const s = this._doorSpot(door);
+      return probe.fits(s.x, s.y, s.z, config.player.radius, config.player.height);
+    };
+    const home = pickHome(world, near, { fits, apartmentsOnly: Boolean(saved) });
+    if (!home) {
+      if (!saved) return null;
+      this._welcome = welcomeBack(saved); // 附近沒有公寓：留在原本的家
+      return settle(saved);
+    }
+    this.life.setHome(home.id);
+    settle(home);
+    this.save.flush(); // 馬上寫入：同時開著的其他分頁也會用這一間
+    const where = `${home.address || '住宅'}（小地圖上的「家」），回家可以睡覺存檔、換衣服、叫車`;
+    this._welcome = saved ? `搬到新家了：${where}` : `歡迎來到信義區！這是你的家：${where}`;
+    return home;
+  }
+
+  /** 家裡的衣櫃：換衣服（記在存檔裡，下次打開遊戲還是穿這套） */
+  _wear(id) {
+    const outfit = findOutfit(id);
+    this.character.setColors(outfit.colors);
+    this.life.setOutfit(outfit.id);
+  }
+
+  /** 家裡的鑰匙架：把超跑叫到家門口附近的路邊 */
+  _summonCar() {
+    if (!this._home || !this.playerCar.car) return false;
+    const spot = this._doorSpot(this._home);
+    this.playerCar.respawnNear(spot.x, spot.z); // 用 [V12 超跑] 的重生方法：停到附近的路邊、熄火、加滿油
+    return true;
+  }
+
+  /** 家裡電視的新聞：時間、天氣、氣溫 */
+  _newsText() {
+    return `新聞快報：現在 ${this.dayNight.label}，信義區${this.weather.label}，氣溫 ${Math.round(this._temperature())}°C`;
+  }
+
+  /** 氣溫：下午最熱、半夜最涼，下雨再涼一點 */
+  _temperature() {
+    return 26 + 4 * Math.cos(((this.dayNight.hour - 14) / 24) * Math.PI * 2) - this.weather.rain * 3;
+  }
+
+  // ---------- 視角與鏡頭 ----------
+
+  _toggleView() {
+    this.view = this.view === 'third' ? 'first' : 'third';
+    this._applyView();
+    const scooter = this.mode === 'driving' && this.vehicle.spec.kind === 'scooter';
+    const names =
+      this.mode === 'driving' ? { third: '追車視角', first: scooter ? '騎士視角' : '駕駛座視角' } : { third: '第三人稱視角', first: '第一人稱視角' };
+    this.hud.showToast(names[this.view], 1400);
+  }
+
+  /** 依照目前的狀態（走路／開車、第一／第三人稱）調整鏡頭、角色與畫面提示 */
+  _applyView() {
+    const driving = this.mode === 'driving';
+    const first = this.view === 'first';
+    const tp = this.config.camera.thirdPerson;
+    if (first) this.player.setPitchLimits();
+    else this.player.setPitchLimits(tp.pitchMin, tp.pitchMax);
+    this.firstPersonRig.reset();
+    this.thirdPersonRig.reset();
+    if (driving) this.vehicleRig.reset(this.vehicle);
+    // 駕駛座視角看儀表板就好，畫面上的時速表收起來；第一人稱騎機車時不畫自己的騎士
+    this.hud.setMode({ driving, crosshair: !driving && first, speed: driving && !first });
+    this.vehicles.setHiddenRider(driving && first ? this.vehicle : null);
+    this._prompt = null;
+    this.hud.setPrompt(null);
+  }
+
+  _updateCamera(dt) {
+    if (this.mode === 'driving') this.vehicleRig.update(dt, this.vehicle, this.view);
+    else if (this.view === 'first') this.firstPersonRig.update(dt, this.player);
+    else this.thirdPersonRig.update(dt, this.player);
+  }
+
+  /** 駕駛座視角：駕駛艙跟著車子，更新方向盤、指針、儀表數字 */
+  _updateCockpit(dt) {
+    const active = this.mode === 'driving' && this.view === 'first';
+    const info = this._cockpitInfo;
+    if (active) {
+      info.clock = this.dayNight.label;
+      info.weather = this.weather.label;
+      info.night = this.dayNight.lights;
+      info.temperature = this._temperature();
+      this.cockpit.mirrorsOn = this.config.camera.vehicle.mirrors !== false && this.quality.level.shadows;
+    }
+    this.cockpit.update(dt, this.vehicle, active, info);
+  }
+
+  _updateCharacter(dt) {
+    const onFoot = this.mode === 'onFoot';
+    this.character.visible = onFoot && this.view === 'third' && this.thirdPersonRig.currentDistance > HIDE_CHARACTER_DISTANCE;
+    if (onFoot) this.character.update(dt, this.player);
+  }
+
+  /** [地圖導航] M：打開全螢幕地圖。遊戲暫停（不顯示暫停畫面），放開滑鼠讓你點地圖 */
+  _openMap() {
+    this.bigMap.open();
+    this._setPlaying(false, false);
+    this.input.releaseLock();
+  }
+
+  /** [地圖導航] 地圖關掉了：繼續遊戲（重新鎖定滑鼠） */
+  _closeMap() {
+    // 按 Esc 不算「使用者操作」，瀏覽器不讓程式鎖定滑鼠：改成顯示暫停畫面，點一下就繼續
+    if (this.input.dragLook || navigator.userActivation?.isActive !== false) this._requestPlay();
+    else this.hud.showPaused();
+    // 鎖定滑鼠沒成功（例如瀏覽器要求等一下）：也顯示暫停畫面
+    clearTimeout(this._mapResumeTimer);
+    this._mapResumeTimer = setTimeout(() => {
+      if (!this.playing && !this.bigMap.isOpen) this.hud.showPaused();
+    }, 800);
+  }
+
+  _setPlaying(playing, overlay = true) {
+    if (this.playing && !playing) this._lastUnlockTime = performance.now();
+    this.playing = playing;
+    this._pausedTimer = 0;
+    if (!playing) this.menu.close(); // 暫停時把店家選單關掉（繼續之後再按 E 打開）
+    if (!playing) this.touch?.releaseAll(); // [手機觸控] 暫停時放開搖桿和按鈕
+    if (!playing) for (const car of this.vehicles.cars) car.impact = 0; // 暫停時鏡頭不要一直震動
+    if (playing) this.hud.showPlaying();
+    else if (overlay) this.hud.showPaused(); // [地圖導航] 打開地圖時不顯示暫停畫面
+    if (playing && this._welcome) {
+      this.hud.showToast(this._welcome, 4200); // 告訴玩家家在哪裡（只在第一次按「開始」時）
+      this._welcome = null;
+    }
+  }
+
+  /** 陰影範圍放在鏡頭前方一點，眼前看到的地方才有陰影 */
+  _updateShadowFocus() {
+    const { position, rotation } = this.camera;
+    const ahead = this.config.graphics.shadowDistance * 0.4;
+    this._shadowFocus.set(
+      position.x - Math.sin(rotation.y) * ahead,
+      this.player.position.y,
+      position.z - Math.cos(rotation.y) * ahead,
+    );
+  }
+
+  // ---------- 時間與天氣 ----------
+
+  /** 日夜與天氣：時間往前走（按住 T 快轉），城市的燈光跟著天色亮起來；雲、雨、閃電 */
+  _updateTimeOfDay(dt) {
+    const { dayNight, weather } = this;
+    weather.update(dt, { camera: this.camera, lights: dayNight.lights, running: this.playing });
+    const hourBefore = dayNight.hour;
+    dayNight.update(dt, {
+      camera: this.camera,
+      fast: this.playing && !this._busy && this.input.isDown('KeyT'),
+      running: this.playing,
+      overcast: weather.overcast,
+      rain: weather.rain,
+    });
+    if (dayNight.hour < hourBefore - 12) this.day++; // 過了半夜十二點
+    weather.applyFlash(this.environment, this.renderer);
+    this.vehicles.setNight(Math.round(dayNight.lights * 10) / 10);
+    // 路燈的真光源以玩家前方一點點為中心（鏡頭看得到的地方優先）
+    const driving = this.mode === 'driving';
+    const target = this._worldPosition();
+    const ahead = driving ? 10 : 5;
+    const yaw = this._worldYaw(this.camera.rotation.y);
+    this._lightFocus.set(target.x - Math.sin(yaw) * ahead, target.y, target.z - Math.cos(yaw) * ahead);
+    this.nightLights.update(dayNight.lights, driving ? this.vehicle : null, this._lightFocus, weather.wetness);
+  }
+
+  // ---------- 任務與小地圖 ----------
+
+  _updateMissions(dt) {
+    const driving = this.mode === 'driving';
+    const position = this._worldPosition();
+    const speed = driving ? this.vehicle.forwardSpeed : 0;
+    const status = this._missionStatus;
+    status.x = position.x;
+    status.z = position.z;
+    status.driving = driving;
+    status.speed = speed;
+    this.missions.update(dt, status, this.playing);
+
+    let facing = this.player.yaw;
+    if (driving) facing = this.vehicle.yaw;
+    else if (this.view === 'third') facing = this.character.root.rotation.y;
+    this.minimap.update(dt, { x: position.x, z: position.z, heading: this._worldYaw(this.camera.rotation.y), facing: this._worldYaw(facing), speed, driving });
+  }
+
+  // ---------- 聲音 ----------
+
+  _updateAudio(dt) {
+    const { audio } = this;
+    if (!audio.ready) return;
+    const driving = this.mode === 'driving';
+    const car = driving ? this.vehicle : null;
+    const focus = this._worldPosition();
+    const inside = this.interiors.active; // 室內聽到的外面聲音比較小、比較悶
+
+    // 附近有幾台正在開的車（越近算越多）
+    let traffic = 0;
+    for (const other of this.traffic.cars) {
+      if (!other.ai || other === car) continue;
+      const d = Math.hypot(other.position.x - focus.x, other.position.z - focus.z);
+      if (d < 45 && Math.abs(other.forwardSpeed) > 2) traffic += 1 - d / 45;
+    }
+
+    if (this.playing) {
+      // 撞擊聲：玩家附近 70 公尺內的車撞到東西
+      for (const other of this.vehicles.cars) {
+        if (inside || other.impact < 1.8) continue;
+        const d = Math.hypot(other.position.x - focus.x, other.position.z - focus.z);
+        if (d > 70) continue;
+        const last = this._crashTimes.get(other) ?? -Infinity;
+        if (this.clock - last < 0.3) continue;
+        this._crashTimes.set(other, this.clock);
+        audio.crash(other.impact, other === car ? 0 : d);
+      }
+      if (this.weather.strikes !== this._lastStrikes) {
+        this._lastStrikes = this.weather.strikes;
+        audio.thunder();
+      }
+      const knockdowns = this.pedestrians.stats.knockdowns;
+      if (knockdowns !== this._lastKnockdowns) {
+        this._lastKnockdowns = knockdowns;
+        audio.thud();
+      }
+      // 腳步聲
+      const steps = this.character.steps;
+      if (steps !== this._lastSteps) {
+        this._lastSteps = steps;
+        if (!driving) {
+          const v = this.player.velocity;
+          audio.footstep(Math.min(1, Math.max(0, (Math.hypot(v.x, v.z) - 3) / 3)), inside ? 0 : this.weather.wetness);
+        }
+      }
+    }
+
+    const s = this._audioState;
+    s.playing = this.playing;
+    s.driving = driving;
+    s.speed = car ? car.forwardSpeed : 0;
+    s.throttle = car ? car.controls.throttle : 0;
+    s.pitch = car ? car.spec.enginePitch ?? 1 : 1; // 機車的引擎聲比較尖、公車比較低沉
+    s.skid = car ? car.sideSpeed : 0;
+    s.horn = driving && this.playing && this.input.isDown('KeyH');
+    s.rain = this.weather.rain * (inside ? 0.25 : 1);
+    s.wind = inside ? 0 : this.weather.windSpeed;
+    s.night = this.dayNight.lights;
+    s.traffic = inside ? traffic * 0.3 : traffic;
+    audio.update(dt, s);
+  }
+
+  // ---------- 畫面資訊 ----------
+
+  _updateHud(dt) {
+    let prompt = null;
+    const door = this._nearbyDoor;
+    if (this.playing && !this._busy) {
+      if (this.mode === 'driving') prompt = this._exitPending ? 'exiting' : null;
+      else if (this.interiors.active) {
+        const station = this.interiors.nearest; // 室內的櫃台、提款機、出口
+        prompt = station ? `station:${this.interiors.door.id}:${this.interiors.stations.indexOf(station)}` : null;
+      } else if (door) prompt = `door:${door.id}:${this._nearbyVehicle ? 1 : 0}`; // 店家門口（旁邊剛好有車時兩個提示一起顯示）
+      else if (this._nearbyVehicle) prompt = 'enter';
+    }
+    if (prompt !== this._prompt) {
+      this._prompt = prompt;
+      if (prompt?.startsWith('door:')) {
+        const parts = [`<kbd>E</kbd> ${escapeHtml(this.shops.promptFor(door))}`];
+        if (this._nearbyVehicle) parts.unshift('<kbd>F</kbd> 上車');
+        this.hud.setPrompt('door', parts.join('　'));
+      } else if (prompt?.startsWith('station:')) {
+        this.hud.setPrompt('door', `<kbd>E</kbd> ${escapeHtml(this.interiors.nearest.label)}`);
+      } else this.hud.setPrompt(prompt);
+    }
+    if (this.mode === 'driving') this.hud.setSpeed(this.vehicle.forwardSpeed * 3.6);
+    this._updateStats(dt);
+  }
+
+  _updateStats(dt) {
+    this._statsTimer += dt;
+    if (this._statsTimer < STATS_INTERVAL) return;
+    this._statsTimer = 0;
+    const { player } = this;
+    const where = this._worldPosition();
+    let speed;
+    let state;
+    if (this.mode === 'driving') {
+      const car = this.vehicle;
+      const forward = car.forwardSpeed;
+      speed = car.speed;
+      if (Math.abs(forward) < 0.5) state = '停車';
+      else if (forward < 0) state = '倒車';
+      else if (car.controls.handbrake && Math.abs(car.sideSpeed) > 2.5) state = '甩尾';
+      else state = '駕駛';
+    } else {
+      speed = player.horizontalSpeed;
+      state = '站立';
+      if (!player.onGround) state = '空中';
+      else if (player.isRunning && speed > 0.5) state = '奔跑';
+      else if (speed > 0.3) state = '行走';
+      if (this.interiors.active) state = `室內・${state}`;
+    }
+    this.hud.setStats({
+      time: `${this.dayNight.label} ${this.weather.label}`,
+      fps: this.quality.fps,
+      quality: this.quality.level.name,
+      x: where.x,
+      z: where.z,
+      speedKmh: speed * 3.6,
+      state,
+    });
+  }
+
+  _applyQuality() {
+    const level = this.quality.level;
+    this.environment?.setShadows(level.shadows, level.shadowMapSize);
+    this.interiors?.setShadows(level.shadows);
+    this._onResize();
+  }
+
+  _onResize() {
+    const width = this.container.clientWidth || window.innerWidth;
+    const height = this.container.clientHeight || window.innerHeight;
+    if (width === 0 || height === 0) return; // 視窗被縮到看不見時先不處理
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setPixelRatio(this.quality.pixelRatio);
+    this.renderer.setSize(width, height);
+  }
+}

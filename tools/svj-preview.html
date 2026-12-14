@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <title>V12 超跑模型預覽（開發用）</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #10141a; overflow: hidden; font-family: system-ui, sans-serif; }
+      #info { position: fixed; left: 10px; top: 8px; color: #cfd8e3; font-size: 12px; background: rgba(0,0,0,.45); padding: 6px 9px; border-radius: 6px; white-space: pre; }
+    </style>
+  </head>
+  <body>
+    <div id="info">拖曳旋轉、滾輪縮放；開發者工具：view('front'|'side'|'rear'|'threeq'|'top'|'cockpit')</div>
+    <script type="module">
+      import * as THREE from 'three';
+      import { Sky } from 'three/addons/objects/Sky.js';
+      import { SvjModel } from '/src/vehicles/svj/SvjModel.js';
+      import { CABIN_FILL } from '/src/vehicles/svj/materials.js';
+
+      const renderer = new THREE.WebGLRenderer({ antialias: true, stencil: false });
+      renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+      renderer.setSize(innerWidth, innerHeight);
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 0.6;
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFShadowMap;
+      document.body.appendChild(renderer.domElement);
+
+      const scene = new THREE.Scene();
+      const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.05, 2000);
+
+      // 和遊戲一樣的天空、太陽、環境光
+      const sky = new Sky();
+      sky.scale.setScalar(10000);
+      const u = sky.material.uniforms;
+      u.turbidity.value = 2.2; u.rayleigh.value = 1.1; u.mieCoefficient.value = 0.004; u.mieDirectionalG.value = 0.8;
+      const sunDir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - 38), THREE.MathUtils.degToRad(145));
+      u.sunPosition.value.copy(sunDir);
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const envScene = new THREE.Scene();
+      envScene.add(sky);
+      u.showSunDisc && (u.showSunDisc.value = 0);
+      scene.environment = pmrem.fromScene(envScene).texture;
+      scene.environmentIntensity = 0.38;
+      scene.add(sky);
+      u.showSunDisc && (u.showSunDisc.value = 1);
+      scene.add(new THREE.HemisphereLight('#d6e6ff', '#6b5d4c', 0.3));
+      const sun = new THREE.DirectionalLight('#fff3df', 4.6);
+      // 車廂補光：和遊戲裡中午坐在車上一樣（PlayerCar._updateCabinFill：太陽 × 2.4 ＋ 天空 × 7）
+      CABIN_FILL.value.copy(sun.color).multiplyScalar(4.6 * 2.4).add(new THREE.Color('#d6e6ff').multiplyScalar(0.3 * 7));
+      sun.position.copy(sunDir).multiplyScalar(30);
+      sun.castShadow = true;
+      sun.shadow.mapSize.set(2048, 2048);
+      Object.assign(sun.shadow.camera, { left: -6, right: 6, top: 6, bottom: -6, near: 1, far: 80 });
+      sun.shadow.bias = -0.0004;
+      sun.shadow.normalBias = 0.02;
+      scene.add(sun);
+
+      // 地面：深灰色柏油
+      const ground = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.MeshStandardMaterial({ color: '#3b3d40', roughness: 0.92 }));
+      ground.rotation.x = -Math.PI / 2;
+      ground.receiveShadow = true;
+      scene.add(ground);
+      const lines = new THREE.Mesh(new THREE.PlaneGeometry(0.15, 200), new THREE.MeshStandardMaterial({ color: '#d9d6cc', roughness: 0.8 }));
+      lines.rotation.x = -Math.PI / 2;
+      lines.position.set(2.2, 0.002, 0);
+      scene.add(lines);
+
+      const t0 = performance.now();
+      const model = new SvjModel();
+      const buildMs = performance.now() - t0;
+      scene.add(model.group);
+
+      // 假的車子狀態（模型只需要這些欄位）
+      const car = {
+        position: new THREE.Vector3(0, 0, 0), yaw: 0, groundPitch: 0, groundRoll: 0, bodyPitch: 0, bodyRoll: 0, steer: 0,
+        forwardSpeed: 0, yawRate: 0, longAccel: 0, wheelSpin: 0, drivetrain: null, bodyMatrix: new THREE.Matrix4(),
+      };
+      const euler = new THREE.Euler(0, 0, 0, 'YXZ');
+      function writeBody() {
+        euler.set(car.groundPitch + car.bodyPitch, car.yaw, car.groundRoll + car.bodyRoll, 'YXZ');
+        car.bodyMatrix.makeRotationFromEuler(euler).setPosition(car.position);
+      }
+
+      // 簡單的環繞鏡頭
+      const orbit = { yaw: 0.7, pitch: 0.18, dist: 7.5, target: new THREE.Vector3(0, 0.55, 0) };
+      let dragging = null;
+      renderer.domElement.addEventListener('pointerdown', (e) => (dragging = { x: e.clientX, y: e.clientY }));
+      addEventListener('pointerup', () => (dragging = null));
+      addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        orbit.yaw -= (e.clientX - dragging.x) * 0.006;
+        orbit.pitch = Math.max(-0.2, Math.min(1.5, orbit.pitch + (e.clientY - dragging.y) * 0.005));
+        dragging = { x: e.clientX, y: e.clientY };
+        fixed = null;
+      });
+      addEventListener('wheel', (e) => (orbit.dist = Math.max(0.5, Math.min(30, orbit.dist * (e.deltaY > 0 ? 1.1 : 0.9)))));
+      let fixed = null;
+      window.view = (name, opts = {}) => {
+        const presets = {
+          front: [Math.PI, 0.12, 6.8, 0.5], rear: [0, 0.12, 6.8, 0.5], side: [Math.PI / 2, 0.05, 7.4, 0.55], left: [-Math.PI / 2, 0.05, 7.4, 0.55],
+          threeq: [2.35, 0.2, 7, 0.5], rearq: [0.75, 0.2, 7, 0.5], top: [Math.PI + 0.0001, 1.45, 8, 0.4], low: [2.6, 0.02, 5.5, 0.4],
+        };
+        if (name === 'cockpit') {
+          fixed = { pos: new THREE.Vector3(-0.37, 0.95, 0.3), look: new THREE.Vector3(-0.37, 0.88, -1), fov: opts.fov ?? 64 };
+          return;
+        }
+        if (name === 'custom') {
+          fixed = { pos: new THREE.Vector3(...opts.pos), look: new THREE.Vector3(...opts.look), fov: opts.fov ?? 40 };
+          return;
+        }
+        fixed = null;
+        const p = presets[name];
+        Object.assign(orbit, { yaw: p[0], pitch: p[1], dist: opts.dist ?? p[2] });
+        orbit.target.set(opts.tx ?? 0, opts.ty ?? p[3], opts.tz ?? 0);
+        camera.fov = opts.fov ?? 40;
+        camera.updateProjectionMatrix();
+      };
+      window.__svj = { model, car, scene, renderer, camera, orbit, THREE, sun };
+      window.setSun = (elev, azim) => {
+        const d = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - elev), THREE.MathUtils.degToRad(azim));
+        sun.position.copy(d).multiplyScalar(30);
+      };
+
+      let last = performance.now();
+      function frame(now) {
+        const dt = Math.min(0.05, (now - last) / 1000);
+        last = now;
+        model.updateVisuals(car, dt);
+        // 儀表展示：window.dash = { rpm, kmh, gear, mode, ... }（boot 自動從 0 開始計時）
+        if (window.dash) {
+          const d = window.dash;
+          d.boot = (d.boot ?? 0) + dt;
+          const state = Object.assign({ rpm: 1100, kmh: 0, gear: 'N', mode: 'strada', manual: false, shiftLight: 0, coolant: 86, oil: 92, fuel: 0.82,
+            odometer: 1287, trip: 12.4, clock: '14:32', temperature: 28, running: true, cranking: false, left: false, right: false,
+            low: false, high: false, tc: false, launch: false, brake: false, weather: '晴', heading: 35, gLat: 0.2, gLong: 0.4,
+            power: 120, torque: 400 }, d);
+          model.displays.drawCluster(state);
+          model.displays.drawScreen(state);
+          model.setCabinLights(state.running ? 0.15 : 0.6 + 0.4 * Math.sin(now / 300), state.mode, 1);
+          model.setCover(d.cover ?? 0);
+        }
+        writeBody();
+        model.sync(car);
+        if (fixed) {
+          camera.fov = fixed.fov;
+          camera.updateProjectionMatrix();
+          camera.position.copy(fixed.pos).applyMatrix4(car.bodyMatrix);
+          camera.lookAt(fixed.look.clone().applyMatrix4(car.bodyMatrix));
+        } else {
+          const c = Math.cos(orbit.pitch);
+          camera.position.set(orbit.target.x + Math.sin(orbit.yaw) * c * orbit.dist, orbit.target.y + Math.sin(orbit.pitch) * orbit.dist, orbit.target.z + Math.cos(orbit.yaw) * c * orbit.dist);
+          camera.lookAt(orbit.target);
+        }
+        renderer.render(scene, camera);
+        requestAnimationFrame(frame);
+      }
+      requestAnimationFrame(frame);
+      addEventListener('resize', () => {
+        renderer.setSize(innerWidth, innerHeight);
+        camera.aspect = innerWidth / innerHeight;
+        camera.updateProjectionMatrix();
+      });
+      const tris = model.meshes.reduce((s, m) => s + (m.geometry.index ? m.geometry.index.count / 3 : 0), 0);
+      const verts = model.geometries.reduce((s, g) => s + g.attributes.position.count, 0);
+      document.getElementById('info').textContent += `\n建模 ${buildMs.toFixed(0)} ms，網格 ${model.meshes.length} 個，三角形 ${Math.round(tris / 1000)}k，頂點 ${Math.round(verts / 1000)}k`;
+    </script>
+  </body>
+</html>

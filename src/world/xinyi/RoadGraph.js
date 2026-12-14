@@ -1,0 +1,521 @@
+import { NODE_CROSSING, NODE_SIGNAL } from './MapData.js';
+import { clamp } from '../../utils/math.js';
+
+const TWO_PI = Math.PI * 2;
+const SIGNAL_REACH = 26; // 紅綠燈標記離路口多近，算這個路口有紅綠燈
+const CROSSWALK_WIDTH = 4; // 斑馬線寬度（沿著道路方向）
+const CROSSWALK_GAP = 0.5; // 斑馬線和路口（路緣轉角）之間留的距離
+const STOP_GAP = 1.2; // 停止線在斑馬線外多遠
+const MIN_TWO_WAY = 6.4; // 雙向道路最窄的寬度（公尺）
+const MIN_ONE_WAY = 3.6; // 單行道最窄的寬度
+
+/** 第一版不做立體交叉：高架快速道路與匝道、地下道先不放 */
+export function skipRoad(road) {
+  if (road.layer < 0) return true;
+  if (/地下道/.test(road.name)) return true; // 車行地下道：真實世界在地底下（資料常常沒標成隧道）
+  if ((road.kind === 'trunk' || road.kind === 'trunk_link') && (road.bridge || road.layer > 0 || /高架|匝道/.test(road.name))) return true;
+  return false;
+}
+
+/**
+ * 一段路每個方向有幾條車道。畫路面標線和 NPC 開車都用這個，車子才會開在標線中間。
+ * 雙向道路：總車道數的一半（無條件捨去）；單行道：全部。每條車道至少 2.4 公尺寬。
+ */
+export function lanesPerDirection(e) {
+  const total = Math.max(1, Math.round(e.lanes));
+  const width = e.oneway ? 2 * e.half : e.half; // 這個方向可以用的路面寬度
+  const count = e.oneway ? total : Math.floor(total / 2);
+  return Math.max(1, Math.min(count, Math.floor(width / 2.4)));
+}
+
+/** 一段折線：x、z 座標與累積長度 s */
+export class Polyline {
+  constructor(x, z) {
+    this.x = x;
+    this.z = z;
+    this.count = x.length;
+    this.s = new Float64Array(this.count);
+    for (let i = 1; i < this.count; i++) this.s[i] = this.s[i - 1] + Math.hypot(x[i] - x[i - 1], z[i] - z[i - 1]);
+    this.length = this.s[this.count - 1];
+  }
+
+  /** 沿線距離 s 的位置與切線方向 */
+  at(s, out = { x: 0, z: 0, tx: 1, tz: 0 }) {
+    const { x, z } = this;
+    const n = this.count;
+    s = clamp(s, 0, this.length);
+    let i = 0;
+    while (i < n - 2 && this.s[i + 1] < s) i++;
+    const segment = this.s[i + 1] - this.s[i] || 1;
+    const t = (s - this.s[i]) / segment;
+    const dx = x[i + 1] - x[i];
+    const dz = z[i + 1] - z[i];
+    const length = Math.hypot(dx, dz) || 1;
+    out.x = x[i] + dx * t;
+    out.z = z[i] + dz * t;
+    out.tx = dx / length;
+    out.tz = dz / length;
+    return out;
+  }
+
+  /** 從 s0 到 s1 的一段（s0 > s1 時是反方向） */
+  slice(s0, s1) {
+    const reverse = s0 > s1;
+    const a = clamp(Math.min(s0, s1), 0, this.length);
+    const b = clamp(Math.max(s0, s1), 0, this.length);
+    const xs = [];
+    const zs = [];
+    const p = this.at(a);
+    xs.push(p.x);
+    zs.push(p.z);
+    for (let i = 1; i < this.count - 1; i++) {
+      if (this.s[i] > a + 0.01 && this.s[i] < b - 0.01) {
+        xs.push(this.x[i]);
+        zs.push(this.z[i]);
+      }
+    }
+    this.at(b, p);
+    xs.push(p.x);
+    zs.push(p.z);
+    if (reverse) {
+      xs.reverse();
+      zs.reverse();
+    }
+    return new Polyline(xs, zs);
+  }
+}
+
+/** 兩個方向的夾角 (0, 2π) */
+function turnAngle(from, to) {
+  let d = to - from;
+  while (d <= 0) d += TWO_PI;
+  while (d > TWO_PI) d -= TWO_PI;
+  return d;
+}
+
+/**
+ * 路口轉角：兩條路的路緣線交點，離路口中心（沿著自己這條路）多遠。
+ * h：自己的半寬、hn：旁邊那條路的半寬、theta：兩條路的夾角
+ */
+function cornerDistance(h, hn, theta) {
+  if (theta >= Math.PI * 0.9) return 0; // 幾乎是直線延續
+  const t = (hn + h * Math.cos(theta)) / Math.max(Math.sin(theta), 0.3);
+  return clamp(t, 0, 3 * Math.max(h, hn) + 4);
+}
+
+/**
+ * 真實道路網：OpenStreetMap 的一條路可能經過很多路口，這裡切成「路口到路口」的路段（edge），
+ * 並算出每個路口的形狀：路緣轉角在哪、斑馬線和停止線放哪、有沒有紅綠燈、
+ * 哪些路是分隔島兩側各一條的雙向道路（中間要做分隔島，只有外側有人行道）。
+ *
+ *   junction { id, x, z, ends: [{ edge, atStart, angle, clearLeft, clearRight, clear }], signal, cluster }
+ *   edge { id, a, b, line, length, half, lanes, oneway, rank, name, internal, left, right, ... }
+ *     left/right：道路兩側（以 a→b 方向看）的人行道或分隔島 { kind: 'sidewalk'|'median', width }
+ */
+export class RoadGraph {
+  constructor(map) {
+    this.map = map;
+    this.junctions = [];
+    this.edges = [];
+    this.clusters = [];
+    this.midCrossings = []; // 路段中間的斑馬線 { edge, s }
+
+    const N = map.roadNodes;
+    const roads = map.roads.filter((road) => !skipRoad(road));
+    const uses = new Uint16Array(N.length / 3);
+    for (const road of roads) {
+      for (const i of road.nodes) uses[i]++;
+      uses[road.nodes[0]] += 2;
+      uses[road.nodes[road.nodes.length - 1]] += 2;
+    }
+    const byNode = new Map();
+    const junction = (i) => {
+      let j = byNode.get(i);
+      if (!j) {
+        j = { id: this.junctions.length, node: i, x: N[i * 3], z: N[i * 3 + 1], flags: N[i * 3 + 2], ends: [], signal: false, cluster: null };
+        byNode.set(i, j);
+        this.junctions.push(j);
+      }
+      return j;
+    };
+
+    for (const road of roads) {
+      const ids = road.oneway === -1 ? road.nodes.slice().reverse() : road.nodes;
+      let start = 0;
+      for (let k = 1; k < ids.length; k++) {
+        if (uses[ids[k]] < 2 && k < ids.length - 1) continue;
+        this._addEdge(road, ids.slice(start, k + 1), junction(ids[start]), junction(ids[k]));
+        start = k;
+      }
+    }
+
+    this._shapeJunctions();
+    this._findDualCarriageways();
+    this._findClusters();
+    this._findSignals();
+    this._assignSides();
+    this._placeCrossings();
+  }
+
+  _addEdge(road, ids, a, b) {
+    const N = this.map.roadNodes;
+    const xs = [];
+    const zs = [];
+    const marks = [];
+    for (let k = 0; k < ids.length; k++) {
+      const x = N[ids[k] * 3];
+      const z = N[ids[k] * 3 + 1];
+      if (xs.length > 0 && Math.hypot(x - xs[xs.length - 1], z - zs[zs.length - 1]) < 0.3) continue;
+      xs.push(x);
+      zs.push(z);
+      const flags = N[ids[k] * 3 + 2];
+      if (flags && k > 0 && k < ids.length - 1) marks.push({ index: xs.length - 1, flags });
+    }
+    if (xs.length < 2) return;
+    const line = new Polyline(xs, zs);
+    if (line.length < 0.5) return;
+    const edge = {
+      id: this.edges.length,
+      road,
+      a,
+      b,
+      line,
+      length: line.length,
+      half: Math.max(road.width, road.oneway ? MIN_ONE_WAY : MIN_TWO_WAY) / 2, // 太窄的路加寬，大車才過得去
+      lanes: road.lanes,
+      oneway: road.oneway !== 0,
+      rank: road.rank,
+      kind: road.kind,
+      name: road.name,
+      internal: false, // 路口群內部的短路段（例如兩條雙向分隔道路交叉時，夾在中間的那幾段）
+      dual: false, // 雙向分隔道路的其中一側
+      partner: null, // 分隔島對面那一側的路段
+      median: 0, // 分隔島寬度
+      left: null,
+      right: null,
+      startEnd: null,
+      endEnd: null,
+      marks: marks.map((m) => ({ s: line.s[m.index], flags: m.flags })),
+      crosswalks: [], // { s }：斑馬線中心離起點多遠
+      stopLines: [], // { s, from, to }：停止線位置與橫跨的範圍（離中線，往右為正）
+      markFrom: 0, // 標線從哪裡畫到哪裡（避開路口）
+      markTo: line.length,
+    };
+    this.edges.push(edge);
+    const startEnd = { edge, atStart: true, junction: a, angle: 0, half: edge.half, clearLeft: 0, clearRight: 0, clear: 0, thetaLeft: Math.PI, thetaRight: Math.PI };
+    const endEnd = { edge, atStart: false, junction: b, angle: 0, half: edge.half, clearLeft: 0, clearRight: 0, clear: 0, thetaLeft: Math.PI, thetaRight: Math.PI };
+    edge.startEnd = startEnd;
+    edge.endEnd = endEnd;
+    a.ends.push(startEnd);
+    b.ends.push(endEnd);
+  }
+
+  /** 每個路口：各條路的方向、路緣轉角離路口多遠 */
+  _shapeJunctions() {
+    const p = { x: 0, z: 0, tx: 0, tz: 0 };
+    for (const j of this.junctions) {
+      for (const end of j.ends) {
+        const { line } = end.edge;
+        const s = Math.min(6, line.length * 0.5);
+        line.at(end.atStart ? s : line.length - s, p);
+        end.angle = Math.atan2(p.z - j.z, p.x - j.x);
+      }
+      j.ends.sort((u, v) => u.angle - v.angle);
+      const n = j.ends.length;
+      j.degree = n;
+      if (n < 2) continue;
+      for (let k = 0; k < n; k++) {
+        const e = j.ends[k];
+        const right = j.ends[(k + 1) % n]; // 角度較大 = 在右手邊（x 往東、z 往南）
+        const left = j.ends[(k - 1 + n) % n];
+        e.thetaRight = turnAngle(e.angle, right.angle);
+        e.thetaLeft = turnAngle(left.angle, e.angle);
+        e.clearRight = cornerDistance(e.half, right.half, e.thetaRight);
+        e.clearLeft = cornerDistance(e.half, left.half, e.thetaLeft);
+        e.clear = Math.max(e.clearLeft, e.clearRight);
+      }
+    }
+  }
+
+  /** 雙向分隔道路：單行道的左手邊不遠處，有一條同名、反方向的單行道 */
+  _findDualCarriageways() {
+    const CELL = 30;
+    const grid = new Map();
+    const key = (ix, iz) => ix * 100000 + iz;
+    const oneways = this.edges.filter((e) => e.oneway && e.rank >= 3);
+    for (const e of oneways) {
+      const { x, z, count } = e.line;
+      for (let i = 0; i < count - 1; i++) {
+        const minX = Math.floor(Math.min(x[i], x[i + 1]) / CELL);
+        const maxX = Math.floor(Math.max(x[i], x[i + 1]) / CELL);
+        const minZ = Math.floor(Math.min(z[i], z[i + 1]) / CELL);
+        const maxZ = Math.floor(Math.max(z[i], z[i + 1]) / CELL);
+        for (let ix = minX; ix <= maxX; ix++) {
+          for (let iz = minZ; iz <= maxZ; iz++) {
+            const k = key(ix, iz);
+            if (!grid.has(k)) grid.set(k, []);
+            grid.get(k).push({ e, i });
+          }
+        }
+      }
+    }
+    // 所有路段（任何等級、任何方向）：分隔島不能蓋到夾在兩側之間的其他道路（例如基隆路中間的慢車道）
+    const all = new Map();
+    for (const e of this.edges) {
+      const { x, z, count } = e.line;
+      for (let i = 0; i < count - 1; i++) {
+        const ix = Math.floor((x[i] + x[i + 1]) / 2 / CELL);
+        const iz = Math.floor((z[i] + z[i + 1]) / 2 / CELL);
+        const k = key(ix, iz);
+        if (!all.has(k)) all.set(k, []);
+        all.get(k).push({ e, i });
+      }
+    }
+    /** (px, pz) 左手邊（lx, lz）limit 公尺內最近的平行道路，回傳兩條路之間的空隙（沒有就是 Infinity） */
+    const gapToLeft = (e, partner, px, pz, tx, tz, lx, lz, limit) => {
+      let gap = Infinity;
+      const ix0 = Math.floor((px - 45) / CELL);
+      const iz0 = Math.floor((pz - 45) / CELL);
+      for (let ix = ix0; ix <= ix0 + 3; ix++) {
+        for (let iz = iz0; iz <= iz0 + 3; iz++) {
+          for (const { e: o, i } of all.get(key(ix, iz)) ?? []) {
+            if (o === e || o === partner) continue;
+            const ax = o.line.x[i];
+            const az = o.line.z[i];
+            const dx = o.line.x[i + 1] - ax;
+            const dz = o.line.z[i + 1] - az;
+            const len2 = dx * dx + dz * dz;
+            if (len2 < 1e-6) continue;
+            if (Math.abs(dx * tx + dz * tz) / Math.sqrt(len2) < 0.8) continue; // 要和自己平行（橫向的路不算）
+            const t = clamp(((px - ax) * dx + (pz - az) * dz) / len2, 0, 1);
+            const qx = ax + dx * t - px;
+            const qz = az + dz * t - pz;
+            const side = qx * lx + qz * lz;
+            const distance = Math.hypot(qx, qz);
+            if (side <= 0 || distance >= limit || side < distance * 0.85) continue;
+            gap = Math.min(gap, distance - e.half - o.half);
+          }
+        }
+      }
+      return gap;
+    };
+
+    const p = { x: 0, z: 0, tx: 0, tz: 0 };
+    for (const e of oneways) {
+      if (e.length < 4) continue;
+      const found = [];
+      let squeezed = Infinity; // 中間夾著別的路：分隔島最多這麼寬
+      const partners = new Map();
+      for (const f of [0.25, 0.5, 0.75]) {
+        e.line.at(e.length * f, p);
+        const lx = p.tz; // 左手邊 = 往右的反方向
+        const lz = -p.tx;
+        let best = Infinity;
+        let bestEdge = null;
+        const ix0 = Math.floor((p.x - 45) / CELL);
+        const iz0 = Math.floor((p.z - 45) / CELL);
+        for (let ix = ix0; ix <= ix0 + 3; ix++) {
+          for (let iz = iz0; iz <= iz0 + 3; iz++) {
+            for (const { e: o, i } of grid.get(key(ix, iz)) ?? []) {
+              if (o === e || (e.name && o.name && o.name !== e.name)) continue;
+              const ax = o.line.x[i];
+              const az = o.line.z[i];
+              const dx = o.line.x[i + 1] - ax;
+              const dz = o.line.z[i + 1] - az;
+              const len2 = dx * dx + dz * dz;
+              if (len2 < 1e-6) continue;
+              const len = Math.sqrt(len2);
+              if ((dx * p.tx + dz * p.tz) / len > -0.75) continue; // 要反方向
+              const t = clamp(((p.x - ax) * dx + (p.z - az) * dz) / len2, 0, 1);
+              const qx = ax + dx * t - p.x;
+              const qz = az + dz * t - p.z;
+              const side = qx * lx + qz * lz;
+              const distance = Math.hypot(qx, qz);
+              if (side <= 0 || distance > 45 || side < distance * 0.85) continue;
+              if (distance < best) {
+                best = distance;
+                bestEdge = o;
+              }
+            }
+          }
+        }
+        if (bestEdge) {
+          found.push(best - e.half - bestEdge.half);
+          partners.set(bestEdge, (partners.get(bestEdge) ?? 0) + 1);
+          squeezed = Math.min(squeezed, gapToLeft(e, bestEdge, p.x, p.z, p.tx, p.tz, lx, lz, best));
+        }
+      }
+      if (found.length < 2) continue;
+      found.sort((u, v) => u - v);
+      const median = Math.max(0, Math.min(found[found.length >> 1], squeezed));
+      if (median > (e.name ? 24 : 10)) continue;
+      e.dual = true;
+      e.median = median;
+      e.partner = [...partners.entries()].sort((u, v) => v[1] - u[1])[0][0];
+    }
+  }
+
+  /**
+   * 路口群：兩條雙向分隔道路交叉時會有 2～4 個路口點，中間夾著分隔島的開口，
+   * 整個區域要一起鋪成路口（中間那幾小段不畫標線、不放人行道）。
+   */
+  _findClusters() {
+    const duals = (j) => j.ends.filter((end) => end.edge.dual);
+    for (const edge of this.edges) {
+      const { a, b } = edge;
+      if (a === b || a.degree < 3 || b.degree < 3 || edge.length > 45) continue;
+      // a、b 分別在同一條分隔道路的兩側（同名或互為對面，而且方向相反）
+      let crossing = false;
+      for (const da of duals(a)) {
+        for (const db of duals(b)) {
+          if (da.edge === edge || db.edge === edge || da.edge === db.edge) continue;
+          const sameRoad = (da.edge.name && da.edge.name === db.edge.name) || da.edge.partner === db.edge || db.edge.partner === da.edge;
+          if (!sameRoad) continue;
+          const ua = edgeDirection(da.edge);
+          const ub = edgeDirection(db.edge);
+          if (ua[0] * ub[0] + ua[1] * ub[1] < -0.6) crossing = true;
+        }
+      }
+      if (crossing) edge.internal = true;
+    }
+    // 用內部路段把路口串成一群
+    const parent = this.junctions.map((_, i) => i);
+    const find = (i) => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+    for (const edge of this.edges) if (edge.internal) parent[find(edge.a.id)] = find(edge.b.id);
+    const groups = new Map();
+    for (const j of this.junctions) {
+      if (j.degree < 3) continue;
+      const root = find(j.id);
+      if (!groups.has(root)) groups.set(root, []);
+      groups.get(root).push(j);
+    }
+    for (const members of groups.values()) {
+      const cluster = { id: this.clusters.length, junctions: members, x: 0, z: 0, signal: false };
+      for (const j of members) {
+        cluster.x += j.x / members.length;
+        cluster.z += j.z / members.length;
+        j.cluster = cluster;
+      }
+      this.clusters.push(cluster);
+    }
+  }
+
+  /** 紅綠燈：路口本身或附近有紅綠燈標記；同一個路口群共用 */
+  _findSignals() {
+    for (const j of this.junctions) {
+      if (j.degree < 3) continue;
+      let signal = (j.flags & NODE_SIGNAL) !== 0;
+      for (const end of j.ends) {
+        for (const mark of end.edge.marks) {
+          if (!(mark.flags & NODE_SIGNAL)) continue;
+          const d = end.atStart ? mark.s : end.edge.length - mark.s;
+          if (d <= SIGNAL_REACH || end.edge.internal) signal = true;
+        }
+        const other = end.atStart ? end.edge.b : end.edge.a;
+        if (other.degree <= 2 && other.flags & NODE_SIGNAL && end.edge.length <= SIGNAL_REACH) signal = true;
+      }
+      if (signal) j.cluster.signal = true;
+    }
+    for (const j of this.junctions) if (j.cluster) j.signal = j.cluster.signal;
+  }
+
+  /** 道路兩側：人行道（主要道路）、分隔島（雙向分隔道路的內側） */
+  _assignSides() {
+    for (const e of this.edges) {
+      if (e.internal || e.rank <= 1) continue;
+      const walkWidth = e.rank >= 4 ? 4 : 3;
+      const tag = e.road.sidewalk;
+      if (e.rank >= 3) {
+        e.right = { kind: 'sidewalk', width: walkWidth };
+        if (e.dual) {
+          if (e.median > 0.6) e.left = { kind: 'median', width: Math.min(e.median / 2, 12) };
+        } else {
+          e.left = { kind: 'sidewalk', width: walkWidth };
+        }
+        if (tag === 'no' || tag === 'none') e.left = e.right = null;
+        else if (tag === 'right' && !e.dual) e.left = null;
+        else if (tag === 'left' && !e.dual) e.right = null;
+      } else if (tag === 'both' || tag === 'left' || tag === 'right') {
+        if (tag !== 'left') e.right = { kind: 'sidewalk', width: 2 };
+        if (tag !== 'right') e.left = { kind: 'sidewalk', width: 2 };
+      }
+    }
+  }
+
+  /** 斑馬線、停止線、標線的起訖範圍 */
+  _placeCrossings() {
+    const used = new Set();
+    for (const j of this.junctions) {
+      for (const end of j.ends) {
+        const e = end.edge;
+        const fromEnd = (s) => (end.atStart ? s : e.length - s);
+        if (j.degree < 3 || e.internal) {
+          // 不是路口（路段接續、死巷）：標線畫到底；轉彎處稍微退一點
+          const back = j.degree === 2 ? end.clear * 0.5 : 0;
+          if (end.atStart) e.markFrom = Math.max(e.markFrom, back);
+          else e.markTo = Math.min(e.markTo, e.length - back);
+          continue;
+        }
+        const clear = end.clear;
+        // 這個路口附近（路緣轉角外 18 公尺內）有斑馬線標記
+        let cross = null;
+        for (const mark of e.marks) {
+          if (!(mark.flags & NODE_CROSSING)) continue;
+          const d = fromEnd(mark.s);
+          if (d < clear - 3 || d > clear + 18) continue;
+          if (cross === null || d < cross) cross = d;
+          used.add(mark);
+        }
+        if (cross === null && j.signal && e.rank >= 2) cross = clear + CROSSWALK_GAP + CROSSWALK_WIDTH / 2;
+        let outer = clear + 1; // 標線從這裡開始
+        if (cross !== null) {
+          const center = Math.max(cross, clear + CROSSWALK_GAP + CROSSWALK_WIDTH / 2);
+          if (center + CROSSWALK_WIDTH / 2 < e.length - 2) {
+            e.crosswalks.push({ s: fromEnd(center) });
+            outer = center + CROSSWALK_WIDTH / 2 + STOP_GAP;
+          }
+        } else if (j.signal) {
+          outer = clear + 1.5;
+        }
+        // 停止線：只畫在開進路口的那半邊
+        if (cross !== null || j.signal) {
+          const incomingRight = !end.atStart; // 在終點：順著 a→b 開進路口，靠右（中線右邊）
+          if (!e.oneway) e.stopLines.push({ s: fromEnd(outer), from: incomingRight ? 0 : -e.half, to: incomingRight ? e.half : 0 });
+          else if (!end.atStart) e.stopLines.push({ s: fromEnd(outer), from: -e.half, to: e.half });
+          outer += 0.5;
+        }
+        if (end.atStart) e.markFrom = Math.max(e.markFrom, outer);
+        else e.markTo = Math.min(e.markTo, e.length - outer);
+      }
+    }
+    // 路段中間的斑馬線
+    for (const e of this.edges) {
+      if (e.internal) continue;
+      for (const mark of e.marks) {
+        if (!(mark.flags & NODE_CROSSING) || used.has(mark)) continue;
+        if (mark.s < 6 || mark.s > e.length - 6) continue;
+        e.crosswalks.push({ s: mark.s, mid: true });
+        this.midCrossings.push({ edge: e, s: mark.s });
+      }
+    }
+  }
+
+  /** 一個路段某一端的「路緣轉角」退縮距離：side 是以 a→b 方向看的左右（'left'|'right'） */
+  trim(edge, atStart, side) {
+    const end = atStart ? edge.startEnd : edge.endEnd;
+    if (end.junction.degree < 3) return 0;
+    // 在終點時，路段的右邊 = 從路口看出去的左邊
+    if (atStart) return side === 'right' ? end.clearRight : end.clearLeft;
+    return side === 'right' ? end.clearLeft : end.clearRight;
+  }
+}
+
+function edgeDirection(edge) {
+  const { x, z, count } = edge.line;
+  const dx = x[count - 1] - x[0];
+  const dz = z[count - 1] - z[0];
+  const length = Math.hypot(dx, dz) || 1;
+  return [dx / length, dz / length];
+}
+
+export { CROSSWALK_WIDTH };

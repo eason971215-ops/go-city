@@ -1,0 +1,46 @@
+# 每次把程式推到 GitHub 的 main 分支，就自動打包遊戲並更新 GitHub Pages 網站。
+# 也可以在 GitHub 網頁的 Actions 分頁手動執行（workflow_dispatch）。
+name: 部署到 GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# 同時只跑一次部署；新的推上來時取消還在跑的舊部署
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: 取得程式
+        uses: actions/checkout@v7
+      - name: 安裝 Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: npm
+      - name: 安裝套件（照 package-lock.json）
+        run: npm ci
+      - name: 打包遊戲
+        run: npm run build
+      - name: 設定 Pages
+        uses: actions/configure-pages@v6
+      - name: 上傳打包好的網站
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: ./dist
+      - name: 發布網站
+        id: deployment
+        uses: actions/deploy-pages@v5

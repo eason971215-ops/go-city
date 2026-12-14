@@ -1,0 +1,433 @@
+/* [地圖導航] 全螢幕地圖（按 M 打開，BigMap.js）與導航提示（Navigation.js） */
+
+.bigmap {
+  position: absolute;
+  inset: 0;
+  z-index: 9; /* 蓋住 3D 畫面和 HUD；提示訊息（toast，z-index 10）和店家選單（20）在它上面 */
+  overflow: hidden;
+  background: #2f3a30;
+  user-select: none;
+  animation: bigmap-in 0.16s ease-out;
+}
+
+@keyframes bigmap-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.bigmap-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+
+.bigmap-canvas.is-dragging {
+  cursor: grabbing;
+}
+
+.bigmap-canvas.is-pointing {
+  cursor: pointer;
+}
+
+/* 上方：標題、說明、導航中、按鈕 */
+.bigmap-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 18px 28px;
+  background: linear-gradient(rgba(8, 12, 20, 0.85), rgba(8, 12, 20, 0));
+  pointer-events: none;
+}
+
+.bigmap-bar > * {
+  pointer-events: auto;
+}
+
+.bigmap-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.bigmap-title {
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #fff;
+}
+
+.bigmap-help {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.bigmap-nav {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 46vw;
+  padding: 5px 6px 5px 14px;
+  border: 1px solid rgba(56, 182, 255, 0.6);
+  border-radius: 999px;
+  background: rgba(10, 16, 28, 0.88);
+  font-size: 13.5px;
+}
+
+.bigmap-nav-text {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.bigmap-tools {
+  display: flex;
+  flex: none;
+  gap: 8px;
+}
+
+.bigmap-btn {
+  appearance: none;
+  padding: 7px 12px;
+  border: 1px solid var(--panel-border);
+  border-radius: 10px;
+  background: rgba(14, 20, 32, 0.9);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.bigmap-btn:hover {
+  background: rgba(34, 44, 62, 0.96);
+}
+
+.bigmap-btn-small {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12.5px;
+}
+
+.bigmap-btn-primary {
+  border-color: #38b6ff;
+  background: #38b6ff;
+  color: #03121f;
+}
+
+.bigmap-btn-primary:hover {
+  background: #66c8ff;
+}
+
+.bigmap-btn-primary:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.bigmap-btn-cancel {
+  border-color: rgba(255, 128, 128, 0.55);
+  color: #ffc2c2;
+}
+
+/* 左邊：標誌分類（可以開關） */
+.bigmap-legend {
+  position: absolute;
+  top: 86px;
+  left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: calc(100% - 150px);
+  overflow-y: auto;
+  padding: 10px;
+  border: 1px solid var(--panel-border);
+  border-radius: 14px;
+  background: rgba(10, 16, 28, 0.8);
+  backdrop-filter: blur(6px);
+}
+
+.bigmap-legend-title {
+  margin: 0 2px 3px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.bigmap-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 10px 3px 3px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.bigmap-chip:hover {
+  background: rgba(255, 255, 255, 0.13);
+}
+
+.bigmap-chip.is-off {
+  opacity: 0.42;
+}
+
+.bigmap-chip.is-off .bigmap-dot {
+  filter: grayscale(1);
+}
+
+.bigmap-chip-count {
+  margin-left: auto;
+  padding-left: 10px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.bigmap-dot {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+/* 點標誌後出現的卡片 */
+.bigmap-popup {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 296px;
+  padding: 12px 14px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 14px;
+  background: rgba(12, 18, 30, 0.96);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
+}
+
+.bigmap-popup-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.bigmap-popup-head .bigmap-dot {
+  width: 30px;
+  height: 30px;
+  font-size: 14px;
+}
+
+.bigmap-popup-names {
+  flex: 1;
+  min-width: 0;
+}
+
+.bigmap-popup-title {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.bigmap-popup-type {
+  margin-top: 2px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.bigmap-popup-close {
+  appearance: none;
+  flex: none;
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.bigmap-popup-close:hover {
+  color: #fff;
+}
+
+.bigmap-popup-info {
+  margin: 10px 0 12px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #d6deea;
+}
+
+.bigmap-popup-info div + div {
+  margin-top: 1px;
+}
+
+.bigmap-popup-note {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.bigmap-popup-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.bigmap-popup-actions .bigmap-btn {
+  flex: 1;
+}
+
+/* 滑鼠移到標誌上：顯示名稱 */
+.bigmap-tip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  padding: 4px 9px;
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  background: rgba(10, 16, 28, 0.92);
+  font-size: 12.5px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* 地圖資料來源（開放資料授權規定要標示） */
+.bigmap-credit {
+  position: absolute;
+  right: 14px;
+  bottom: 10px;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.82);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+  pointer-events: none;
+}
+
+@media (max-width: 720px) {
+  .bigmap-help {
+    display: none;
+  }
+
+  .bigmap-legend {
+    top: 70px;
+    max-height: 40%;
+  }
+}
+
+/* 小地圖上方的導航提示：「120 公尺後右轉」 */
+.nav-panel {
+  position: absolute;
+  left: 22px;
+  bottom: 262px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 300px;
+  padding: 8px 14px 8px 10px;
+  border: 1px solid rgba(56, 182, 255, 0.55);
+  border-radius: 12px;
+  background: rgba(10, 16, 28, 0.82);
+  backdrop-filter: blur(6px);
+  pointer-events: none;
+  animation: nav-in 0.18s ease-out;
+}
+
+@keyframes nav-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+.nav-panel-arrow {
+  flex: none;
+  width: 30px;
+  font-size: 26px;
+  font-weight: 800;
+  line-height: 1;
+  text-align: center;
+  color: #38b6ff;
+}
+
+.nav-panel-text {
+  min-width: 0;
+}
+
+.nav-panel-main {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.nav-panel-sub {
+  max-width: 240px;
+  margin-top: 2px;
+  overflow: hidden;
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--muted);
+}
+
+/* 下方的操作提示列多了「M 地圖」：螢幕不夠寬時把字和間距縮小一點，才放得下（720px 以下本來就會隱藏） */
+@media (max-width: 1180px) {
+  .hud-hint {
+    gap: 9px;
+    padding: 7px 12px;
+    font-size: 12px;
+  }
+}
+
+/* [手機觸控] 地圖上方的按鈕避開手機的瀏海／圓角 */
+.is-touch .bigmap-bar {
+  padding-left: calc(18px + env(safe-area-inset-left));
+  padding-right: calc(18px + env(safe-area-inset-right));
+}
+
+/* [手機觸控] 橫的手機（高度很矮）：上方和標誌分類縮小，地圖露出來多一點 */
+@media (max-height: 500px) {
+  .bigmap-bar {
+    padding-top: 8px;
+    padding-bottom: 16px;
+  }
+
+  .bigmap-help {
+    display: none;
+  }
+
+  .bigmap-legend {
+    top: 56px;
+    left: calc(10px + env(safe-area-inset-left));
+    max-height: calc(100% - 84px);
+    gap: 3px;
+    padding: 6px;
+  }
+
+  .bigmap-legend-title {
+    display: none;
+  }
+
+  .bigmap-chip {
+    padding-top: 2px;
+    padding-bottom: 2px;
+    font-size: 11px;
+  }
+}

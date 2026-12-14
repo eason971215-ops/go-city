@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b1220" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="description" content="GO CITY：在瀏覽器裡探索的 3D 開放世界城市" />
+    <title>GO CITY</title>
+  </head>
+  <body>
+    <div id="app">
+      <!-- 3D 畫面會放在這裡 -->
+      <div id="viewport"></div>
+
+      <!-- 遊戲進行中的介面 -->
+      <div id="hud" class="hud is-hidden">
+        <div class="hud-brand">GO CITY <span>原型 v0.10</span></div>
+        <div class="hud-stats">
+          <div id="hud-stats-main">-- FPS</div>
+          <div id="hud-stats-sub"></div>
+        </div>
+        <div id="hud-money" class="hud-money">$0</div>
+        <div id="hud-money-delta" class="hud-money-delta"></div>
+        <div id="hud-health" class="hud-health" title="生命值"><div id="hud-health-fill" class="hud-health-fill"></div></div>
+
+        <!-- 左上角：進行中的任務 -->
+        <div id="hud-mission" class="hud-mission" hidden>
+          <div class="hud-mission-head">
+            <span id="hud-mission-title" class="hud-mission-title"></span>
+            <span id="hud-mission-time" class="hud-mission-time"></span>
+          </div>
+          <div id="hud-mission-text" class="hud-mission-text"></div>
+        </div>
+
+        <!-- 左下角：小地圖（下面是地圖資料來源） -->
+        <canvas id="minimap" class="minimap" aria-label="小地圖"></canvas>
+        <div id="map-credit" class="map-credit" hidden></div>
+
+        <div id="crosshair" class="crosshair" aria-hidden="true" hidden></div>
+        <div id="hud-prompt" class="hud-prompt" hidden></div>
+
+        <!-- 開車時的車速表 -->
+        <div id="hud-speed" class="hud-speed" hidden>
+          <span id="hud-speed-value" class="hud-speed-value">0</span>
+          <span class="hud-speed-unit">km/h</span>
+          <span id="hud-gear" class="hud-gear">D</span>
+        </div>
+
+        <!-- 走路時的操作提示 -->
+        <div id="hint-foot" class="hud-hint">
+          <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移動</span>
+          <span id="hud-hint-look"><kbd>滑鼠</kbd> 轉動視角</span>
+          <span><kbd>Shift</kbd> 奔跑</span>
+          <span><kbd>Space</kbd> 跳躍</span>
+          <span><kbd>F</kbd> 上車</span>
+          <span id="hint-door" hidden><kbd>E</kbd> 進門／互動</span>
+          <span><kbd>V</kbd> 切換視角</span>
+          <span><kbd>T</kbd> 快轉時間</span>
+          <span><kbd>R</kbd> 天氣</span>
+          <span><kbd>M</kbd> 地圖</span>
+          <span><kbd>Esc</kbd> 暫停</span>
+        </div>
+
+        <!-- 開車時的操作提示 -->
+        <div id="hint-drive" class="hud-hint" hidden>
+          <span><kbd>W</kbd> 油門</span>
+          <span><kbd>S</kbd> 煞車／倒車</span>
+          <span><kbd>A</kbd><kbd>D</kbd> 轉向</span>
+          <span><kbd>Space</kbd> 手煞車甩尾</span>
+          <span><kbd>H</kbd> 喇叭</span>
+          <span><kbd>F</kbd> 下車</span>
+          <span><kbd>V</kbd> 切換視角</span>
+          <span><kbd>T</kbd> 快轉時間</span>
+          <span><kbd>R</kbd> 天氣</span>
+          <span><kbd>M</kbd> 地圖</span>
+          <span><kbd>Esc</kbd> 暫停</span>
+        </div>
+      </div>
+
+      <!-- 進出建築：畫面先變黑再亮回來 -->
+      <div id="fade" class="fade" hidden></div>
+
+      <!-- 生命值歸零：畫面變暗、送醫 -->
+      <div id="wasted" class="wasted" hidden>
+        <div class="wasted-title">送醫中…</div>
+        <div id="wasted-text" class="wasted-text"></div>
+      </div>
+
+      <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+      <!-- 商店、銀行、車行…的選單 -->
+      <div id="menu" class="menu" hidden>
+        <div class="menu-card">
+          <button class="menu-close" type="button" aria-label="離開">✕</button>
+          <div class="menu-title"></div>
+          <div class="menu-subtitle"></div>
+          <ul class="menu-list"></ul>
+          <div class="menu-footer"></div>
+        </div>
+      </div>
+
+      <!-- 載入、開始與暫停畫面 -->
+      <div id="overlay" class="overlay">
+        <div class="overlay-card">
+          <p class="overlay-kicker">全球 3D 開放世界</p>
+          <h1 class="overlay-title">GO CITY</h1>
+          <p id="overlay-subtitle" class="overlay-subtitle">城市探索原型</p>
+
+          <div id="loading" class="loading">
+            <div class="loading-bar"><div id="loading-fill" class="loading-fill"></div></div>
+            <p id="loading-text" class="loading-text">準備中…</p>
+          </div>
+
+          <button id="start-button" class="start-button" type="button" hidden>點擊開始探索</button>
+          <p id="overlay-error" class="overlay-error" hidden></p>
+          <p id="overlay-credit" class="overlay-credit" hidden></p>
+
+          <!-- [手機觸控] 手機、平板的玩法（觸控模式才顯示，見 src/ui/touch.css） -->
+          <p class="rotate-hint">把手機橫過來玩，畫面比較大</p>
+          <ul class="touch-help">
+            <li><span><b>左下角</b>手指拖曳：走路、開車（推到最邊邊會跑步）</span></li>
+            <li><span><b>畫面其他地方</b>滑動：轉動視角</span></li>
+            <li><span><b>右下角</b>按鈕：跳、上車／下車、進門、手煞車、喇叭、發動引擎</span></li>
+            <li><span><b>畫面下方的提示</b>（例如「E 回家」）可以直接點</span></li>
+            <li><span><b>右上角</b>按鈕：地圖（可以導航）、視角、快轉時間、天氣、聲音、暫停</span></li>
+          </ul>
+          <ul class="controls">
+            <li><span class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span>移動／開車</li>
+            <li id="controls-look"><span class="keys"><kbd>滑鼠</kbd></span>轉動視角</li>
+            <li><span class="keys"><kbd>Shift</kbd></span>奔跑</li>
+            <li><span class="keys"><kbd>Space</kbd></span>跳躍／手煞車甩尾</li>
+            <li><span class="keys"><kbd>F</kbd></span>靠近車子上車／下車</li>
+            <li id="controls-door" hidden><span class="keys"><kbd>E</kbd></span>在門口走進建築，在室內的櫃台買東西、存提款、看醫生、繳罰單…；回到小地圖上的「家」可以睡覺存檔、換衣服、叫車（往門外走就出去）</li>
+            <li><span class="keys"><kbd>V</kbd></span>切換第一／第三人稱</li>
+            <li><span class="keys"><kbd>T</kbd></span>按住快轉時間（看夕陽與夜景）</li>
+            <li><span class="keys"><kbd>R</kbd></span>切換天氣（晴天、陰天、下雨、暴風雨）</li>
+            <li><span class="keys"><kbd>H</kbd></span>開車時按喇叭</li>
+            <li><span class="keys"><kbd>M</kbd></span>打開全螢幕地圖：點地圖上的標誌（醫院、銀行、超商、家、自己的車…）可以導航到那裡</li>
+            <li><span class="keys"><kbd>N</kbd></span>聲音開／關</li>
+            <li><span class="keys"><kbd>$</kbd><kbd>★</kbd></span>走進或開進光柱接任務（送貨、街頭競速），小地圖會帶路</li>
+            <li><span class="keys"><kbd>Esc</kbd></span>暫停並放開滑鼠</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

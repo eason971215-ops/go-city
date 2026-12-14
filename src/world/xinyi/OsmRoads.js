@@ -1,0 +1,493 @@
+import { Color, Group, MeshStandardMaterial } from 'three';
+import { DrapeBuilder } from './DrapeBuilder.js';
+import { SurfaceGrid } from './SurfaceGrid.js';
+import { CROSSWALK_WIDTH, Polyline, lanesPerDirection } from './RoadGraph.js';
+import { staticMesh } from '../../utils/meshes.js';
+import { createRandom } from '../../utils/random.js';
+
+const REGION = 480; // 分區大小（公尺）：看不到的那一區整塊不畫
+export const CURB = 0.15; // 人行道高出路面多少
+const MEDIAN_CURB = 0.2; // 分隔島高出路面多少
+// 各層離地多高（再加上 polygonOffset，遠處也不會互相閃爍）
+const Y = { paved: 0.02, lawn: 0.03, water: 0.035, road: 0.04, walk: 0.05, mark: 0.055 };
+/** 路面比地形高多少（晚上路燈的光圈要貼在路面上） */
+export const ROAD_SURFACE_Y = Y.road;
+
+const linear = (hex) => new Color(hex).toArray();
+const WHITE = linear('#eceae3');
+const YELLOW = linear('#e8b33a');
+const RED = linear('#c8322a');
+// 人行道地磚：灰色、紅磚色、米色（同一條路用同一種）
+const SIDEWALK_TINTS = [[1, 1, 1], [1, 0.8, 0.72], [1, 0.95, 0.85], [0.92, 0.92, 0.95]];
+const AREA_STYLE = {
+  grass: { layer: 'lawn', color: [1, 1, 1], y: 0 },
+  forest: { layer: 'lawn', color: [0.6, 0.72, 0.52], y: 0.002 },
+  pitch: { layer: 'lawn', color: [0.86, 1.08, 0.8], y: 0.004 },
+  parking: { layer: 'paved', color: [0.92, 0.92, 0.92], y: 0 },
+  dirt: { layer: 'plain', color: linear('#8a6e52'), y: 0 },
+  water: { layer: 'water', color: [1, 1, 1], y: 0 },
+};
+
+function hashString(text) {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+/** 依位置把幾何分到不同區塊（每區一個網格，看不到的區塊整塊略過） */
+class Regions {
+  constructor(factory) {
+    this.factory = factory;
+    this.map = new Map();
+  }
+
+  at(x, z) {
+    const key = `${Math.floor(x / REGION)},${Math.floor(z / REGION)}`;
+    let builder = this.map.get(key);
+    if (!builder) {
+      builder = this.factory();
+      this.map.set(key, builder);
+    }
+    return builder;
+  }
+
+  addTo(group, material, name, options = {}) {
+    for (const [key, builder] of this.map) {
+      if (builder.isEmpty) continue;
+      group.add(staticMesh(builder.build(), material, { name: `${name} ${key}`, ...options }));
+    }
+  }
+}
+
+function layerMaterial(layer, params) {
+  return new MeshStandardMaterial({ ...params, polygonOffset: true, polygonOffsetFactor: -layer, polygonOffsetUnits: -layer * 2 });
+}
+
+/** 兩條直線的交點：p + d·a = q + e·b；平行時回傳 null */
+function intersect(px, pz, dx, dz, qx, qz, ex, ez) {
+  const det = dx * -ez - dz * -ex;
+  if (Math.abs(det) < 1e-6) return null;
+  const rx = qx - px;
+  const rz = qz - pz;
+  const a = (rx * -ez - rz * -ex) / det;
+  return [px + dx * a, pz + dz * a, a];
+}
+
+/** 凸包（Andrew 單調鏈） */
+function convexHull(points) {
+  const pts = points.slice().sort((p, q) => p[0] - q[0] || p[1] - q[1]);
+  if (pts.length < 3) return pts;
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lower = [];
+  for (const p of pts) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
+    lower.push(p);
+  }
+  const upper = [];
+  for (let i = pts.length - 1; i >= 0; i--) {
+    const p = pts[i];
+    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop();
+    upper.push(p);
+  }
+  upper.pop();
+  lower.pop();
+  return lower.concat(upper);
+}
+
+/** 只保留橫向位置 b 在 [min, max] 之間的部分（多邊形頂點是 [沿路方向 a, 橫向 b]） */
+function clipLateral(poly, min, max) {
+  const clip = (input, keep, edgeB) => {
+    const out = [];
+    for (let i = 0; i < input.length; i++) {
+      const p = input[i];
+      const q = input[(i + 1) % input.length];
+      const pin = keep(p[1]);
+      const qin = keep(q[1]);
+      if (pin) out.push(p);
+      if (pin !== qin) {
+        const t = (edgeB - p[1]) / (q[1] - p[1]);
+        out.push([p[0] + (q[0] - p[0]) * t, edgeB]);
+      }
+    }
+    return out;
+  };
+  let result = clip(poly, (b) => b >= min, min);
+  if (result.length >= 3) result = clip(result, (b) => b <= max, max);
+  return result;
+}
+
+/** 從 [from, to] 中扣掉幾段 */
+function subtractIntervals(from, to, gaps) {
+  let pieces = [[from, to]];
+  for (const [g0, g1] of gaps) {
+    const next = [];
+    for (const [a, b] of pieces) {
+      if (g1 <= a || g0 >= b) next.push([a, b]);
+      else {
+        if (g0 > a) next.push([a, g0]);
+        if (g1 < b) next.push([g1, b]);
+      }
+    }
+    pieces = next;
+  }
+  return pieces.filter(([a, b]) => b - a > 0.5);
+}
+
+/**
+ * 真實道路的 3D 模型：柏油路面、路口、人行道與路緣、分隔島、標線（雙黃線、車道線、紅線、停止線）、
+ * 斑馬線（路口用「枕木紋」，路段中間用「斑馬紋」）、步道、公園草地、停車場、水池。
+ * 人行道和分隔島會登記成可以站上去的平台。
+ *
+ * 回傳：group（3D 物件）、surface（人行道平台）、lamps（路燈位置）、streetTrees（行道樹位置）、wetSurfaces
+ */
+export function buildOsmRoads(graph, map, { textures, heightAt, footprints, seed }) {
+  const rand = createRandom(seed);
+  const group = new Group();
+  group.name = 'Roads';
+  const asphalt = new Regions(() => new DrapeBuilder(heightAt, { uvScale: 8 }));
+  const marks = new Regions(() => new DrapeBuilder(heightAt, { uvScale: 4, colors: true }));
+  const walks = new Regions(() => new DrapeBuilder(heightAt, { uvScale: 6, colors: true }));
+  const lawns = new Regions(() => new DrapeBuilder(heightAt, { uvScale: 5, colors: true }));
+  const paved = new Regions(() => new DrapeBuilder(heightAt, { uvScale: 8, colors: true }));
+  const plain = new Regions(() => new DrapeBuilder(heightAt, { uvScale: 6, colors: true }));
+  const waters = new Regions(() => new DrapeBuilder(heightAt, { uvScale: 12 }));
+  const layers = { lawn: lawns, paved, plain, water: waters };
+  const surface = new SurfaceGrid(heightAt);
+  const lamps = [];
+  const streetTrees = [];
+  const p = { x: 0, z: 0, tx: 1, tz: 0 };
+
+  // 1) 公園、草地、停車場、水池（最底層）
+  for (const area of map.areas) {
+    const style = AREA_STYLE[area.kind];
+    if (!style) continue;
+    const { ring } = area;
+    layers[style.layer].at(ring[0], ring[1]).polygon(ring, [], (style.layer === 'lawn' ? Y.lawn : style.layer === 'water' ? Y.water : Y.paved) + style.y, style.color);
+  }
+
+  // 2) 柏油路面：每一段路一條帶子；路口用凸包鋪滿（重疊的地方花紋完全對齊，看不出來）
+  for (const e of graph.edges) {
+    const mid = e.line.at(e.length / 2, p);
+    asphalt.at(mid.x, mid.z).ribbon(e.line, -e.half, e.half, Y.road);
+  }
+  for (const cluster of graph.clusters) {
+    const points = [];
+    let maxHalf = 0;
+    for (const j of cluster.junctions) for (const end of j.ends) maxHalf = Math.max(maxHalf, end.half);
+    for (const j of cluster.junctions) {
+      points.push([j.x, j.z]);
+      for (const end of j.ends) {
+        if (end.edge.internal) continue;
+        const e = end.edge;
+        const d = Math.min(end.clear, maxHalf * 2.2 + 2, e.length);
+        e.line.at(end.atStart ? d : e.length - d, p);
+        points.push([p.x - p.tz * e.half, p.z + p.tx * e.half], [p.x + p.tz * e.half, p.z - p.tx * e.half]);
+      }
+    }
+    const hull = convexHull(points);
+    if (hull.length >= 3) asphalt.at(cluster.x, cluster.z).convexFan(hull, Y.road);
+  }
+
+  // 3) 人行道、分隔島（高出路面，可以站上去）
+  const sink = (top) => (quad) => surface.add(quad, top);
+  for (const e of graph.edges) {
+    const tint = SIDEWALK_TINTS[hashString(e.name || `#${e.id}`) % SIDEWALK_TINTS.length];
+    for (const side of ['left', 'right']) {
+      const info = e[side];
+      if (!info) continue;
+      const s0 = graph.trim(e, true, side);
+      const s1 = e.length - graph.trim(e, false, side);
+      if (s1 - s0 < 1.5) continue;
+      const line = e.line.slice(s0, s1);
+      const sign = side === 'right' ? 1 : -1;
+      const inner = e.half * sign;
+      const outer = (e.half + info.width) * sign;
+      line.at(line.length / 2, p);
+      if (info.kind === 'sidewalk') {
+        const b = walks.at(p.x, p.z);
+        b.ribbon(line, inner, outer, CURB, tint, sink(CURB));
+        b.curb(line, inner, -0.05, CURB, -sign, tint);
+        b.curb(line, outer, -0.05, CURB, sign, tint);
+        endCap(b, line, 0, inner, outer, CURB, -1, tint);
+        endCap(b, line, line.length, inner, outer, CURB, 1, tint);
+        placeAlongSidewalk(e, side, line, s0, info.width);
+      } else {
+        const grassy = e.median >= 2.6;
+        (grassy ? lawns : walks).at(p.x, p.z).ribbon(line, inner, outer, MEDIAN_CURB, grassy ? [0.9, 0.95, 0.85] : [0.85, 0.85, 0.85], sink(MEDIAN_CURB));
+        const b = walks.at(p.x, p.z);
+        b.curb(line, inner, -0.05, MEDIAN_CURB, -sign, [0.9, 0.88, 0.8]);
+        endCap(b, line, 0, inner, outer, MEDIAN_CURB, -1, [0.9, 0.88, 0.8]);
+        endCap(b, line, line.length, inner, outer, MEDIAN_CURB, 1, [0.9, 0.88, 0.8]);
+        if (e.median >= 3 && pickOneSide(e)) {
+          // 分隔島上的樹（只從其中一側種，才不會種兩次）
+          for (let s = 6 + rand.range(0, 4); s < line.length - 6; s += rand.range(10, 13)) {
+            line.at(s, p);
+            const off = -(e.half + e.median / 2); // 分隔島中線（在左手邊）
+            streetTrees.push({ x: p.x - p.tz * off, z: p.z + p.tx * off, onMedian: true });
+          }
+        }
+      }
+    }
+  }
+
+  // 路口轉角：兩條路的人行道之間補一塊
+  for (const j of graph.junctions) {
+    if (j.degree < 3) continue;
+    const n = j.ends.length;
+    for (let k = 0; k < n; k++) {
+      const e = j.ends[k];
+      const r = j.ends[(k + 1) % n];
+      const eSide = e.atStart ? 'right' : 'left'; // e 從路口看出去的右手邊
+      const rSide = r.atStart ? 'left' : 'right'; // r 從路口看出去的左手邊
+      const ei = e.edge[eSide];
+      const ri = r.edge[rSide];
+      if (ei?.kind !== 'sidewalk' || ri?.kind !== 'sidewalk') continue;
+      const theta = e.thetaRight;
+      if (theta < Math.PI * 0.3 || theta > Math.PI * 0.85) continue;
+      const dex = Math.cos(e.angle);
+      const dez = Math.sin(e.angle);
+      const drx = Math.cos(r.angle);
+      const drz = Math.sin(r.angle);
+      const he = e.half;
+      const hr = r.half;
+      const te = e.clearRight;
+      const tr = r.clearLeft;
+      const C = [j.x + dex * te - dez * he, j.z + dez * te + dex * he];
+      const Pe = [j.x + dex * te - dez * (he + ei.width), j.z + dez * te + dex * (he + ei.width)];
+      const Pr = [j.x + drx * tr + drz * (hr + ri.width), j.z + drz * tr - drx * (hr + ri.width)];
+      const hit = intersect(Pe[0], Pe[1], dex, dez, Pr[0], Pr[1], drx, drz);
+      const limit = 3 * Math.max(ei.width, ri.width) + 2;
+      const poly = hit && Math.abs(hit[2]) < limit ? [C, Pe, [hit[0], hit[1]], Pr] : [C, Pe, Pr];
+      const tint = SIDEWALK_TINTS[hashString(e.edge.name || `#${e.edge.id}`) % SIDEWALK_TINTS.length];
+      const b = walks.at(j.x, j.z);
+      b.convexFan(poly, CURB, tint);
+      surface.add(poly, CURB);
+      for (let i = 1; i < poly.length; i++) {
+        const a = poly[i];
+        const c = poly[(i + 1) % poly.length];
+        if (c === C) break;
+        // 外側的邊：朝外（離開路口）的牆面
+        let nx = -(c[1] - a[1]);
+        let nz = c[0] - a[0];
+        const length = Math.hypot(nx, nz) || 1;
+        nx /= length;
+        nz /= length;
+        if (nx * ((a[0] + c[0]) / 2 - j.x) + nz * ((a[1] + c[1]) / 2 - j.z) < 0) {
+          nx = -nx;
+          nz = -nz;
+        }
+        b.wall(a[0], a[1], c[0], c[1], -0.05, CURB, nx, nz, tint);
+      }
+    }
+  }
+
+  // 4) 標線、斑馬線、停止線
+  for (const e of graph.edges) {
+    if (e.internal) continue;
+    const mid = e.line.at(e.length / 2, p);
+    const b = marks.at(mid.x, mid.z);
+    drawLaneMarkings(b, e);
+    for (const crossing of e.crosswalks) drawCrosswalk(b, e, crossing);
+    for (const stop of e.stopLines) {
+      const line = e.line.slice(stop.s - 0.22, stop.s + 0.22);
+      if (line.length > 0.2) b.ribbon(line, stop.from + (stop.from < 0 ? 0.25 : 0), stop.to - (stop.to > 0 ? 0.25 : 0), Y.mark, WHITE);
+    }
+  }
+
+  // 5) 步道、樓梯、行人徒步區（天橋、地下道先不做）
+  for (const walk of map.walks) {
+    if (walk.layer > 0 || walk.bridge) continue;
+    const pts = walk.pts;
+    const color = walk.kind === 'path' || walk.kind === 'track' ? [0.78, 0.66, 0.52] : walk.kind === 'steps' ? [0.82, 0.82, 0.8] : [0.96, 0.94, 0.9];
+    const b = walks.at(pts[0], pts[1]);
+    if (walk.area) {
+      b.polygon(pts, [], Y.walk, color);
+      continue;
+    }
+    const xs = [];
+    const zs = [];
+    for (let i = 0; i < pts.length; i += 2) {
+      xs.push(pts[i]);
+      zs.push(pts[i + 1]);
+    }
+    if (xs.length < 2) continue;
+    b.ribbon(new Polyline(xs, zs), -walk.width / 2, walk.width / 2, Y.walk, color);
+  }
+
+  // 沒有人行道的大條巷子：路燈裝在一側路邊
+  for (const e of graph.edges) {
+    if (e.internal || e.left || e.right || e.rank < 2 || e.half < 2.8 || e.length < 24) continue;
+    const s0 = graph.trim(e, true, 'right') + 6;
+    const s1 = e.length - graph.trim(e, false, 'right') - 6;
+    for (let s = s0 + rand.range(0, 12); s < s1; s += 38) addLamp(e, s, e.half + 0.35, true);
+  }
+
+  // OpenStreetMap 標記的樹
+  const trees = map.points.trees;
+  for (let i = 0; i < trees.length; i += 2) streetTrees.push({ x: trees[i], z: trees[i + 1], mapped: true });
+
+  // ---------- 材質與網格 ----------
+  const asphaltMaterial = layerMaterial(4, { map: textures.asphalt, roughness: 0.93 });
+  const markMaterial = layerMaterial(6, { color: '#ffffff', roughness: 0.75, vertexColors: true });
+  const walkMaterial = layerMaterial(5, { map: textures.sidewalk, roughness: 0.88, vertexColors: true });
+  const lawnMaterial = layerMaterial(2, { map: textures.grass, roughness: 0.95, vertexColors: true });
+  const pavedMaterial = layerMaterial(1, { map: textures.asphalt, roughness: 0.9, vertexColors: true });
+  const plainMaterial = layerMaterial(1, { map: textures.terrainDetail, roughness: 0.95, vertexColors: true });
+  const waterMaterial = layerMaterial(3, { color: '#3e6f7e', roughness: 0.06, metalness: 0.15 });
+  asphalt.addTo(group, asphaltMaterial, 'Asphalt');
+  marks.addTo(group, markMaterial, 'Markings');
+  walks.addTo(group, walkMaterial, 'Sidewalks');
+  lawns.addTo(group, lawnMaterial, 'Lawns');
+  paved.addTo(group, pavedMaterial, 'Parking');
+  plain.addTo(group, plainMaterial, 'Dirt');
+  waters.addTo(group, waterMaterial, 'Water');
+  // 下雨時這些地面會變暗、變亮滑（反射天空）
+  const wetSurfaces = [
+    { material: asphaltMaterial, wetRoughness: 0.28, wetShade: 0.6 },
+    { material: walkMaterial, wetRoughness: 0.42, wetShade: 0.72 },
+    { material: pavedMaterial, wetRoughness: 0.3, wetShade: 0.62 },
+    { material: markMaterial, wetRoughness: 0.35, wetShade: 0.8 },
+  ];
+  return { group, surface, lamps, streetTrees, wetSurfaces };
+
+  // ---------- 小工具（用到外層的變數） ----------
+
+  /** 人行道上的路燈與行道樹 */
+  function placeAlongSidewalk(e, side, line, s0, width) {
+    const sign = side === 'right' ? 1 : -1;
+    const avoid = e.crosswalks.map((c) => c.s - s0).concat(e.stopLines.map((st) => st.s - s0));
+    const clear = (s, gap) => avoid.every((a) => Math.abs(a - s) > gap);
+    const lampSpots = [];
+    if (e.rank >= 3) {
+      for (let s = 4 + ((e.id * 7) % 20); s < line.length - 3; s += 32) {
+        if (!clear(s, 3)) continue;
+        if (addLamp({ line, half: e.half }, s, (e.half + 0.6) * sign)) lampSpots.push(s);
+      }
+    }
+    if (width < 3) return;
+    for (let s = 3 + rand.range(0, 5); s < line.length - 3; s += rand.range(8, 10.5)) {
+      if (!clear(s, 4) || lampSpots.some((l) => Math.abs(l - s) < 3)) continue;
+      line.at(s, p);
+      const off = (e.half + 1.2) * sign;
+      const x = p.x - p.tz * off;
+      const z = p.z + p.tx * off;
+      if (footprints.blocked(x, z, 1.4)) continue;
+      streetTrees.push({ x, z, onSidewalk: true });
+    }
+  }
+
+  /** 在路段 e 的 s 處、離中線 offset（往右為正）放一盞路燈，燈臂朝向道路 */
+  /** roadside：沒有人行道，燈桿直接立在路邊（光圈只照路面那一側） */
+  function addLamp(e, s, offset, roadside = false) {
+    e.line.at(s, p);
+    const x = p.x - p.tz * offset;
+    const z = p.z + p.tx * offset;
+    if (footprints.blocked(x, z, 0.4)) return false;
+    // 燈臂朝向道路中線：(sin r, cos r) = 往中線的方向
+    const toX = p.tz * Math.sign(offset);
+    const toZ = -p.tx * Math.sign(offset);
+    const top = surface.topOffset(x, z);
+    const rotation = Math.atan2(toX, toZ);
+    if (roadside) lamps.push({ x, y: heightAt(x, z) + Y.road, z, rotation, deck: true });
+    else lamps.push({ x, y: heightAt(x, z) + Math.max(0, top), z, rotation });
+    return true;
+  }
+}
+
+/** 兩條分隔道路只從其中一側種分隔島的樹：選往東（或正南北時往南）的那一側 */
+function pickOneSide(e) {
+  const { x, z, count } = e.line;
+  const dx = x[count - 1] - x[0];
+  const dz = z[count - 1] - z[0];
+  return Math.abs(dx) > Math.abs(dz) * 0.2 ? dx > 0 : dz > 0;
+}
+
+/** 人行道（或分隔島）的端面：在 s 處橫跨 inner～outer，朝 dir（-1 往起點、+1 往終點） */
+function endCap(builder, line, s, inner, outer, top, dir, color) {
+  const p = line.at(s);
+  const ax = p.x - p.tz * inner;
+  const az = p.z + p.tx * inner;
+  const bx = p.x - p.tz * outer;
+  const bz = p.z + p.tx * outer;
+  builder.wall(ax, az, bx, bz, -0.05, top, p.tx * dir, p.tz * dir, color);
+}
+
+/** 一段路的標線：中線（雙黃線／黃虛線）、車道線（白虛線）、路面邊線、紅線 */
+function drawLaneMarkings(b, e) {
+  const gaps = e.crosswalks.filter((c) => c.mid).map((c) => [c.s - CROSSWALK_WIDTH / 2 - 1.2, c.s + CROSSWALK_WIDTH / 2 + 1.2]);
+  const pieces = subtractIntervals(e.markFrom, e.markTo, gaps);
+  if (pieces.length === 0) return;
+  const h = e.half;
+  const solid = (o0, o1, color) => {
+    for (const [a, c] of pieces) b.ribbon(e.line.slice(a, c), o0, o1, Y.mark, color);
+  };
+  const dashed = (o0, o1, color, dash = 4, gap = 6) => {
+    for (const [a, c] of pieces) {
+      for (let s = a + 1; s < c - 0.5; s += dash + gap) {
+        const line = e.line.slice(s, Math.min(s + dash, c));
+        if (line.length > 0.4) b.ribbon(line, o0, o1, Y.mark, color);
+      }
+    }
+  };
+  if (!e.oneway) {
+    if (e.rank >= 3 || e.lanes >= 4) {
+      solid(-0.21, -0.09, YELLOW); // 雙黃線（分向限制線）
+      solid(0.09, 0.21, YELLOW);
+    } else if (e.half >= 2.8) {
+      dashed(-0.06, 0.06, YELLOW); // 黃虛線（行車分向線）
+    }
+    const perSide = lanesPerDirection(e);
+    for (let k = 1; k < perSide; k++) {
+      const o = (h * k) / perSide;
+      dashed(o - 0.06, o + 0.06, WHITE);
+      dashed(-o - 0.06, -o + 0.06, WHITE);
+    }
+  } else {
+    const count = lanesPerDirection(e);
+    for (let k = 1; k < count; k++) {
+      const o = -h + (2 * h * k) / count;
+      dashed(o - 0.06, o + 0.06, WHITE);
+    }
+  }
+  if (e.rank >= 2 && e.half >= 2.8) {
+    solid(h - 0.5, h - 0.38, WHITE); // 路面邊線
+    solid(-h + 0.38, -h + 0.5, WHITE);
+  }
+  // 主要道路的路緣塗紅線（禁止臨時停車）
+  if (e.rank >= 3) {
+    if (e.right?.kind === 'sidewalk') solid(h - 0.16, h - 0.04, RED);
+    if (e.left?.kind === 'sidewalk') solid(-h + 0.04, -h + 0.16, RED);
+  }
+}
+
+/**
+ * 行人穿越道：
+ *   路口：「枕木紋」——一條條和車道平行的白色粗線
+ *   路段中間（沒有紅綠燈）：「斑馬紋」——白色外框加斜線
+ */
+function drawCrosswalk(b, e, crossing) {
+  const p = e.line.at(crossing.s);
+  const half = CROSSWALK_WIDTH / 2;
+  const lateral = e.half - 0.35;
+  const toWorld = (a, l) => [p.x + p.tx * a - p.tz * l, p.z + p.tz * a + p.tx * l];
+  const quad = (a0, a1, l0, l1) => b.convexFan([toWorld(a0, l0), toWorld(a1, l0), toWorld(a1, l1), toWorld(a0, l1)], Y.mark, WHITE);
+  if (!crossing.mid) {
+    for (let l = -lateral; l + 0.45 <= lateral; l += 0.95) quad(-half, half, l, l + 0.45);
+    return;
+  }
+  // 外框
+  quad(-half, -half + 0.2, -lateral, lateral);
+  quad(half - 0.2, half, -lateral, lateral);
+  quad(-half, half, -lateral, -lateral + 0.2);
+  quad(-half, half, lateral - 0.2, lateral);
+  // 斜線（45 度），超出外框的部分切掉
+  const inner = lateral - 0.2;
+  const along = half - 0.2;
+  for (let l = -inner - along * 2; l < inner; l += 1.1) {
+    const shape = clipLateral([[-along, l], [-along, l + 0.55], [along, l + 0.55 + along * 2], [along, l + along * 2]], -inner, inner);
+    if (shape.length >= 3) b.convexFan(shape.map(([a, lat]) => toWorld(a, lat)), Y.mark, WHITE);
+  }
+}

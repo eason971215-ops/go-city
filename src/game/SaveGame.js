@@ -1,0 +1,109 @@
+/**
+ * 存檔：錢、銀行存款、生命值、罰單、家、買的車和衣服、設定…存在瀏覽器的 localStorage。
+ * 關掉網頁再打開，進度都還在。改了資料呼叫 markDirty()，幾秒內會自動寫入。
+ * 測試用：網址加上 ?save=memory，存檔只放在記憶體裡，不會讀寫瀏覽器裡真的存檔（重新整理後是新的存檔）。
+ */
+const KEY = 'gocity.save.v1';
+const LEGACY_MONEY = 'gocity.money'; // 舊版任務系統存的錢
+
+function defaults() {
+  return {
+    version: 1,
+    cash: 800, // 身上的現金（一開始給一點零用錢）
+    bank: 0, // 銀行存款（昏倒時不會被扣）
+    health: 100,
+    fines: 0, // 還沒繳的罰單
+    home: null, // 家：門的 id（world.doors），第一次玩時在出生點附近隨機給一間
+    homeRule: 0, // 家是用第幾版規則分配的（Home.js 的 HOME_RULE；舊規則分到的平房會搬到公寓一次）
+    outfit: null, // 身上穿的衣服（Outfits.js 的 id；null = 原本的衣服）
+    wardrobe: [], // 買過的衣服（Outfits.js 的 id）
+    vehicles: [], // 買的車：{ id, type, color, name }
+    items: {}, // 買的東西：{ 名稱: 數量 }
+    stats: { earned: 0, spent: 0, jobs: 0, meals: 0 },
+    settings: { realTime: true, realWeather: true },
+  };
+}
+
+function memoryStorage() {
+  const data = new Map();
+  return {
+    getItem: (k) => (data.has(k) ? data.get(k) : null),
+    setItem: (k, v) => data.set(k, String(v)),
+    removeItem: (k) => data.delete(k),
+  };
+}
+
+function safeStorage() {
+  if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('save') === 'memory') return memoryStorage();
+  try {
+    const s = window.localStorage;
+    s.setItem('gocity.test', '1');
+    s.removeItem('gocity.test');
+    return s;
+  } catch {
+    return memoryStorage(); // 無痕模式等不能存檔的情況：這次遊戲還是能玩，只是不會留下來
+  }
+}
+
+export class SaveGame {
+  constructor(storage = safeStorage()) {
+    this.storage = storage;
+    this.data = this._load();
+    this._dirty = false;
+    this._timer = 0;
+  }
+
+  _load() {
+    const base = defaults();
+    let saved = null;
+    try {
+      saved = JSON.parse(this.storage.getItem(KEY) ?? 'null');
+    } catch {
+      saved = null;
+    }
+    if (!saved || typeof saved !== 'object') {
+      // 第一次玩：沿用舊版存的錢
+      const legacy = Number(this.storage.getItem(LEGACY_MONEY));
+      if (Number.isFinite(legacy) && legacy > 0) base.cash += Math.round(legacy);
+      return base;
+    }
+    const data = { ...base, ...saved };
+    data.stats = { ...base.stats, ...(saved.stats ?? {}) };
+    data.settings = { ...base.settings, ...(saved.settings ?? {}) };
+    data.items = { ...(saved.items ?? {}) };
+    data.vehicles = Array.isArray(saved.vehicles) ? saved.vehicles : [];
+    data.wardrobe = Array.isArray(saved.wardrobe) ? saved.wardrobe : [];
+    for (const key of ['cash', 'bank', 'health', 'fines']) if (!Number.isFinite(data[key])) data[key] = base[key];
+    return data;
+  }
+
+  markDirty() {
+    this._dirty = true;
+  }
+
+  /** 現在存在瀏覽器裡的資料（同時開著的別的分頁可能剛寫過）；讀不到回傳 null */
+  stored() {
+    try {
+      const saved = JSON.parse(this.storage.getItem(KEY) ?? 'null');
+      return saved && typeof saved === 'object' ? saved : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** 每格畫面呼叫：有變動時最多 4 秒寫入一次 */
+  update(dt) {
+    this._timer += dt;
+    if (this._dirty && this._timer > 4) this.flush();
+  }
+
+  flush() {
+    this._timer = 0;
+    this._dirty = false;
+    try {
+      this.storage.setItem(KEY, JSON.stringify(this.data));
+    } catch {
+      // 存不下（空間滿了）：不影響遊戲
+    }
+  }
+}

@@ -1,0 +1,454 @@
+/* ---------- [手機觸控] 手機、平板的觸控操作（#app 有 .is-touch 時才顯示，見 TouchControls.js） ---------- */
+
+.touch-ui {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* 手指在 3D 畫面上滑動是轉視角，不要捲動或縮放網頁 */
+.is-touch .game-canvas,
+.is-touch .touch-ui,
+.is-touch .bigmap-canvas {
+  touch-action: none;
+}
+
+.is-touch,
+.is-touch body {
+  overscroll-behavior: none;
+}
+
+/* 暫停、載入時（遊戲介面淡出）按鈕不能按 */
+.hud.is-hidden .touch-ui,
+.hud.is-hidden .hud-prompt {
+  pointer-events: none !important;
+}
+
+/* ---------- 左下角：搖桿 ---------- */
+
+.touch-stick-zone {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 42%;
+  height: 62%;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.touch-stick {
+  position: absolute;
+  left: calc(84px + env(safe-area-inset-left));
+  bottom: calc(26px + env(safe-area-inset-bottom));
+  width: 124px;
+  height: 124px;
+  margin: -62px 0 0 -62px;
+  border: 2px solid rgba(255, 255, 255, 0.28);
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(10, 16, 28, 0.12), rgba(10, 16, 28, 0.38));
+  opacity: 0.75;
+  transition: opacity 0.15s ease;
+}
+
+/* 沒有碰的時候：圓圈貼在左下角（bottom 定位）；手指放下去時改成以手指為中心（left／top 由程式設定） */
+.touch-stick:not(.is-active) {
+  margin: 0 0 0 -62px;
+}
+
+.touch-stick.is-active {
+  opacity: 1;
+}
+
+.touch-stick-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 56px;
+  height: 56px;
+  margin: -28px 0 0 -28px;
+  border: 2px solid rgba(255, 255, 255, 0.7);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.28);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+}
+
+.touch-stick.is-running .touch-stick-knob {
+  border-color: var(--accent);
+  background: rgba(255, 194, 71, 0.45);
+}
+
+/* ---------- 按鈕 ---------- */
+
+.touch-btn {
+  position: relative;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-radius: 50%;
+  background: rgba(10, 16, 28, 0.55);
+  color: var(--text);
+  font: 700 15px/1 'Segoe UI', 'Microsoft JhengHei', 'PingFang TC', 'Noto Sans TC', sans-serif;
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+  backdrop-filter: blur(4px);
+  cursor: pointer;
+}
+
+.touch-btn.is-pressed {
+  border-color: var(--accent);
+  background: rgba(255, 194, 71, 0.4);
+  transform: scale(0.94);
+}
+
+.touch-btn-key {
+  position: absolute;
+  right: 6px;
+  top: 5px;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+/* 右下角的動作按鈕：大按鈕在最右下，其他排在旁邊 */
+.touch-actions {
+  position: absolute;
+  right: calc(16px + env(safe-area-inset-right));
+  bottom: calc(18px + env(safe-area-inset-bottom));
+  width: 210px;
+  height: 190px;
+  pointer-events: none;
+}
+
+.touch-act {
+  position: absolute;
+  width: 60px;
+  height: 60px;
+}
+
+.touch-slot-big {
+  right: 0;
+  bottom: 0;
+  width: 84px;
+  height: 84px;
+  font-size: 17px;
+}
+
+.touch-slot-a {
+  right: 98px;
+  bottom: 4px;
+}
+
+.touch-slot-b {
+  right: 14px;
+  bottom: 100px;
+}
+
+.touch-slot-c {
+  right: 92px;
+  bottom: 88px;
+}
+
+/* 旁邊有車、店家、櫃台時才出現的按鈕：顏色明顯一點 */
+.touch-act[data-mode='foot']:not(.touch-slot-big) {
+  border-color: rgba(255, 194, 71, 0.75);
+  background: rgba(60, 44, 10, 0.6);
+}
+
+/* 走路／開車各一組按鈕 */
+.touch-ui:not(.is-driving) .touch-act[data-mode='drive'],
+.touch-ui.is-driving .touch-act[data-mode='foot'] {
+  display: none;
+}
+
+/* V12 超跑熄火時，「發動」按鈕閃一下提醒 */
+.touch-act.is-attention {
+  border-color: #7dff9b;
+  animation: touch-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes touch-pulse {
+  50% {
+    box-shadow: 0 0 0 6px rgba(125, 255, 155, 0.25);
+  }
+}
+
+/* 右上角：地圖、視角、快轉、天氣、聲音、暫停 */
+.touch-bar {
+  position: absolute;
+  top: calc(92px + env(safe-area-inset-top));
+  right: calc(12px + env(safe-area-inset-right));
+  display: flex;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.touch-bar-btn {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  font-size: 13px;
+}
+
+.touch-bar-btn .touch-btn-key {
+  right: 3px;
+  top: 2px;
+  font-size: 9px;
+}
+
+/* ---------- 觸控模式下，原本的介面換位置 ---------- */
+
+/* 鍵盤操作提示、左上角的標題用不到 */
+.is-touch .hud-hint,
+.is-touch .hud-brand {
+  display: none !important;
+}
+
+/* 小地圖移到左上角（左下角放搖桿） */
+.is-touch .minimap {
+  top: calc(10px + env(safe-area-inset-top));
+  left: calc(12px + env(safe-area-inset-left));
+  bottom: auto;
+  width: 124px;
+  height: 124px;
+}
+
+.is-touch .map-credit {
+  top: calc(138px + env(safe-area-inset-top));
+  left: calc(12px + env(safe-area-inset-left));
+  bottom: auto;
+  max-width: 190px;
+  font-size: 9px;
+  line-height: 1.3;
+  white-space: normal; /* 換行：不要跑到右上角按鈕底下（地圖資料來源一定要看得到） */
+}
+
+.is-touch .hud-mission,
+.is-touch .nav-panel {
+  top: calc(10px + env(safe-area-inset-top));
+  left: calc(148px + env(safe-area-inset-left));
+  bottom: auto;
+  width: auto;
+  max-width: min(330px, calc(100vw - 480px));
+}
+
+.is-touch .hud-stats {
+  top: calc(6px + env(safe-area-inset-top));
+  right: calc(12px + env(safe-area-inset-right));
+  padding: 5px 9px;
+  font-size: 10px;
+}
+
+.is-touch .hud-money {
+  top: calc(52px + env(safe-area-inset-top));
+  right: calc(170px + env(safe-area-inset-right));
+  font-size: 22px;
+}
+
+.is-touch .hud-money-delta {
+  top: calc(56px + env(safe-area-inset-top));
+  right: calc(250px + env(safe-area-inset-right));
+}
+
+.is-touch .hud-health {
+  top: calc(62px + env(safe-area-inset-top));
+  right: calc(12px + env(safe-area-inset-right));
+  width: 140px;
+}
+
+/* 畫面下方的提示可以直接點（「E 回家」「F 上車」） */
+.is-touch .hud-prompt {
+  z-index: 1;
+  bottom: calc(80px + env(safe-area-inset-bottom));
+  padding: 6px 8px;
+  font-size: 14px;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: pointer;
+}
+
+.is-touch .hud-prompt-action {
+  display: inline-block;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(255, 194, 71, 0.16);
+}
+
+/* 開車的時速表放在下面中間（右下角是按鈕） */
+.is-touch .hud-speed {
+  left: 50%;
+  right: auto;
+  bottom: calc(14px + env(safe-area-inset-bottom));
+  padding: 6px 12px 6px 14px;
+  transform: translateX(-50%);
+}
+
+/* ---------- 開始／暫停畫面：顯示觸控的玩法，不顯示鍵盤按鍵 ---------- */
+
+.touch-help,
+.rotate-hint {
+  display: none;
+}
+
+.is-touch .controls {
+  display: none;
+}
+
+.is-touch .touch-help {
+  display: grid;
+  gap: 8px;
+  margin: 20px 0 0;
+  padding: 16px 0 0;
+  border-top: 1px solid var(--panel-border);
+  list-style: none;
+  font-size: 13px;
+  color: var(--muted);
+  text-align: left;
+}
+
+.is-touch .touch-help b {
+  color: var(--text);
+}
+
+.is-touch .overlay {
+  display: flex;
+  overflow-y: auto;
+  padding: 12px 0;
+}
+
+.is-touch .overlay-card {
+  margin: auto;
+}
+
+@media (orientation: portrait) {
+  .is-touch .rotate-hint {
+    display: block;
+    margin: 12px 0 0;
+    font-size: 13px;
+    color: var(--accent);
+  }
+}
+
+/* 選單右上角的 ✕（手機沒有 Esc 鍵） */
+.menu-card {
+  position: relative;
+}
+
+.menu-close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--panel-border);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.menu-close:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+/* ---------- 小螢幕（橫的手機）：介面縮小一點 ---------- */
+
+@media (max-height: 500px) {
+  .overlay-card {
+    padding: 18px 22px 16px;
+  }
+
+  .overlay-title {
+    font-size: 40px;
+  }
+
+  .is-touch .minimap {
+    width: 104px;
+    height: 104px;
+  }
+
+  .is-touch .map-credit {
+    top: calc(118px + env(safe-area-inset-top));
+  }
+
+  .is-touch .hud-mission,
+  .is-touch .nav-panel {
+    left: calc(126px + env(safe-area-inset-left));
+  }
+
+  .touch-bar {
+    top: calc(84px + env(safe-area-inset-top));
+  }
+
+  .touch-bar-btn {
+    width: 40px;
+    height: 40px;
+    font-size: 12px;
+  }
+
+  .touch-actions {
+    transform: scale(0.88);
+    transform-origin: right bottom;
+  }
+
+  .touch-stick {
+    left: calc(74px + env(safe-area-inset-left));
+    bottom: calc(14px + env(safe-area-inset-bottom));
+  }
+
+  .menu-card {
+    max-height: 86vh;
+    padding: 12px 16px;
+  }
+}
+
+/* 直的手機：右上角按鈕排成兩排 */
+@media (max-width: 500px) {
+  .touch-bar {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    width: 150px;
+  }
+
+  .is-touch .hud-money {
+    top: calc(80px + env(safe-area-inset-top));
+    right: calc(12px + env(safe-area-inset-right));
+  }
+
+  .is-touch .hud-money-delta {
+    top: calc(84px + env(safe-area-inset-top));
+    right: calc(120px + env(safe-area-inset-right));
+  }
+
+  .touch-bar {
+    top: calc(116px + env(safe-area-inset-top));
+  }
+
+  .is-touch .map-credit {
+    max-width: 180px;
+  }
+
+  /* 提示放在按鈕上面，不要擠在搖桿和按鈕中間 */
+  .is-touch .hud-prompt {
+    bottom: calc(222px + env(safe-area-inset-bottom));
+  }
+
+  /* 時速表放在搖桿上面（下面中間會被喇叭、手煞車按鈕擋住） */
+  .is-touch .hud-speed {
+    left: calc(12px + env(safe-area-inset-left));
+    bottom: calc(158px + env(safe-area-inset-bottom));
+    transform: none;
+  }
+
+  .is-touch .hud-mission,
+  .is-touch .nav-panel {
+    top: calc(186px + env(safe-area-inset-top));
+    left: calc(12px + env(safe-area-inset-left));
+    max-width: calc(100vw - 180px);
+  }
+}

@@ -1,0 +1,266 @@
+import { Color } from 'three';
+import { Terrain } from '../Terrain.js';
+import { loadMapData } from './MapData.js';
+import { RoadGraph } from './RoadGraph.js';
+import { FootprintIndex } from './FootprintIndex.js';
+import { buildOsmRoads } from './OsmRoads.js';
+import { buildOsmBuildings } from './OsmBuildings.js';
+import { clearBuildingsFromRoads } from './RoadClearance.js';
+import { buildTaipei101, findTaipei101 } from './Taipei101.js';
+import { buildDoors } from './Doors.js';
+import { Streetscape } from './Streetscape.js';
+import { createStreetTextures } from './StreetTextures.js';
+import { buildTrees } from '../props/Trees.js';
+import { buildStreetLights } from '../props/StreetLights.js';
+import { createRandom } from '../../utils/random.js';
+import { smoothstep } from '../../utils/math.js';
+
+const TERRAIN_SEGMENTS = 480; // 6 公里見方切 480 格 = 每格 12.5 公尺
+const URBAN = new Color('#8c8880');
+const URBAN_LIGHT = new Color('#a29d93');
+const FOREST = new Color('#36552a');
+const FOREST_LIGHT = new Color('#4c6f35');
+const ROCK = new Color('#6f685e');
+const _c = new Color();
+
+/** 地面顏色：平地是城市（水泥灰），山坡是樹林，陡的地方露出岩石 */
+function groundColor(x, z, height, slope, variation, color) {
+  _c.copy(URBAN).lerp(URBAN_LIGHT, variation);
+  color.copy(FOREST).lerp(FOREST_LIGHT, variation * 0.8);
+  color.lerp(ROCK, smoothstep(0.35, 0.6, slope) * 0.6);
+  color.lerp(_c, 1 - smoothstep(1.5, 7, height));
+  return true;
+}
+
+/**
+ * 真實的台北信義區：讀取整理好的地圖檔，建造地形、道路、建築、行道樹與路燈。
+ * 結果寫回 world（和棋盤城市用同樣的欄位，其他系統不用知道地圖是哪來的）。
+ */
+export async function buildXinyiWorld(world, report) {
+  const { config } = world;
+  const seed = config.seed;
+  const rand = createRandom(seed + 101);
+
+  await report(0.04, '讀取台北信義區地圖資料（OpenStreetMap）…');
+  const map = await loadMapData(`${import.meta.env.BASE_URL}data/xinyi-map.json`);
+  world.map = map;
+
+  await report(0.12, '建造真實地形（象山、四獸山）…');
+  world.terrain = new Terrain({
+    seed: seed + 7,
+    size: config.terrain.size,
+    segments: TERRAIN_SEGMENTS,
+    flatHalfSize: 0,
+    base: { heightAt: (x, z) => map.terrainHeight(x, z), outside: (x, z) => map.outsideTerrain(x, z), groundColor },
+  });
+  world.root.add(world.terrain.build(world.textures.terrainDetail, { chunks: 8 }));
+  const heightAt = (x, z) => world.terrain.sampleHeight(x, z);
+
+  await report(0.26, '整理道路網與路口…');
+  const graph = new RoadGraph(map);
+  world.graph = graph;
+  // 建築不能蓋到馬路上：和車道重疊的牆往後推，被道路穿過的低矮建築拿掉
+  const clearance = clearBuildingsFromRoads(map.buildings, graph);
+  map.buildings = map.buildings.filter((b) => !b.removed);
+  const footprints = new FootprintIndex(map.buildings);
+  world.footprints = footprints;
+  markRoadsThroughBuildings(graph, footprints);
+  const kilometers = graph.edges.reduce((sum, e) => sum + e.length, 0) / 1000;
+
+  await report(0.32, `鋪設 ${kilometers.toFixed(0)} 公里道路、人行道、斑馬線…`);
+  const roads = buildOsmRoads(graph, map, { textures: world.textures, heightAt, footprints, seed: seed + 11 });
+  world.root.add(roads.group);
+  world.wetSurfaces = roads.wetSurfaces;
+  world.sidewalks = roads.surface;
+  world.collision.addSurface((x, z, maxTop) => roads.surface.surfaceAt(x, z, maxTop));
+
+  await report(0.5, `建造 ${map.buildings.length} 棟真實建築…`);
+  const tower = findTaipei101(map);
+  world.textures.street = createStreetTextures(seed + 21, world.anisotropy);
+  const streetscape = new Streetscape({ textures: world.textures, surface: roads.surface, collision: world.collision, seed: seed + 17 });
+  const buildings = buildOsmBuildings(map, { textures: world.textures, heightAt, collision: world.collision, seed: seed + 13, exclude: tower?.exclude, streetscape });
+  world.windowMaterials = buildings.userData.windowMaterials;
+  world.root.add(buildings);
+  streetscape.busStops(graph, map.points.busStops, heightAt);
+  const street = streetscape.build();
+  world.windowMaterials.push(...street.glowMaterials);
+  world.root.add(street.group);
+  if (tower) {
+    const taipei101 = buildTaipei101(tower, { textures: world.textures, heightAt });
+    world.windowMaterials.push(...taipei101.windowMaterials);
+    world.root.add(taipei101.group);
+  }
+  world.landmark = tower;
+
+  await report(0.7, '種植行道樹與象山的樹林…');
+  const groundAt = (x, z) => heightAt(x, z) + Math.max(0, roads.surface.topOffset(x, z));
+  const trees = [];
+  for (const t of roads.streetTrees) {
+    if (t.mapped && footprints.blocked(t.x, t.z, 0.3)) continue;
+    trees.push({
+      x: t.x,
+      y: groundAt(t.x, t.z),
+      z: t.z,
+      kind: 'broadleaf',
+      scale: t.onMedian ? rand.range(1.05, 1.45) : rand.range(0.82, 1.2),
+      rotation: rand.range(0, Math.PI * 2),
+    });
+  }
+  for (const [key, list] of world._splitByRegion(trees, 400)) {
+    world.root.add(buildTrees(list, { rand, collision: world.collision, castShadow: true, name: `StreetTrees ${key}` }));
+  }
+  const forest = scatterHillForest(map, graph, footprints, heightAt, rand);
+  for (const [key, list] of world._splitByRegion(forest, 600)) {
+    world.root.add(buildTrees(list, { rand, collision: null, castShadow: false, name: `HillForest ${key}` }));
+  }
+
+  await report(0.86, `設置 ${roads.lamps.length} 盞路燈…`);
+  const streetLights = buildStreetLights(roads.lamps, { collision: world.collision });
+  world.lampMaterial = streetLights.userData.headMaterial;
+  world.root.add(streetLights);
+
+  await report(0.92, '安排每棟建築的大門與招牌…');
+  const doorSet = buildDoors(map, { heightAt, surface: roads.surface, collision: world.collision, footprints, graph, seed: seed + 23 });
+  world.root.add(doorSet.group);
+  world.windowMaterials.push(doorSet.signMaterial);
+  world.doors = doorSet.doors;
+  world.doorIndex = doorSet.index;
+
+  const spawn = findSpawn(map, graph, footprints, tower);
+  const { bounds } = map;
+  world.layout = {
+    bounds,
+    spawn,
+    streetLights: roads.lamps,
+    trees,
+    driveways: [],
+    houses: [],
+    highway: null,
+  };
+  world.highway = null;
+  world.playBounds = { minX: bounds.minX + 8, maxX: bounds.maxX - 8, minZ: bounds.minZ + 8, maxZ: bounds.maxZ - 8 };
+  world.stats = {
+    roads: graph.edges.length,
+    clearance,
+    kilometers,
+    buildings: map.buildings.length,
+    walls: buildings.userData.wallCount,
+    trees: trees.length,
+    forest: forest.length,
+    lamps: roads.lamps.length,
+    doors: doorSet.stats.doors,
+    doorsSkipped: doorSet.stats.skipped,
+    ...streetscape.stats,
+  };
+  await report(1, '信義區建造完成');
+}
+
+/** 山坡上的樹林：每 15 公尺左右一棵，避開道路、建築與步道 */
+/**
+ * 道路中心線穿過建築（地面那層）超過 3 公尺的路段：標記 e.throughBuilding，NPC 車不會開進去。
+ * 多半是很窄的巷子（OSM 的路比實際寬，或巷子從建築底下穿過），車子開進去會撞到牆。
+ */
+function markRoadsThroughBuildings(graph, footprints) {
+  const STEP = 1.5;
+  const p = { x: 0, z: 0, tx: 1, tz: 0 };
+  let count = 0;
+  for (const e of graph.edges) {
+    let inside = 0;
+    for (let s = 0; s <= e.length; s += STEP) {
+      e.line.at(s, p);
+      const b = footprints.buildingAt(p.x, p.z);
+      if (b && !(b.minH > 3)) inside += STEP;
+    }
+    if (inside >= 3) {
+      e.throughBuilding = true;
+      count++;
+    }
+  }
+  return count;
+}
+
+function scatterHillForest(map, graph, footprints, heightAt, rand) {
+  // 道路格子：快速判斷某一點離道路多遠
+  const CELL = 20;
+  const grid = new Map();
+  for (const e of graph.edges) {
+    const { x, z, count } = e.line;
+    for (let i = 0; i < count - 1; i++) {
+      const length = Math.hypot(x[i + 1] - x[i], z[i + 1] - z[i]);
+      const steps = Math.max(1, Math.ceil(length / 8));
+      for (let k = 0; k <= steps; k++) {
+        const px = x[i] + ((x[i + 1] - x[i]) * k) / steps;
+        const pz = z[i] + ((z[i + 1] - z[i]) * k) / steps;
+        const key = Math.floor(px / CELL) * 100000 + Math.floor(pz / CELL);
+        if (!grid.has(key)) grid.set(key, []);
+        grid.get(key).push(px, pz, e.half);
+      }
+    }
+  }
+  const nearRoad = (px, pz, margin) => {
+    for (let ix = Math.floor((px - 24) / CELL); ix <= Math.floor((px + 24) / CELL); ix++) {
+      for (let iz = Math.floor((pz - 24) / CELL); iz <= Math.floor((pz + 24) / CELL); iz++) {
+        const list = grid.get(ix * 100000 + iz);
+        if (!list) continue;
+        for (let k = 0; k < list.length; k += 3) {
+          if (Math.hypot(list[k] - px, list[k + 1] - pz) < list[k + 2] + margin) return true;
+        }
+      }
+    }
+    return false;
+  };
+  const { x0, z0, cell, cols, rows } = map.heightGrid;
+  const trees = [];
+  const step = 15;
+  for (let z = z0 + step / 2; z < z0 + (rows - 1) * cell; z += step) {
+    for (let x = x0 + step / 2; x < x0 + (cols - 1) * cell; x += step) {
+      const px = x + rand.range(-6, 6);
+      const pz = z + rand.range(-6, 6);
+      const h = heightAt(px, pz);
+      if (h < 6) continue;
+      if (rand.chance(0.12)) continue; // 林間空地
+      if (footprints.blocked(px, pz, 3) || nearRoad(px, pz, 3)) continue;
+      trees.push({ x: px, y: h, z: pz, kind: rand.chance(0.18) ? 'conifer' : 'broadleaf', scale: rand.range(1.3, 2.2), rotation: rand.range(0, Math.PI * 2) });
+    }
+  }
+  return trees;
+}
+
+/**
+ * 出生點：台北 101 附近、主要道路的人行道上，面向道路前方；
+ * 旁邊路邊停一台車（starter），一開始就能上車。
+ */
+function findSpawn(map, graph, footprints, tower) {
+  const tx = tower ? tower.cx : 0;
+  const tz = tower ? tower.cz : 0;
+  const p = { x: 0, z: 0, tx: 1, tz: 0 };
+  let best = null;
+  for (const e of graph.edges) {
+    if (e.internal || e.rank < 3 || e.right?.kind !== 'sidewalk' || e.length < 60) continue;
+    const s0 = graph.trim(e, true, 'right') + 14;
+    const s1 = e.length - graph.trim(e, false, 'right') - 24;
+    for (let s = s0; s < s1; s += 4) {
+      e.line.at(s, p);
+      const off = e.half + e.right.width / 2;
+      const x = p.x - p.tz * off;
+      const z = p.z + p.tx * off;
+      const d = Math.hypot(x - tx, z - tz);
+      if (d < 80) continue; // 不要貼在大樓牆邊，站遠一點才看得到整棟
+      if (best && d >= best.d) continue;
+      if (footprints.blocked(x, z, 1.5)) continue;
+      const crossing = e.crosswalks.some((c) => Math.abs(c.s - s) < 12);
+      if (crossing) continue;
+      best = { d, e, s, x, z, tx: p.tx, tz: p.tz };
+    }
+  }
+  if (!best) return { x: 0, z: 0, yaw: 0, starter: null };
+  const { e, s } = best;
+  e.line.at(s + 9, p);
+  const carOffset = e.half - 1.2;
+  return {
+    x: best.x,
+    z: best.z,
+    yaw: Math.atan2(-(tx - best.x), -(tz - best.z)), // 面向台北 101
+    starter: { x: p.x - p.tz * carOffset, z: p.z + p.tx * carOffset, yaw: Math.atan2(-p.tx, -p.tz) },
+  };
+}
