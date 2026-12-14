@@ -1,0 +1,161 @@
+/* [兌換碼] 暫停畫面的「兌換碼」按鈕，和輸入兌換碼的小視窗（見 RedeemPanel.js） */
+
+.redeem-open {
+  display: block;
+  margin: 14px auto 0;
+  padding: 8px 22px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.redeem-open:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.redeem-open:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 3px;
+}
+
+/* 還在載入時不顯示 */
+.overlay:not(.is-ready) .redeem-open {
+  display: none;
+}
+
+/* 整個畫面的半透明背景：點背景（小視窗外面）就關掉 */
+.redeem {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  overflow-y: auto;
+  padding: 12px;
+  background: rgba(4, 8, 16, 0.55);
+}
+
+.redeem-card {
+  position: relative;
+  width: min(400px, 100%);
+  margin: auto;
+  padding: 22px 22px 18px;
+  border: 1px solid var(--panel-border);
+  border-radius: 16px;
+  background: rgba(12, 16, 26, 0.95);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
+  text-align: left;
+}
+
+.redeem-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 800;
+}
+
+.redeem-subtitle {
+  margin: 6px 40px 14px 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.redeem-row {
+  display: flex;
+  gap: 8px;
+}
+
+.redeem-input {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.07);
+  font-family: inherit;
+  font-size: 16px; /* 16px 以上：iPhone 點輸入框時畫面才不會自動放大 */
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text);
+  user-select: text; /* #app 禁止選字，但輸入框要可以打字和選字（iPhone 需要） */
+  -webkit-user-select: text;
+}
+
+.redeem-input::placeholder {
+  letter-spacing: 0;
+  text-transform: none;
+  color: rgba(165, 180, 200, 0.7);
+}
+
+.redeem-input:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.redeem-submit {
+  padding: 10px 18px;
+  border: 0;
+  border-radius: 10px;
+  background: linear-gradient(120deg, var(--accent), var(--accent-2));
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  color: #241400;
+  cursor: pointer;
+}
+
+.redeem-submit:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 2px;
+}
+
+.redeem-message {
+  min-height: 20px;
+  margin: 12px 0 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.redeem-message.is-success {
+  color: #8dffa8;
+}
+
+.redeem-message.is-error {
+  color: #ff8f8f;
+}
+
+.redeem-message.is-keep {
+  color: var(--accent);
+}
+
+.redeem-count {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* 右上角的 ✕（手機沒有 Esc 鍵） */
+.redeem-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--panel-border);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.06);
+  font-family: inherit;
+  font-size: 15px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.redeem-close:hover {
+  background: rgba(255, 255, 255, 0.14);
+}

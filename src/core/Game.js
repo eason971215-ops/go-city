@@ -25,6 +25,7 @@ import { Minimap } from '../ui/Minimap.js';
 import { BigMap } from '../ui/BigMap.js'; // [地圖導航] 按 M 打開的全螢幕地圖
 import { Navigation } from '../game/Navigation.js'; // [地圖導航] 沿著道路的導航（GPS）
 import { TouchControls, wantsTouch } from '../ui/TouchControls.js'; // [手機觸控] 手機、平板的搖桿與按鈕
+import { RedeemPanel } from '../ui/RedeemPanel.js'; // [兌換碼] 開始／暫停畫面的「兌換碼」：輸入兌換碼領獎勵
 import { LiveWeather, WEATHER_CREDIT, taipeiNow } from '../world/LiveWeather.js'; // [即時天氣] 台北現在的時間和天氣
 import { planOsmParking } from '../world/xinyi/OsmParking.js';
 import { drawXinyiMinimap } from '../world/xinyi/OsmMinimap.js';
@@ -459,6 +460,7 @@ export class Game {
     // [手機觸控] 搖桿與按鈕（手機、平板一開始就用；觸控筆電手指一碰螢幕就換成觸控）
     this.touch = new TouchControls(this);
     if (this.touchMode) this.touch.enable();
+    this.redeem = new RedeemPanel(this); // [兌換碼] 暫停畫面多一個「兌換碼」按鈕（兌換碼寫在 src/game/RedeemCodes.js）
 
     this.timer = new Timer();
     this.timer.connect(document); // 切換分頁回來時不會累積一大段時間
