@@ -674,6 +674,7 @@ export class Game {
     ctx.cars = this.vehicles.cars;
     ctx.camera = this.camera;
     ctx.rain = this.weather ? this.weather.rain : 0;
+    ctx.temperature = this.weather ? this._temperature() : undefined; // [人物細節] 冷的時候路人多穿外套
     return ctx;
   }
 

@@ -3,6 +3,7 @@ import { clamp, damp, dampAngle } from '../utils/math.js';
 import { createRandom } from '../utils/random.js';
 import { ViewCheck } from '../world/ViewCheck.js';
 import { PedestrianCrowd, randomLook } from './PedestrianModel.js';
+import { estimateTemperature, taipeiNow } from '../world/LiveWeather.js';
 import { CURB_LANE, HUB_INSET, INNER_LANE, SidewalkNetwork, WAIT_INSET } from './SidewalkNetwork.js';
 
 const RADIUS = 0.26; // 行人的碰撞半徑
@@ -89,6 +90,9 @@ export class PedestrianSystem {
     this.onRoad = [];
     this.stats = { knockdowns: 0, dodges: 0, crossings: 0 };
     this.rain = 0; // 雨有多大 0～1：有帶傘的人會撐傘，沒帶傘的人走比較快
+    // [人物細節] 氣溫（°C）：越冷穿外套的人越多。一開始用台北現在這個時間的平均氣溫，之後跟著遊戲的天氣
+    const now = taipeiNow();
+    this.temperature = estimateTemperature(now.hour, now.month, 0);
     this.onKnockDown = null; // (行人, 撞到他的車, 撞擊速度) => void：玩家撞到人要開罰單
 
     this._recycleTimer = RECYCLE_INTERVAL;
@@ -119,6 +123,7 @@ export class PedestrianSystem {
     if (!(dt > 0)) return;
     this._frame++;
     this.rain = ctx.rain ?? 0;
+    if (Number.isFinite(ctx.temperature)) this.temperature = ctx.temperature;
     this._recycleTimer -= dt;
     if (this._recycleTimer <= 0) {
       this._recycleTimer = RECYCLE_INTERVAL;
@@ -722,7 +727,7 @@ export class PedestrianSystem {
     ped.timer = 0;
     ped.stuck = 0;
     ped.laneJitter = laneJitter;
-    ped.look = randomLook(rand);
+    ped.look = randomLook(rand, this.temperature);
     ped.walkSpeed = rand.range(cfg.walkSpeed[0], cfg.walkSpeed[1]) * (ped.look.phone ? 0.85 : 1);
     ped.runSpeed = rand.range(cfg.runSpeed[0], cfg.runSpeed[1]);
     ped.alert = rand.range(0.7, 1.4);

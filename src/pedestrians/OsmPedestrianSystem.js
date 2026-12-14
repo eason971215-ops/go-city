@@ -652,7 +652,7 @@ export class OsmPedestrianSystem extends PedestrianSystem {
     ped.stuck = 0;
     ped.mode = 'walk';
     ped.laneJitter = laneJitter;
-    ped.look = randomLook(rand);
+    ped.look = randomLook(rand, this.temperature);
     ped.walkSpeed = rand.range(cfg.walkSpeed[0], cfg.walkSpeed[1]) * (ped.look.phone ? 0.85 : 1);
     ped.runSpeed = rand.range(cfg.runSpeed[0], cfg.runSpeed[1]);
     ped.alert = rand.range(0.7, 1.4);
