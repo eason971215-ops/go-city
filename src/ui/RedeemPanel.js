@@ -36,21 +36,19 @@ export class RedeemPanel {
       <form class="redeem-card" role="dialog" aria-modal="true" aria-labelledby="redeem-title" autocomplete="off" novalidate>
         <button class="redeem-close" type="button" aria-label="關閉">✕</button>
         <h2 id="redeem-title" class="redeem-title">兌換碼</h2>
-        <p class="redeem-subtitle">輸入兌換碼領獎勵。不分大小寫，每個兌換碼只能用一次。</p>
+        <p class="redeem-subtitle">輸入兌換碼領獎勵。不分大小寫，每個兌換碼都可以重複使用。</p>
         <div class="redeem-row">
           <input class="redeem-input" type="text" name="code" maxlength="32" placeholder="在這裡輸入兌換碼"
             autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="done" aria-label="兌換碼" />
           <button class="redeem-submit" type="submit">兌換</button>
         </div>
         <p class="redeem-message" role="status" aria-live="polite"></p>
-        <p class="redeem-count"></p>
       </form>`;
     (document.getElementById('app') ?? document.body).append(root);
     this.root = root;
     this.form = root.querySelector('.redeem-card');
     this.input = root.querySelector('.redeem-input');
     this.message = root.querySelector('.redeem-message');
-    this.count = root.querySelector('.redeem-count');
 
     this.form.addEventListener('submit', (event) => {
       event.preventDefault(); // 不要重新整理網頁
@@ -92,7 +90,6 @@ export class RedeemPanel {
     this.root.hidden = false;
     this.input.value = '';
     this._show('', 'info');
-    this._updateCount();
     this.input.focus({ preventScroll: true }); // 手機會跳出鍵盤
     window.addEventListener('keydown', this._onWindowKey, true);
   }
@@ -109,7 +106,6 @@ export class RedeemPanel {
     this._show(result.message, result.kind);
     if (result.ok) {
       this.input.value = '';
-      this._updateCount();
       this.game.audio?.chime('success');
     } else {
       this.game.audio?.chime('toggle');
@@ -122,10 +118,5 @@ export class RedeemPanel {
     this.message.classList.toggle('is-success', kind === 'success');
     this.message.classList.toggle('is-error', kind === 'error');
     this.message.classList.toggle('is-keep', kind === 'keep');
-  }
-
-  _updateCount() {
-    const used = this.codes.used.length;
-    this.count.textContent = used > 0 ? `這個存檔已經兌換過 ${used} 個兌換碼` : '';
   }
 }

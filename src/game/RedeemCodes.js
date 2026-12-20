@@ -2,8 +2,8 @@
  * [兌換碼] 輸入兌換碼領獎勵（按 Esc 暫停，點「兌換碼」）。
  *
  * - 不分大小寫，空格、連字號（-）、底線（_）和全形字都可以：「go-city」「ＧＯＣＩＴＹ」都等於 GOCITY。
- * - 每個兌換碼在同一個存檔只能用一次（用過的記在存檔的 redeemed）。
- * - 現在用不到的獎勵不會浪費：例如生命值已經是滿的時候輸入 FULLHP，兌換碼會先留著，下次再用。
+ * - 每個兌換碼都可以無限次使用（2026-12-21 使用者要求）。
+ * - 現在用不到的獎勵會提示原因：例如生命值已經是滿的時候輸入 FULLHP。
  *
  * 想新增兌換碼：在下面的 CODES 照格式加一行。
  *   label：兌換成功時顯示的獎勵說明
@@ -44,22 +44,15 @@ export class RedeemCodes {
     this.save = save;
   }
 
-  /** 這個存檔已經用過的兌換碼 */
-  get used() {
-    const list = this.save.data.redeemed;
-    return Array.isArray(list) ? list : [];
-  }
-
   /**
    * 兌換。回傳 { ok, message, kind }：
-   * kind = 'success' 成功、'error' 打錯或用過了、'keep' 現在用不到（兌換碼先留著）
+   * kind = 'success' 成功、'error' 打錯了、'keep' 現在用不到
    */
   redeem(text) {
     const code = normalizeCode(text);
     if (!code) return { ok: false, kind: 'error', message: '請先輸入兌換碼' };
     const reward = TABLE.get(code);
     if (!reward) return { ok: false, kind: 'error', message: '沒有這個兌換碼，請檢查有沒有打錯' };
-    if (this.used.includes(code)) return { ok: false, kind: 'error', message: '這個兌換碼已經用過了（每個存檔只能用一次）' };
 
     const { life } = this;
     const wasted = life.wasted || life.health <= 0; // 昏倒中（正在送醫）
@@ -67,20 +60,19 @@ export class RedeemCodes {
     const heal = Boolean(reward.heal) && !wasted && life.health < FULL_HEALTH;
     const clearFines = Boolean(reward.clearFines) && life.fines > 0;
     if (!cash && !heal && !clearFines) {
-      // 什麼都給不了：先不要把兌換碼用掉
+      // 什麼都給不了：告訴玩家原因
       let why = '現在用不到這個兌換碼';
       if (reward.heal && wasted) why = '昏倒的時候不能補血';
       else if (reward.heal && !reward.clearFines) why = '你的生命值已經是滿的';
       else if (reward.clearFines && !reward.heal) why = '你現在沒有罰單';
-      return { ok: false, kind: 'keep', message: `${why}，兌換碼先幫你留著，之後再用` };
+      return { ok: false, kind: 'keep', message: `${why}，需要的時候再輸入一次` };
     }
 
     if (cash) life.earn(cash);
     if (heal) life.heal(FULL_HEALTH);
     if (clearFines) life.reduceFines(life.fines);
-    this.save.data.redeemed = [...this.used, code];
     this.save.markDirty();
-    this.save.flush(); // 馬上存檔（兌換過的不會因為關掉網頁又能再用一次）
+    this.save.flush(); // 馬上存檔（領到的錢不會因為關掉網頁不見）
     return { ok: true, kind: 'success', message: `兌換成功！獲得：${reward.label}` };
   }
 }
