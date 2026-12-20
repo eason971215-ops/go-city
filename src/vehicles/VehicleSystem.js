@@ -4,6 +4,8 @@ import { CAR_TYPES, RIDER_HELMETS, RIDER_SHIRTS, pickPaint } from './carTypes.js
 import { createVehicleMaterials, getVehicleModel, getWheelGeometry } from './VehicleModel.js';
 import { SvjModel } from './svj/SvjModel.js';
 import { SvjDrivetrain } from './svj/Drivetrain.js';
+import { P1Model } from './p1/P1Model.js'; // [P1 超跑]
+import { P1Drivetrain } from './p1/Drivetrain.js'; // [P1 超跑]
 import { distanceToObb, obbVsAabb, obbVsObb } from '../physics/obb.js';
 import { clamp } from '../utils/math.js';
 import { createRandom, pickWeighted } from '../utils/random.js';
@@ -123,9 +125,10 @@ export class VehicleSystem {
       const car = new Vehicle({ id: index, type: entry.type, spec, color: entry.color, config: this.config });
       if (spec.custom) {
         // 玩家專屬的超跑：自己一套完整的 3D 模型（含車內）、引擎與變速箱，不放進下面的批次繪製
-        car.custom = new SvjModel();
+        const p1 = spec.custom === 'p1'; // [P1 超跑] V8 油電超跑：自己的模型與油電傳動
+        car.custom = p1 ? new P1Model() : new SvjModel();
         car.model = car.custom;
-        car.drivetrain = new SvjDrivetrain(spec.drivetrain);
+        car.drivetrain = p1 ? new P1Drivetrain(spec.drivetrain) : new SvjDrivetrain(spec.drivetrain);
         this.root.add(car.custom.group);
       } else car.model = getVehicleModel(entry.type);
       const model = car.model;

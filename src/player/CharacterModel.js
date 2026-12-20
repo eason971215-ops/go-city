@@ -21,12 +21,34 @@ const COLORS = {
   backpack: '#2e4b5a',
 };
 
+/**
+ * 頭髮（美髮店可以換）：C.hairStyle 'short' 短髮（原本的）、'buzz' 平頭、'long' 長髮、'bun' 丸子頭；顏色 C.hair。
+ * 角色面向 -Z，後腦勺在 +Z。
+ */
+function hairParts(C) {
+  const style = C.hairStyle ?? 'short';
+  if (style === 'buzz') {
+    // 貼著頭皮的短髮：前面的髮際線在眉毛上面，後面剃到脖子
+    return [part(new SphereGeometry(0.119, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.5).rotateX(0.38), C.hair, 0, 0.758, 0.008)];
+  }
+  const cap = part(new SphereGeometry(0.124, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.56), C.hair, 0, 0.765, 0.01);
+  if (style === 'long') {
+    return [
+      cap,
+      part(new BoxGeometry(0.22, 0.26, 0.075), C.hair, 0, 0.665, 0.08), // 披在背後
+      part(new BoxGeometry(0.035, 0.17, 0.11), C.hair, -0.108, 0.705, 0.035), // 蓋住耳朵
+      part(new BoxGeometry(0.035, 0.17, 0.11), C.hair, 0.108, 0.705, 0.035),
+    ];
+  }
+  if (style === 'bun') return [cap, part(new SphereGeometry(0.058, 12, 10), C.hair, 0, 0.885, 0.045)];
+  return [cap];
+}
+
 function createGeometries(C) {
   const pelvis = part(new BoxGeometry(0.34, 0.2, 0.22), C.pants, 0, -0.05, 0);
 
   const handGeometry = new SphereGeometry(0.052, 10, 8);
   handGeometry.scale(0.85, 1.1, 1);
-  const hair = new SphereGeometry(0.124, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.56);
 
   const parts = [
     part(new BoxGeometry(0.34, 0.27, 0.21), C.jacket, 0, 0.13, 0), // 腹部
@@ -34,7 +56,7 @@ function createGeometries(C) {
     part(new CylinderGeometry(0.075, 0.085, 0.08, 12), C.collar, 0, 0.55, 0), // 衣領
     part(new CylinderGeometry(0.05, 0.056, 0.12, 10), C.skin, 0, 0.61, 0), // 脖子
     part(new SphereGeometry(0.115, 18, 14), C.skin, 0, 0.75, 0), // 頭
-    part(hair, C.hair, 0, 0.765, 0.01), // 頭髮
+    ...hairParts(C), // 頭髮
     part(new BoxGeometry(0.026, 0.032, 0.02), C.eyes, -0.043, 0.765, -0.106), // 眼睛
     part(new BoxGeometry(0.026, 0.032, 0.02), C.eyes, 0.043, 0.765, -0.106),
   ];
@@ -67,7 +89,8 @@ function createGeometries(C) {
  *
  * 之後要換成美術做的角色模型與動畫，只要保留 update(dt, player) 與 setFacing(yaw) 即可。
  *
- * colors（選用）：換掉部分顏色，例如 { jacket, pants, skin, hair, collar, backpack }；backpack: null 就不背背包。
+ * colors（選用）：換掉部分顏色，例如 { jacket, pants, skin, hair, collar, backpack }；backpack: null 就不背背包；
+ *   hairStyle：'short'（原本的）、'buzz' 平頭、'long' 長髮、'bun' 丸子頭。
  * 室內的店員、客人用 setPose('stand' | 'sit') 和 idle(dt)（只有呼吸起伏，不會走動）。
  * setColors(colors)：換衣服（家裡的衣櫃），顏色的寫法和 colors 一樣。
  */

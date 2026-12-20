@@ -553,6 +553,16 @@ export class BigMap {
     if (car && !(game.mode === 'driving' && game.vehicle === car)) {
       list.push({ kind: 'car', key: 'car', x: car.position.x, z: car.position.z, name: '我的車（V12 超跑）', type: '你的車停在這裡', icon: 'V12', color: '#8fdc32', follow: () => car.position });
     }
+    // [P1 超跑] V8 油電超跑（正在開的時候不畫）
+    const p1 = game.p1Car?.car;
+    if (p1 && !(game.mode === 'driving' && game.vehicle === p1)) {
+      list.push({ kind: 'car', key: 'p1', x: p1.position.x, z: p1.position.z, name: '我的車（V8 油電超跑）', type: '你的車停在這裡', icon: 'V8', color: '#ff7a1a', follow: () => p1.position });
+    }
+    // [消費] 車行、機車行買的車（Garage.js；正在開的那台不畫）
+    for (const marker of minimap.owned ?? []) {
+      const owned = marker.car;
+      list.push({ kind: 'car', key: `owned:${marker.entry.id}`, x: marker.x, z: marker.z, name: `我的車（${marker.entry.name}）`, type: '你的車停在這裡', icon: marker.label, color: marker.color, follow: () => owned.position });
+    }
     for (const marker of minimap.markers) {
       if (marker.label === 'V12') continue; // 超跑：上面已經畫了
       const info = markerInfo(marker.label ?? '');

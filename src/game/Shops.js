@@ -1,6 +1,9 @@
 import { USES } from './Places.js';
 import { createRandom } from '../utils/random.js';
-import { findOutfit, ownedOutfits } from './Outfits.js';
+import { GEAR, HAIR_COLORS, HAIR_STYLES, currentHair, findGear, findOutfit, outfitsForSale, ownedGear, ownedOutfits } from './Outfits.js';
+import { CAR_MODELS, DEALER_TYPES, PAINTS, RESALE, SCOOTER_TYPES, SELL_RANGE, findPaint } from './Garage.js';
+import { FITNESS_MAX } from './PlayerLife.js';
+import { CAR_TYPES } from '../vehicles/carTypes.js';
 
 /** $1,234 */
 export const formatMoney = (amount) => `$${Math.round(amount).toLocaleString('en-US')}`;
@@ -25,9 +28,9 @@ const FOOD = {
   restaurant: [
     { label: '牛肉麵', price: 120, heal: 45 },
     { label: '滷肉飯套餐', price: 120, heal: 32 },
-    { label: '炒飯', price: 110, heal: 30 },
-    { label: '鍋貼（十顆）', price: 90, heal: 26 },
-    { label: '小籠包（一籠）', price: 250, heal: 40 },
+    { label: '炒飯', price: 50, heal: 30 },
+    { label: '鍋貼（十顆）', price: 70, heal: 26 },
+    { label: '小籠包（一籠）', price: 200, heal: 40 },
     { label: '珍珠奶茶', price: 50, heal: 8 },
   ],
   cafe: [
@@ -79,6 +82,76 @@ const FRIDGE_HEAL = 30; // 家裡冰箱的飯菜（免費，每天一份）
 const TV_HEAL = 8; // 在家看電視休息 1 小時
 const NAP_HOURS = 2; // 在家小睡
 
+/** 一般商店、專櫃賣的東西：買了放在家裡的置物櫃（虛構的一般商品名稱，沒有真實品牌） */
+const GOODS = {
+  books: [
+    { label: '小說', price: 380, detail: '睡前看一點' },
+    { label: '漫畫', price: 120, detail: '最新一集' },
+    { label: '台北旅遊書', price: 420, detail: '介紹台北的景點和小吃' },
+    { label: '筆記本', price: 60 },
+    { label: '鋼筆', price: 680 },
+  ],
+  electronics: [
+    { label: '無線耳機', price: 1290 },
+    { label: '行動電源', price: 690 },
+    { label: '手機殼', price: 390 },
+    { label: '智慧手錶', price: 5990 },
+    { label: '遊戲機', price: 9980 },
+    { label: '平板電腦', price: 12900 },
+  ],
+  store: [
+    { label: '雨傘', price: 199 },
+    { label: '毛巾', price: 120 },
+    { label: '保溫瓶', price: 450 },
+    { label: '小盆栽', price: 350 },
+    { label: '工具組', price: 880 },
+  ],
+  cosmetics: [
+    { label: '防曬乳', price: 390 },
+    { label: '乳液', price: 480 },
+    { label: '面膜（一盒）', price: 320 },
+    { label: '香水', price: 2200 },
+  ],
+  jewelry: [
+    { label: '銀項鍊', price: 3800 },
+    { label: '金戒指', price: 18000 },
+    { label: '鑽石耳環', price: 42000 },
+    { label: '機械錶', price: 68000 },
+  ],
+  toys: [
+    { label: '拼圖', price: 450 },
+    { label: '絨毛玩偶', price: 590 },
+    { label: '積木', price: 990 },
+    { label: '模型車', price: 1280 },
+  ],
+  souvenir: [
+    { label: '101 明信片', price: 50 },
+    { label: '101 鑰匙圈', price: 180 },
+    { label: '觀景台紀念 T 恤', price: 690 },
+    { label: '101 大樓模型', price: 980 },
+  ],
+};
+
+const HAIRCUT_PRICE = 350; // 剪髮（換髮型）
+const DYE_PRICE = 1200; // 染髮
+const SHAMPOO_PRICE = 250; // 洗頭＋頭皮按摩
+const SHAMPOO_HEAL = 8;
+const GYM_PRICE = 150; // 健身一次
+const GYM_PASS_PRICE = 1200; // 健身房的十次卡
+const GYM_PASS_COUNT = 10;
+const GYM_HEAL = 20;
+const GYM_HOURS = 1;
+const HOME_RESALE = 0.8; // 搬家時，用錢買的房子用八成賣掉（一開始分配的家是租的）
+const OBSERVATORY_PRICE = 600; // 台北 101 觀景台門票
+
+/** 101 觀景台的望遠鏡：那個方向看得到什麼（真實的地理位置） */
+const VIEWS = {
+  north: '往北看：台北市政府就在腳下，遠一點是松山機場的飛機起降，天氣好可以看到陽明山',
+  east: '往東看：象山和四獸山就在眼前，傍晚很多人在山上的步道看 101',
+  south: '往南看：信義區的住宅和學校，遠一點是一層層的山',
+  west: '往西看：國父紀念館的屋頂，再過去是台北車站和淡水河',
+};
+
 /** 電影院今天上映的電影（虛構的片名；電影院牆上的海報也用這份） */
 export const MOVIES = [
   { title: '城市追緝令', genre: '動作' },
@@ -107,7 +180,15 @@ const VERBS = {
   cinema: '看電影',
   office: '臨時工作',
   fire: '急救包紮',
-  mall: '美食街',
+  mall: '逛街、美食街',
+  clothes: '買衣服',
+  salon: '剪頭髮',
+  gym: '健身',
+  car_dealer: '買車、賣車',
+  scooter_dealer: '買機車',
+  books: '買書',
+  electronics: '買 3C',
+  store: '買東西',
 };
 
 /** 地圖資料裡「宗教場所」也包含教會：教會不拜拜、不求籤，改成禱告和奉獻 */
@@ -121,7 +202,9 @@ export const isChurch = (place) =>
  * 走進建築之後，在櫃台、提款機旁邊按 E 使用（openStation）；建築進不去時才在門口直接打開（open）。
  *
  * hooks：day() 遊戲裡第幾天、advanceHours(h) 時間往前跳幾小時、sleepUntil(hour) 睡到幾點；
- * 自己的家用：saveNow() 立刻存檔、clock() 現在幾點、news() 新聞、wear(id) 換衣服、summonCar() 把車叫到家門口
+ * 自己的家用：saveNow() 立刻存檔、clock() 現在幾點、news() 新聞、wear(id) 換衣服、summonCar() 把車叫到家門口；
+ * 消費用：restyle() 換了髮型或配件之後更新角色、garage() 買的車（Garage.js）、moveHome(door) 買了房子搬家、
+ * enterRoom(door, variant) 走進同一棟建築的其他房間（101 觀景台）。沒有接上的 hook，對應的櫃台就不會出現。
  */
 export class Shops {
   constructor({ life, menu, hud, audio = null, seed = 1, hooks = {} }) {
@@ -139,6 +222,8 @@ export class Shops {
     this._officeDay = -1;
     this._firstAidDay = -1;
     this._fridgeDay = -1;
+    this._gymDay = -1;
+    this._stack = []; // 子選單：上一層選單的 build（選車款 → 選顏色）
   }
 
   /** 這個地點有沒有可以用的服務（沒有的話按 E 只會顯示名稱和地址） */
@@ -154,7 +239,9 @@ export class Shops {
   /** 門口按 E 的提示文字（純文字，呼叫的人要自己處理 HTML 跳脫） */
   promptFor(place) {
     if (this.isHome(place)) return `回家（${place.address || '我的家'}）`;
-    const verb = isChurch(place) ? '禱告' : VERBS[place.use];
+    let verb = isChurch(place) ? '禱告' : VERBS[place.use];
+    if (place.use === 'mall' && (place.name ?? '').includes('101')) verb = '逛街、89 樓觀景台';
+    if (place.use === 'home' && place.price > 0 && this.hooks.moveHome) verb = '看房子';
     const name = place.use === 'home' && place.address ? place.address : place.name;
     return verb ? `進入 ${name}（${verb}）` : `進入 ${name}`;
   }
@@ -168,17 +255,26 @@ export class Shops {
   openStation(station, door) {
     const build = this._stationServices(station, door);
     if (!build) return false;
+    if (station.action === 'telescope') {
+      // 望遠鏡：直接說明那個方向看得到什麼（不用選單）
+      this.hud.showToast(VIEWS[station.data] ?? '天氣很好，整個台北都看得到', 6000);
+      this.audio?.chime('checkpoint');
+      return true;
+    }
     let title = door.name;
     if (station.action === 'atm') title = '提款機';
-    else if (door.use === 'mall') title = station.label; // 百貨公司裡的專櫃、美食街
+    else if (station.action === 'car') title = `${door.name}｜${CAR_MODELS[station.data?.type ?? station.data]?.name ?? '展示車'}`;
+    else if (door.use === 'mall') title = station.label.replace(/（.*）$/, ''); // 百貨公司裡的專櫃、美食街、觀景台
     else if (this.isHome(door)) title = `我的家｜${station.label.replace(/（.*）$/, '')}`;
+    else if (station.action === 'realestate') title = `看房子｜${door.address || door.name}`;
     this._openMenu(title, door, build);
     return true;
   }
 
   /** 顯示地點的名稱、種類和地址（走進建築時） */
-  describe(place) {
-    if (this.isHome(place)) this.hud.showToast(['我的家', place.address].filter(Boolean).join('｜'), 3200);
+  describe(place, variant = null) {
+    if (variant === 'observatory') this.hud.showToast('台北 101 觀景台（89 樓・382 公尺）｜走到窗邊看看台北，望遠鏡可以看四個方向', 5200);
+    else if (this.isHome(place)) this.hud.showToast(['我的家', place.address].filter(Boolean).join('｜'), 3200);
     else this._describe(place);
   }
 
@@ -196,6 +292,7 @@ export class Shops {
   _openMenu(title, place, build) {
     this._place = place;
     this._build = build;
+    this._stack = [];
     this.menu.open({
       title,
       subtitle: this._subtitle(),
@@ -205,6 +302,7 @@ export class Shops {
       onClose: () => {
         this._place = null;
         this._build = null;
+        this._stack = [];
       },
     });
   }
@@ -248,7 +346,31 @@ export class Shops {
       case 'shop':
         if (data === 'convenience' || data === 'supermarket') return () => this._shopItems(data, false);
         if (data === 'pharmacy') return () => MEDICINE.map((medicine) => this._foodItem(medicine, '吃了'));
-        return null; // 其他商品（書、3C、服飾…）之後再做
+        if (GOODS[data]) return () => GOODS[data].map((goods) => this._goodsItem(goods)); // 書、3C、生活用品、專櫃、紀念品
+        return null;
+      // 消費：服飾、美髮、健身、房子、車子、101 觀景台
+      case 'clothes':
+        return () => this._clothesItems(data === 'shoes' ? 'shoes' : door.use === 'mall' ? 'mall' : 'street');
+      case 'salon':
+        return this.hooks.restyle ? () => this._salonItems() : null;
+      case 'gym':
+        return () => this._gymItems();
+      case 'realestate':
+        return door.use === 'home' && door.price > 0 && this.hooks.moveHome ? () => this._houseItems(door) : null;
+      case 'observatory':
+        return this.hooks.enterRoom ? () => this._observatoryItems(door) : null;
+      case 'telescope':
+        return () => [];
+      case 'info':
+        return () => this._infoItems();
+      case 'car':
+        return this._garage() && CAR_MODELS[data?.type ?? data] ? () => this._showCarItems(data, door) : null;
+      case 'cars':
+        return this._garage() ? () => this._dealerItems(DEALER_TYPES, door) : null;
+      case 'scooters':
+        return this._garage() ? () => this._dealerItems(SCOOTER_TYPES, door) : null;
+      case 'cabinet':
+        return () => this._cabinetItems();
       case 'food':
         return FOOD[data] ? () => FOOD[data].map((food) => this._foodItem(food)) : null;
       case 'atm':
@@ -285,7 +407,7 @@ export class Shops {
       case 'wardrobe':
         return this.hooks.wear ? () => this._wardrobeItems() : null;
       case 'garage':
-        return this.hooks.summonCar ? () => [this._garageItem()] : null;
+        return this.hooks.summonCar ? () => this._garageItems() : null;
       default:
         return null;
     }
@@ -587,6 +709,436 @@ export class Shops {
     ];
   }
 
+  // ---------- 消費：商店、服飾、美髮、健身、房子、車子、觀景台 ----------
+
+  /** 一般商品（書、3C、生活用品、專櫃、紀念品）：買了放在家裡的置物櫃 */
+  _goodsItem(goods) {
+    const owned = this.life.data.items[goods.label] ?? 0;
+    return {
+      label: goods.label,
+      detail: [goods.detail, owned > 0 ? `家裡已經有 ${owned} 個` : ''].filter(Boolean).join('；'),
+      price: goods.price,
+      action: () => {
+        if (!this._pay(goods.price, goods.label)) return 'keep';
+        this.life.addItem(goods.label);
+        this._done(`買了${goods.label}（放在家裡的置物櫃）`);
+        return 'keep';
+      },
+    };
+  }
+
+  /** 服飾店、百貨公司：衣服（'street' 服飾店、'mall' 流行服飾專櫃）或配件（'shoes' 鞋子・包包專櫃） */
+  _clothesItems(shop) {
+    if (shop === 'shoes') {
+      const items = GEAR.map((gear) => this._gearItem(gear));
+      if (findGear(this.life.data.gear)) items.push(this._gearOffItem());
+      return items;
+    }
+    return outfitsForSale(shop).map((outfit) => this._outfitItem(outfit));
+  }
+
+  /** 一套衣服：買了直接穿上，也放進家裡的衣櫃；買過的可以直接換上 */
+  _outfitItem(outfit) {
+    const owned = this.life.ownsClothes(outfit.id);
+    const wearing = findOutfit(this.life.data.outfit).id === outfit.id;
+    let detail = outfit.detail;
+    if (wearing) detail = '現在穿著這一套';
+    else if (owned) detail = `已經買過了，按這裡換上（${outfit.detail}）`;
+    return {
+      label: outfit.name,
+      detail,
+      price: owned ? undefined : outfit.price,
+      note: owned ? (wearing ? '穿著' : '換上') : undefined,
+      disabled: wearing,
+      action: () => {
+        if (!owned) {
+          if (!this._pay(outfit.price, outfit.name)) return 'keep';
+          this.life.addClothes(outfit.id);
+        }
+        this.hooks.wear?.(outfit.id);
+        this._done(owned ? `換上了${outfit.name}` : `買了${outfit.name}，已經穿上了（家裡的衣櫃也有）`);
+        return 'keep';
+      },
+    };
+  }
+
+  /** 配件（鞋子＋包包）：穿在任何衣服上面 */
+  _gearItem(gear) {
+    const owned = this.life.ownsClothes(gear.id);
+    const wearing = this.life.data.gear === gear.id;
+    let detail = `${gear.detail}（配任何衣服都可以）`;
+    if (wearing) detail = '現在穿戴著';
+    else if (owned) detail = `已經買過了，按這裡換上（${gear.detail}）`;
+    return {
+      label: gear.name,
+      detail,
+      price: owned ? undefined : gear.price,
+      note: owned ? (wearing ? '穿戴著' : '換上') : undefined,
+      disabled: wearing,
+      action: () => {
+        if (!owned) {
+          if (!this._pay(gear.price, gear.name)) return 'keep';
+          this.life.addClothes(gear.id);
+        }
+        this.life.setGear(gear.id);
+        this.hooks.restyle?.();
+        this._done(owned ? `換上了${gear.name}` : `買了${gear.name}，已經換上了`);
+        return 'keep';
+      },
+    };
+  }
+
+  _gearOffItem() {
+    return {
+      label: '拿下配件',
+      detail: '換回衣服原本的鞋子和背包',
+      note: '免費',
+      action: () => {
+        this.life.setGear(null);
+        this.hooks.restyle?.();
+        this._done('拿下配件了');
+        return 'keep';
+      },
+    };
+  }
+
+  /** 美髮店：剪髮（換髮型）、染髮（換髮色）、洗頭 */
+  _salonItems() {
+    const { style, color } = currentHair(this.life.data.hair);
+    return [
+      {
+        label: '剪頭髮（換髮型）',
+        detail: `現在是${style.name}；可以選 ${HAIR_STYLES.length} 種髮型`,
+        price: HAIRCUT_PRICE,
+        action: () => this._sub(() => this._hairStyleItems()),
+      },
+      {
+        label: '染頭髮（換髮色）',
+        detail: `現在是${color.name}；可以選 ${HAIR_COLORS.length} 種顏色`,
+        price: DYE_PRICE,
+        action: () => this._sub(() => this._hairColorItems()),
+      },
+      {
+        label: '洗頭＋頭皮按摩',
+        detail: `放鬆 30 分鐘，生命值 +${SHAMPOO_HEAL}`,
+        price: SHAMPOO_PRICE,
+        action: () => {
+          if (!this._pay(SHAMPOO_PRICE, '洗頭')) return 'keep';
+          this.hooks.advanceHours?.(0.5);
+          const healed = this.life.heal(SHAMPOO_HEAL);
+          this._done(healed > 0 ? `洗完頭好舒服，生命值 +${Math.round(healed)}` : '洗完頭好舒服');
+          return 'keep';
+        },
+      },
+    ];
+  }
+
+  _hairStyleItems() {
+    const hair = currentHair(this.life.data.hair);
+    return HAIR_STYLES.map((style) => ({
+      label: style.name,
+      detail: style.id === hair.style.id ? '現在就是這個髮型' : `${style.detail}（剪 30 分鐘）`,
+      price: HAIRCUT_PRICE,
+      disabled: style.id === hair.style.id,
+      action: () => {
+        if (!this._pay(HAIRCUT_PRICE, '剪髮')) return 'keep';
+        this.life.setHair({ style: style.id, color: hair.color.id });
+        this.hooks.restyle?.();
+        this.hooks.advanceHours?.(0.5);
+        this._done(`剪好了：${style.name}`);
+        return 'keep';
+      },
+    }));
+  }
+
+  _hairColorItems() {
+    const hair = currentHair(this.life.data.hair);
+    return HAIR_COLORS.map((color) => ({
+      label: color.name,
+      detail: color.id === hair.color.id ? '現在就是這個顏色' : '染 1 小時',
+      price: DYE_PRICE,
+      disabled: color.id === hair.color.id,
+      action: () => {
+        if (!this._pay(DYE_PRICE, '染髮')) return 'keep';
+        this.life.setHair({ style: hair.style.id, color: color.id });
+        this.hooks.restyle?.();
+        this.hooks.advanceHours?.(1);
+        this._done(`染好了：${color.name}`);
+        return 'keep';
+      },
+    }));
+  }
+
+  /** 健身房：運動一小時（補血、每天第一次體能 +1，體能越好自己回血的上限越高）、十次卡 */
+  _gymItems() {
+    const today = this._day();
+    const passes = this.life.gymPasses;
+    const fitness = this.life.fitness;
+    const trained = this._gymDay === today;
+    let gain = `體能 +1（現在 ${fitness}/${FITNESS_MAX}）`;
+    if (fitness >= FITNESS_MAX) gain = '體能已經是滿分了';
+    else if (trained) gain = '今天的體能已經練過了，明天再來';
+    return [
+      {
+        label: `健身 ${GYM_HOURS} 小時`,
+        detail: `生命值 +${GYM_HEAL}；${gain}`,
+        price: passes > 0 ? undefined : GYM_PRICE,
+        note: passes > 0 ? `用次數卡（剩 ${passes} 次）` : undefined,
+        action: () => {
+          if (passes > 0) this.life.useGymPass();
+          else if (!this._pay(GYM_PRICE, '健身')) return 'keep';
+          this.hooks.advanceHours?.(GYM_HOURS);
+          const healed = this.life.heal(GYM_HEAL);
+          this.life.addStat('workouts');
+          let message = healed > 0 ? `運動完流了一身汗，生命值 +${Math.round(healed)}` : '運動完流了一身汗';
+          if (!trained && this.life.train()) {
+            this._gymDay = today;
+            message += `；體能 ${this.life.fitness}/${FITNESS_MAX}（受傷後自己回血最多回到 ${this.life.regenCap}）`;
+          }
+          this._done(message);
+          return 'keep';
+        },
+      },
+      {
+        label: `買 ${GYM_PASS_COUNT} 次卡`,
+        detail: `一次只要 ${formatMoney(GYM_PASS_PRICE / GYM_PASS_COUNT)}${passes > 0 ? `；現在還剩 ${passes} 次` : ''}`,
+        price: GYM_PASS_PRICE,
+        action: () => {
+          if (!this._pay(GYM_PASS_PRICE, `${GYM_PASS_COUNT} 次卡`)) return 'keep';
+          this.life.addGymPasses(GYM_PASS_COUNT);
+          this._done(`買了 ${GYM_PASS_COUNT} 次卡，現在有 ${this.life.gymPasses} 次`);
+          return 'keep';
+        },
+      },
+    ];
+  }
+
+  /** 別人的公寓（大廳的電梯）：看房子、買下來搬進來住 */
+  _houseItems(door) {
+    const price = door.price;
+    const refund = Math.round((this.life.data.homePaid ?? 0) * HOME_RESALE);
+    const cost = price - refund;
+    const about = `${door.levels} 層樓的公寓，房價 ${formatMoney(price)}`;
+    return [
+      {
+        label: '買下這裡，搬進來住',
+        detail: refund > 0 ? `${about}；賣掉現在的家可以拿回 ${formatMoney(refund)}` : `${about}；現在的家是租的，搬走就退租`,
+        price: Math.max(0, cost),
+        note: cost < 0 ? `+${formatMoney(-cost)}` : undefined,
+        action: () => this._sub(() => this._confirmHouse(door, price, refund)),
+      },
+    ];
+  }
+
+  _confirmHouse(door, price, refund) {
+    const cost = price - refund;
+    return [
+      {
+        label: `確定買下 ${door.address || '這間房子'}`,
+        detail: '搬家之後，每次打開遊戲都從新家出發，昏倒也會在新家醒來',
+        price: Math.max(0, cost),
+        note: cost < 0 ? `+${formatMoney(-cost)}` : undefined,
+        action: () => {
+          if (cost > 0 && !this._pay(cost, '買房子')) return 'keep';
+          if (cost < 0) this.life.earn(-cost);
+          this.life.buyHome(door.id, price);
+          this.life.addStat('homes');
+          this.audio?.chime('success');
+          this.hooks.moveHome?.(door);
+          return undefined; // 關閉選單：搬進新家
+        },
+      },
+    ];
+  }
+
+  /** 台北 101 購物中心的觀景台售票處 */
+  _observatoryItems(door) {
+    return [
+      {
+        label: '買門票，搭電梯上 89 樓觀景台',
+        detail: '高速電梯幾十秒就到 89 樓（382 公尺），360 度看整個台北',
+        price: OBSERVATORY_PRICE,
+        action: () => {
+          if (!this._pay(OBSERVATORY_PRICE, '觀景台門票')) return 'keep';
+          this.life.addStat('observatory');
+          this.hooks.enterRoom?.(door, 'observatory');
+          return undefined;
+        },
+      },
+    ];
+  }
+
+  /** 百貨公司的服務台 */
+  _infoItems() {
+    return [
+      {
+        label: '樓層介紹',
+        detail: '這家百貨公司有哪些專櫃',
+        action: () => {
+          this.hud.showToast('專櫃：流行服飾、美妝保養、3C 數位、精品珠寶、鞋子・包包、玩具・禮品｜最裡面是美食街｜門口旁邊有提款機', 6000);
+          return 'keep';
+        },
+      },
+    ];
+  }
+
+  _garage() {
+    return this.hooks.garage?.() ?? null;
+  }
+
+  /** 車行、機車行的業務：買車（選車款 → 選顏色 → 交車）、賣車 */
+  _dealerItems(types, door) {
+    const garage = this._garage();
+    const items = types.map((type) => {
+      const model = CAR_MODELS[type];
+      return {
+        label: `${model.name}（${CAR_TYPES[type].label}）`,
+        detail: `${model.note}，極速約 ${garage.topSpeed(type)} km/h；${PAINTS.length} 種顏色`,
+        price: model.price,
+        action: () => this._sub(() => this._paintItems(type, door)),
+      };
+    });
+    // 賣車：車行收汽車、機車行收機車
+    const scooters = types.every((type) => CAR_TYPES[type]?.kind === 'scooter');
+    const what = scooters ? '機車' : '車';
+    const mine = garage.list().filter((entry) => types.includes(entry.type));
+    items.push({
+      label: `賣掉我的${what}`,
+      detail: mine.length > 0 ? `用買價的六成收購；${what}要停在店門口 ${SELL_RANGE} 公尺內` : `你還沒有在這裡買過${what}${scooters ? '' : '（V12 超跑不賣）'}`,
+      note: `${mine.length} 台`,
+      disabled: mine.length === 0,
+      action: () => this._sub(() => this._sellItems(door, types)),
+    });
+    return items;
+  }
+
+  _paintItems(type, door) {
+    const model = CAR_MODELS[type];
+    return PAINTS.map((paint) => ({
+      label: `${paint.name}${model.name}`,
+      detail: '',
+      price: model.price,
+      action: () => this._buyCar(type, paint, door),
+    }));
+  }
+
+  /** 看展示車：直接買這個顏色，或選別的顏色 */
+  _showCarItems(data, door) {
+    const type = data?.type ?? data;
+    const model = CAR_MODELS[type];
+    const paint = findPaint(data?.paint);
+    return [
+      {
+        label: `買這台：${paint.name}${model.name}`,
+        detail: `${CAR_TYPES[type].label}・${model.note}・極速約 ${this._garage().topSpeed(type)} km/h`,
+        price: model.price,
+        action: () => this._buyCar(type, paint, door),
+      },
+      {
+        label: '選別的顏色',
+        detail: `${PAINTS.length} 種顏色`,
+        note: '',
+        action: () => this._sub(() => this._paintItems(type, door)),
+      },
+    ];
+  }
+
+  /** 買車：先確定有車、門口停得下，再付錢交車 */
+  _buyCar(type, paint, door) {
+    const garage = this._garage();
+    const model = CAR_MODELS[type];
+    if (!garage || !model) return 'keep';
+    if (this.life.spendable < model.price) {
+      this._pay(model.price, model.name); // 顯示「錢不夠」
+      return 'keep';
+    }
+    const { plan, reason } = garage.prepare(type, door.ax, door.az);
+    if (!plan) {
+      this._fail(reason);
+      return 'keep';
+    }
+    if (!this._pay(model.price, model.name)) return 'keep';
+    const entry = garage.deliver(plan, paint, model.price);
+    this.life.addStat('cars');
+    this.hud.showToast(`交車了！你的${entry.name}停在店門口附近的路邊（小地圖上的藍色「車」）`, 5200);
+    this.audio?.chime('success');
+    return undefined; // 關閉選單：出去開新車
+  }
+
+  /** 賣車：車子要開到店門口附近 */
+  _sellItems(door, types) {
+    const garage = this._garage();
+    return garage.list().filter((entry) => types.includes(entry.type)).map((entry) => {
+      const distance = garage.distance(entry, door.ax, door.az);
+      const near = distance !== null && distance <= SELL_RANGE;
+      const amount = Math.round(entry.price * RESALE);
+      return {
+        label: `賣掉${entry.name}`,
+        detail: near ? `停在 ${Math.round(distance)} 公尺外` : `停在 ${Math.round(distance ?? 0)} 公尺外，要先開到店門口`,
+        note: `+${formatMoney(amount)}`,
+        disabled: !near,
+        action: () =>
+          this._sub(() => [
+            {
+              label: `確定賣掉${entry.name}`,
+              detail: '賣掉之後就不是你的車了',
+              note: `+${formatMoney(amount)}`,
+              action: () => {
+                garage.sell(entry);
+                this.life.earn(amount);
+                this.life.addStat('carsSold');
+                this._top();
+                this._done(`賣掉了${entry.name}，拿到 ${formatMoney(amount)}`);
+                return 'keep';
+              },
+            },
+          ]),
+      };
+    });
+  }
+
+  /** 家裡的置物櫃：在店裡買的東西 */
+  _cabinetItems() {
+    const owned = Object.entries(this.life.data.items).filter(([, count]) => count > 0);
+    if (owned.length === 0) {
+      return [{ label: '置物櫃是空的', detail: '在書店、3C、生活用品店、百貨公司、101 觀景台買的東西會放在這裡', note: '', disabled: true }];
+    }
+    return owned.map(([name, count]) => ({
+      label: name,
+      detail: `家裡有 ${count} 個`,
+      note: `×${count}`,
+      action: () => {
+        this.hud.showToast(`置物櫃裡有 ${count} 個${name}`, 2200);
+        return 'keep';
+      },
+    }));
+  }
+
+  // ---------- 子選單 ----------
+
+  /** 換到子選單（例如選車款 → 選顏色）；子選單最後多一個「返回」 */
+  _sub(build) {
+    this._stack.push(this._build);
+    this._build = build;
+    this.menu.setItems(this._items(), 0);
+    return 'keep';
+  }
+
+  /** 回到上一層 */
+  _back() {
+    if (this._stack.length === 0) return;
+    this._build = this._stack.pop();
+    this.menu.setItems(this._items(), 0);
+  }
+
+  /** 回到最上層 */
+  _top() {
+    if (this._stack.length === 0) return;
+    this._build = this._stack[0];
+    this._stack.length = 0;
+    this.menu.setItems(this._items(), 0);
+  }
+
   // ---------- 自己的家 ----------
 
   /** 床：睡覺（免費），生命值回滿、立刻存檔 */
@@ -677,13 +1229,15 @@ export class Shops {
       `工作 ${s.jobs ?? 0} 次`,
       `看了 ${s.movies ?? 0} 部電影`,
       `在家睡了 ${s.sleeps ?? 0} 次`,
+      `健身 ${s.workouts ?? 0} 次（體能 ${this.life.fitness}/${FITNESS_MAX}）`,
+      `買了 ${s.cars ?? 0} 台車`,
     ].join('｜');
   }
 
   /** 衣櫃：換上衣櫃裡的衣服（一開始就有幾套，之後服飾店買的也會放進來） */
   _wardrobeItems() {
     const current = findOutfit(this.life.data.outfit).id;
-    return ownedOutfits(this.life.data.wardrobe).map((outfit) => ({
+    const items = ownedOutfits(this.life.data.wardrobe).map((outfit) => ({
       label: outfit.name,
       detail: outfit.id === current ? '現在穿著這一套' : outfit.detail,
       disabled: outfit.id === current,
@@ -693,6 +1247,47 @@ export class Shops {
         return 'keep';
       },
     }));
+    // 配件（百貨公司買的鞋子＋包包）
+    const gear = findGear(this.life.data.gear);
+    if (this.hooks.restyle) {
+      for (const item of ownedGear(this.life.data.wardrobe)) {
+        items.push({
+          label: `配件：${item.name}`,
+          detail: item.id === gear?.id ? '現在穿戴著' : item.detail,
+          disabled: item.id === gear?.id,
+          action: () => {
+            this.life.setGear(item.id);
+            this.hooks.restyle();
+            this._done(`換上了${item.name}`);
+            return 'keep';
+          },
+        });
+      }
+      if (gear) items.push(this._gearOffItem());
+    }
+    return items;
+  }
+
+  /** 鑰匙架：超跑和買的車，選一台叫到家門口附近的路邊 */
+  _garageItems() {
+    const items = [this._garageItem(), ...(this.hooks.summonP1 ? [this._p1GarageItem()] : [])]; // [P1 超跑]
+    const garage = this._garage();
+    for (const entry of garage?.list() ?? []) {
+      items.push({
+        label: `把${entry.name}開到家門口`,
+        detail: '停到家附近的路邊（小地圖上的藍色「車」）',
+        note: '免費',
+        action: () => {
+          if (!garage.summonHome(entry)) {
+            this._fail('現在沒辦法把這台車開過來');
+            return 'keep';
+          }
+          this._done(`${entry.name}已經停到家門口附近的路邊了`);
+          return undefined;
+        },
+      });
+    }
+    return items;
   }
 
   /** 鑰匙架：把超跑叫到家門口附近的路邊 */
@@ -712,6 +1307,23 @@ export class Shops {
     };
   }
 
+  /** [P1 超跑] 鑰匙架：把 V8 油電超跑叫到家門口附近的路邊 */
+  _p1GarageItem() {
+    return {
+      label: '把 V8 油電超跑開到家門口',
+      detail: '停到家附近的路邊（小地圖上的橘色標記），順便加滿油、充電',
+      note: '免費',
+      action: () => {
+        if (!this.hooks.summonP1?.()) {
+          this._fail('現在沒辦法把車開過來');
+          return 'keep';
+        }
+        this._done('V8 油電超跑已經停到家門口附近的路邊了');
+        return undefined;
+      },
+    };
+  }
+
   // ---------- 共用 ----------
 
   /** 沒有服務的地點：顯示名稱、種類和地址 */
@@ -726,6 +1338,16 @@ export class Shops {
 
   _items() {
     const items = this._build ? this._build() : [];
+    if (this._stack.length > 0) {
+      items.push({
+        label: '返回',
+        detail: '',
+        action: () => {
+          this._back();
+          return 'keep';
+        },
+      });
+    }
     items.push({ label: '離開', detail: '', action: () => undefined });
     return items;
   }

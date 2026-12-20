@@ -50,6 +50,7 @@ export class HUD {
       controlsDoor: byId('controls-door'),
     };
     this._missionKey = '';
+    this.showFps = true; // [設定] 右上角顯示 FPS 和畫質
     this._ready = false;
     this._startHandler = null;
     this._toastTimer = 0;
@@ -117,7 +118,7 @@ export class HUD {
   }
 
   setStats({ time, fps, quality, x, z, speedKmh, state }) {
-    this.el.statsMain.textContent = `${time} · ${Math.round(fps)} FPS · 畫質 ${quality}`;
+    this.el.statsMain.textContent = this.showFps ? `${time} · ${Math.round(fps)} FPS · 畫質 ${quality}` : time; // [設定] 可以關掉 FPS 顯示
     this.el.statsSub.textContent = `X ${Math.round(x)}  Z ${Math.round(z)} · ${Math.round(speedKmh)} km/h · ${state}`;
   }
 

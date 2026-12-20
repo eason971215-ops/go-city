@@ -183,7 +183,11 @@ export class RoomBuilder {
   /** 外面的天色（0 白天～1 晚上）：窗戶晚上是深藍色；planInterior 建房間之前設定 */
   static night = 0;
 
-  constructor({ width, depth, height = 3.4, seed = 1, floor = 'tile', floorColor = '#ffffff', wallColor = '#f1eee8', ceilingColor = '#f7f6f2', trimColor = '#8a8278', lights = 'panel', lightColor = '#fffaf0', doorColor = '#2c3a44' }) {
+  /**
+   * open：哪幾面牆不畫（整面落地窗，看得到 scene.background，例如 101 觀景台）：'back' 後牆、'front' 門那一面、'left'、'right'；
+   * 碰撞照樣有，走不出去。
+   */
+  constructor({ width, depth, height = 3.4, seed = 1, floor = 'tile', floorColor = '#ffffff', wallColor = '#f1eee8', ceilingColor = '#f7f6f2', trimColor = '#8a8278', lights = 'panel', lightColor = '#fffaf0', doorColor = '#2c3a44', open = [] }) {
     this.W = width;
     this.D = depth;
     this.H = height;
@@ -214,10 +218,10 @@ export class RoomBuilder {
     // 四面牆（朝向房間裡面）
     const wall = linear(wallColor);
     const g = this.geo.wall;
-    g.addQuad(x0, 0, -D, W, 0, 0, 0, H, 0, 0, 0, W / 2, H / 2, wall); // 後牆，朝 +Z
-    g.addQuad(x1, 0, 0, -W, 0, 0, 0, H, 0, 0, 0, W / 2, H / 2, wall); // 前牆，朝 -Z
-    g.addQuad(x0, 0, 0, 0, 0, -D, 0, H, 0, 0, 0, D / 2, H / 2, wall); // 左牆，朝 +X
-    g.addQuad(x1, 0, -D, 0, 0, D, 0, H, 0, 0, 0, D / 2, H / 2, wall); // 右牆，朝 -X
+    if (!open.includes('back')) g.addQuad(x0, 0, -D, W, 0, 0, 0, H, 0, 0, 0, W / 2, H / 2, wall); // 後牆，朝 +Z
+    if (!open.includes('front')) g.addQuad(x1, 0, 0, -W, 0, 0, 0, H, 0, 0, 0, W / 2, H / 2, wall); // 前牆，朝 -Z
+    if (!open.includes('left')) g.addQuad(x0, 0, 0, 0, 0, -D, 0, H, 0, 0, 0, D / 2, H / 2, wall); // 左牆，朝 +X
+    if (!open.includes('right')) g.addQuad(x1, 0, -D, 0, 0, D, 0, H, 0, 0, 0, D / 2, H / 2, wall); // 右牆，朝 -X
     // 天花板（朝下）
     g.addQuad(x0, H, -D, W, 0, 0, 0, 0, D, 0, 0, W / 2, D / 2, linear(ceilingColor));
     // 踢腳板

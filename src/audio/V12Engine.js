@@ -138,7 +138,7 @@ export class V12Engine {
     this.rpm = s.rpm;
     this.interior += ((s.interior ? 1 : 0) - this.interior) * Math.min(1, dt * 4);
     const inside = this.interior;
-    const volume = s.audible ? s.volume ?? 1 : 0;
+    const volume = s.audible ? (s.volume ?? 1) * (this.audio.engineVolume ?? 1) : 0; // [設定] 引擎聲音量
     this.out.gain.setTargetAtTime(volume * 0.95, t, s.audible ? 0.05 : 0.4);
     if (this.status === 'worklet') {
       const p = this.params;

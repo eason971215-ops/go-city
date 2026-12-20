@@ -25,6 +25,7 @@ export class QualityManager {
     this.onChange = onChange;
     this.index = 0;
     this.fps = 0;
+    this.fpsCap = 0; // [設定] FPS 上限（0：不限制）：自動畫質判斷「太卡」的標準跟著上限調整
 
     this._frames = 0;
     this._time = 0;
@@ -70,10 +71,14 @@ export class QualityManager {
     }
 
     this._cooldown = Math.max(0, this._cooldown - 1);
-    if (this.fps < LOW_FPS) {
+    // [設定] 有 FPS 上限時（例如 30），用上限的比例判斷太卡／很順，不然會一直以為太卡而降低畫質
+    const cap = this.fpsCap > 0 ? this.fpsCap : Infinity;
+    const lowFps = Math.min(LOW_FPS, cap * 0.7);
+    const highFps = Math.min(HIGH_FPS, cap * 0.93);
+    if (this.fps < lowFps) {
       this._lowSeconds++;
       this._highSeconds = 0;
-    } else if (this.fps > HIGH_FPS) {
+    } else if (this.fps > highFps) {
       this._highSeconds++;
       this._lowSeconds = 0;
     } else {

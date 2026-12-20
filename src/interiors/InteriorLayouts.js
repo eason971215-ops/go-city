@@ -2,6 +2,7 @@ import { RoomBuilder } from './InteriorKit.js';
 import { createRandom } from '../utils/random.js';
 import { clamp } from '../utils/math.js';
 import { MOVIES, isChurch } from '../game/Shops.js';
+import { PAINTS } from '../game/Garage.js';
 
 /**
  * 各種室內的擺設：依照建築的用途（銀行、超商、餐廳、警察局、百貨公司、車行、你的家…）
@@ -393,7 +394,7 @@ const LAYOUTS = {
       { kind: 'cosmetics', title: '美妝保養', bg: '#f7d6e6', fg: '#7a1f4a', action: 'shop', data: 'cosmetics' },
       { kind: 'electronics', title: '3C 數位', bg: '#0a2a44', fg: '#7fe3ff', action: 'shop', data: 'electronics' },
       { kind: 'jewelry', title: '精品珠寶', bg: '#111111', fg: '#e8c66a', action: 'shop', data: 'jewelry' },
-      { kind: 'shoes', title: '鞋子・包包', bg: '#6b4a33', fg: '#f6e3c8', action: 'clothes' },
+      { kind: 'shoes', title: '鞋子・包包', bg: '#6b4a33', fg: '#f6e3c8', action: 'clothes', data: 'shoes' },
       { kind: 'toys', title: '玩具・禮品', bg: '#ff8c3b', fg: '#ffffff', action: 'shop', data: 'toys' },
     ];
     units.forEach((unit, i) => {
@@ -463,10 +464,12 @@ const LAYOUTS = {
       { type: 'hatch', x: -4, z: -12.5 },
       { type: 'mpv', x: 4, z: -12.5 },
     ];
-    for (const car of show) {
+    const firstPaint = Math.floor(rand.range(0, PAINTS.length));
+    for (const [index, car] of show.entries()) {
+      const paint = PAINTS[(firstPaint + index * 3) % PAINTS.length]; // 展示車的顏色（每台都不一樣；看這台車時可以直接買這個顏色）
       room.box(car.x - 2.8, 0, car.z - 3.2, car.x + 2.8, 0.12, car.z + 3.2, '#dfe3e6', { mat: 'gloss' });
-      room.cars.push({ type: car.type, x: car.x, y: 0.12, z: car.z, yaw: rand.range(-0.6, 0.6) + Math.PI * 0.85 });
-      room.addStation({ x: car.x, z: car.z + 3.6, radius: 1.6, label: '看這台車', action: 'car', data: car.type });
+      room.cars.push({ type: car.type, color: paint.color, x: car.x, y: 0.12, z: car.z, yaw: rand.range(-0.6, 0.6) + Math.PI * 0.85 });
+      room.addStation({ x: car.x, z: car.z + 3.6, radius: 1.6, label: '看這台車', action: 'car', data: { type: car.type, paint: paint.id } });
       room.block(car.x - 2.3, car.z - 2.6, car.x + 2.3, car.z + 2.6, 1.4);
     }
     for (let k = 0; k < 2; k++) {
@@ -630,7 +633,7 @@ const LAYOUTS = {
     room.counter(-W / 2 + 1.5, -2.4, 2.2, 0.7, '+x', { color: '#ff9147', top: '#2b2b2b' });
     room.person(-W / 2 + 0.8, -2.4, '+x', staff(rand, UNIFORMS.shop));
     room.sign([door.name], -W / 2 + 0.03, 2.6, -4.5, 3, 0.8, '+x', { bg: '#111111', fg: '#ff9147' });
-    room.addStation({ x: -W / 2 + 2.6, z: -2.4, radius: 1.5, label: '健身（恢復體力）', action: 'gym' });
+    room.addStation({ x: -W / 2 + 2.6, z: -2.4, radius: 1.5, label: '櫃台（健身、買次數卡）', action: 'gym' });
     room.person(-W / 2 + 1.5, -D + 1.9, '-z', customer(rand));
     return room;
   },
@@ -704,6 +707,94 @@ const LAYOUTS = {
     return room;
   },
 
+  /**
+   * 台北 101 的 89 樓觀景台（在購物中心的售票處買票搭電梯上來）：四面落地窗，
+   * 窗外是從 382 公尺高看出去的真實城市（room.sky：InteriorSystem 在 101 頂端拍一張 360 度的畫面當背景）。
+   * 有四個方向的望遠鏡（說明那個方向看得到什麼）、紀念品店、咖啡吧；從電梯（大門）離開回到 1 樓門口。
+   */
+  observatory(door, rand) {
+    const W = 26;
+    const D = 18;
+    const H = 4.4;
+    const wallColor = '#2b2d31';
+    const room = new RoomBuilder({ width: W, depth: D, height: H, seed: door.id, floor: 'carpet', floorColor: '#4a4d55', wallColor, ceilingColor: '#1f2023', trimColor: '#9aa0a6', lights: 'spots', lightColor: '#fff2dc', open: ['back', 'front', 'left', 'right'] });
+    room.lightLevel = 0.85;
+    room.sky = true;
+    const frame = '#17181b';
+    const sill = 0.55;
+    const head = H - 0.55;
+    // 落地窗：窗台（有碰撞）、窗框、上方的橫樑；門那一面中間是電梯間的牆
+    const pane = (x0, z0, x1, z1) => {
+      const length = Math.hypot(x1 - x0, z1 - z0);
+      const count = Math.max(1, Math.round(length / 2.2));
+      room.box(x0, 0, z0, x1, sill, z1, frame, { solid: true });
+      room.box(x0, head, z0, x1, H, z1, frame);
+      for (let k = 0; k <= count; k++) {
+        const x = x0 + ((x1 - x0) * k) / count;
+        const z = z0 + ((z1 - z0) * k) / count;
+        room.box(x - 0.07, sill, z - 0.07, x + 0.07, head, z + 0.07, frame);
+      }
+    };
+    pane(-W / 2, -D, W / 2, -D + 0.3); // 後面
+    pane(-W / 2, -D, -W / 2 + 0.3, 0); // 左邊
+    pane(W / 2 - 0.3, -D, W / 2, 0); // 右邊
+    pane(-W / 2, -0.3, -4.2, 0); // 門那一面：電梯間兩邊
+    pane(4.2, -0.3, W / 2, 0);
+    room.box(-4.2, 0, -0.25, 4.2, H, 0, wallColor, { solid: true }); // 電梯間的牆（大門在中間）
+    room.box(-1.3, 0, -0.29, 1.3, 2.5, -0.25, '#3a3f44', { mat: 'gloss' });
+    room.box(-1.2, 0, -0.31, 1.2, 2.4, -0.29, '#8e959c', { mat: 'gloss' });
+    room.elevator(-2.9, -0.31, '-z');
+    room.elevator(2.9, -0.31, '-z');
+    room.sign(['89F 觀景台', '高速電梯（下樓）'], 0, 3.05, -0.33, 4.2, 0.9, '-z', { bg: '#1b1b1b', fg: '#e8c66a' });
+    const exit = room.stations.find((station) => station.action === 'exit');
+    if (exit) exit.label = '搭電梯下樓（回到 1 樓門口）';
+
+    // 望遠鏡：四個方向（房間的方向換算成真實的東西南北）
+    const n = Math.hypot(door.nx, door.nz) || 1;
+    const sin = door.nx / n;
+    const cos = door.nz / n;
+    const compass = (rx, rz) => {
+      const wx = rx * cos + rz * sin;
+      const wz = -rx * sin + rz * cos;
+      const deg = ((Math.atan2(wx, -wz) * 180) / Math.PI + 360) % 360;
+      return ['north', 'east', 'south', 'west'][Math.round(deg / 90) % 4];
+    };
+    const names = { north: '北', east: '東', south: '南', west: '西' };
+    const telescope = (x, z, facing, rx, rz) => {
+      const f = room.frame(x, z, facing);
+      room.lbox(f, -0.07, 0, -0.07, 0.07, 1.1, 0.07, '#c9a64a', { mat: 'gloss', solid: true });
+      room.lbox(f, -0.15, 1.1, -0.18, 0.15, 1.32, 0.2, '#2b2d31', { mat: 'gloss' });
+      room.lbox(f, -0.1, 1.15, 0.2, 0.1, 1.28, 0.26, '#111111');
+      const dir = compass(rx, rz);
+      room.addStation({ x: x - rx * 1.0, z: z - rz * 1.0, radius: 1.1, label: `望遠鏡（往${names[dir]}邊看）`, action: 'telescope', data: dir });
+    };
+    telescope(0, -D + 1.0, '-z', 0, -1);
+    telescope(-W / 2 + 1.0, -D / 2, '-x', -1, 0);
+    telescope(W / 2 - 1.0, -D / 2, '+x', 1, 0);
+    telescope(-8, -1.0, '+z', 0, 1);
+
+    // 中間的核心：說明看板
+    room.pillar(0, -10, 2.4, wallColor);
+    room.sign(['台北 101 觀景台', '89 樓・382 公尺'], 0, 2.3, -10 + 1.21, 2.2, 1.0, '+z', { bg: '#1b1b1b', fg: '#e8c66a' });
+    // 紀念品店、咖啡吧
+    room.counter(-6, -11.2, 3.2, 0.8, '+z', { color: '#2b2d31', top: '#c9a64a' });
+    room.person(-6, -11.9, '+z', staff(rand, UNIFORMS.hotel));
+    room.shelf(-6, -12.6, 3.2, 0.45, 1.8, '+z', { items: ['#e8c66a', '#c41e1e', '#2f7a1f', '#1d4fa8', '#ffffff'] });
+    room.addStation({ x: -6, z: -10.1, radius: 1.4, label: '紀念品店', action: 'shop', data: 'souvenir' });
+    room.counter(6, -11.2, 3.2, 0.8, '+z', { color: '#5a3c24', top: '#e9dcc2' });
+    room.person(6, -11.9, '+z', staff(rand, UNIFORMS.cafe));
+    room.addStation({ x: 6, z: -10.1, radius: 1.4, label: '觀景台咖啡（飲料、甜點）', action: 'food', data: 'cafe' });
+    // 看風景的遊客（不擋到望遠鏡）
+    const away = () => (rand.chance(0.5) ? rand.range(-15.5, -11.5) : rand.range(-6.5, -3.5));
+    for (let k = 0; k < 6; k++) {
+      const side = k % 3;
+      if (side === 0) room.person((rand.chance(0.5) ? 1 : -1) * rand.range(2.5, 10), -D + 1.3, '-z', customer(rand));
+      else if (side === 1) room.person(-W / 2 + 1.3, away(), '-x', customer(rand));
+      else room.person(W / 2 - 1.3, away(), '+x', customer(rand));
+    }
+    return room;
+  },
+
   /** 別人的公寓：大廳（信箱、電梯、管理員）；可以買下來當家 */
   lobby(door, rand) {
     const room = new RoomBuilder({ width: 7.5, depth: 8, height: 3.2, seed: door.id, floor: 'tile', floorColor: '#e8e4dc', wallColor: '#ece6da', lightColor: '#fff4e0' });
@@ -743,6 +834,9 @@ const LAYOUTS = {
     room.box(4.85, 0, -8.95, 5.45, 1.9, -8.25, '#e8e8e8', { mat: 'gloss', solid: true }); // 冰箱
     room.addStation({ x: 4.6, z: -7.5, radius: 1.2, label: '冰箱（吃點東西）', action: 'fridge' });
     room.dining(3.4, -5.2, { color: '#c8a27a', chairColor: '#6d4c33', width: 1.2, depth: 0.8 });
+    // 置物櫃：在書店、3C、生活用品店、百貨公司買的東西放在這裡
+    room.shelf(5.25, -2.9, 1.6, 0.45, 1.8, '-x', { frame: '#c8b49a', items: ['#c94c4c', '#3c7de8', '#f2c14e', '#2f9e6a', '#9c5cd4', '#f4f4f2'] });
+    room.addStation({ x: 4.3, z: -2.9, radius: 1.1, label: '置物櫃（我買的東西）', action: 'cabinet' });
     // 窗戶、植物、鑰匙架（叫出自己的車）
     room.window(-5.48, 1.0, -4.0, 2.0, 1.5, '+x', sky);
     room.window(2.0, 1.0, -8.98, 1.6, 1.4, '+z', sky);
@@ -754,10 +848,14 @@ const LAYOUTS = {
   },
 };
 
-/** 依照門（建築）的用途做出室內；night：外面的天色（0 白天～1 晚上），窗戶的顏色用 */
-export function planInterior(door, { isHome = false, night = 0 } = {}) {
+/**
+ * 依照門（建築）的用途做出室內；night：外面的天色（0 白天～1 晚上），窗戶的顏色用；
+ * variant：同一棟建築裡的其他房間（'observatory' 台北 101 的 89 樓觀景台）。
+ */
+export function planInterior(door, { isHome = false, night = 0, variant = null } = {}) {
   const rand = createRandom(door.id * 13 + 7);
   RoomBuilder.night = night;
+  if (variant === 'observatory') return LAYOUTS.observatory(door, rand);
   if (isHome) return LAYOUTS.home(door, rand, { night });
   const use = door.use;
   if (use === 'home') return LAYOUTS.lobby(door, rand);

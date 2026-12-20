@@ -12,6 +12,7 @@ import { CharacterModel } from '../player/CharacterModel.js';
 import { PLAYER_RIDER, VehicleSystem } from '../vehicles/VehicleSystem.js';
 import { Cockpit } from '../vehicles/Cockpit.js';
 import { PlayerCar } from '../vehicles/svj/PlayerCar.js'; // [V12 超跑] 玩家的超跑：引擎、儀表、車燈、引擎聲、重生
+import { P1Car, P1_COLOR } from '../vehicles/p1/P1Car.js'; // [P1 超跑] 玩家的 V8 油電超跑：油電系統、主動尾翼、蝴蝶門、儀表、聲音
 import { RoadNetwork } from '../traffic/RoadNetwork.js';
 import { TrafficLights } from '../traffic/TrafficLights.js';
 import { TrafficSystem, planTrafficCars } from '../traffic/TrafficSystem.js';
@@ -26,6 +27,7 @@ import { BigMap } from '../ui/BigMap.js'; // [地圖導航] 按 M 打開的全�
 import { Navigation } from '../game/Navigation.js'; // [地圖導航] 沿著道路的導航（GPS）
 import { TouchControls, wantsTouch } from '../ui/TouchControls.js'; // [手機觸控] 手機、平板的搖桿與按鈕
 import { RedeemPanel } from '../ui/RedeemPanel.js'; // [兌換碼] 開始／暫停畫面的「兌換碼」：輸入兌換碼領獎勵
+import { SettingsPanel } from '../ui/SettingsPanel.js'; // [設定] 開始／暫停畫面的「設定」：音量、畫質、FPS 上限、視野、靈敏度、兌換碼
 import { LiveWeather, WEATHER_CREDIT, taipeiNow } from '../world/LiveWeather.js'; // [即時天氣] 台北現在的時間和天氣
 import { planOsmParking } from '../world/xinyi/OsmParking.js';
 import { drawXinyiMinimap } from '../world/xinyi/OsmMinimap.js';
@@ -42,7 +44,8 @@ import { Shops, formatMoney } from '../game/Shops.js';
 import { Menu } from '../ui/Menu.js';
 import { InteriorSystem } from '../interiors/InteriorSystem.js';
 import { findHome, pickHome, isApartment, HOME_RULE } from '../game/Home.js';
-import { findOutfit } from '../game/Outfits.js';
+import { findOutfit, lookColors } from '../game/Outfits.js';
+import { Garage } from '../game/Garage.js'; // [消費] 車行、機車行買的車
 
 const MAX_FRAME_TIME = 0.1; // 單格畫面最多模擬 0.1 秒，避免卡頓後角色瞬移
 const PAUSED_FRAME_INTERVAL = 1 / 30; // 暫停時降低繪製頻率，節省電力
@@ -173,6 +176,12 @@ export class Game {
         news: () => this._newsText(),
         wear: (id) => this._wear(id),
         summonCar: () => this._summonCar(),
+        summonP1: () => this._summonP1(), // [P1 超跑] 鑰匙架：叫 V8 油電超跑
+        // [消費] 美髮、配件換造型；車行買的車；買房子搬家；101 觀景台
+        restyle: () => this._applyLook(),
+        garage: () => this.garage,
+        moveHome: (door) => this._moveHome(door),
+        enterRoom: (door, variant) => this._enterRoom(door, variant),
       },
     });
 
@@ -231,6 +240,8 @@ export class Game {
     });
     const { highway } = world;
     const xinyi = world.mapName === 'xinyi';
+    // [P1 超跑] 方格地圖：V8 油電超跑停在 V12 超跑前面（路邊停車要讓開這個位置）；真實地圖等一下停到附近的路邊
+    const p1Spot = xinyi ? null : { x: spawn.roadX + curbOffset(config.city.roadWidth, 'p1'), z: spawn.z - 13.6, radius: 7 };
     let parked;
     if (xinyi) {
       // 真實地圖：巷子兩旁停汽車、大馬路人行道停一排排機車；出生點旁邊固定停一台車
@@ -248,16 +259,23 @@ export class Game {
         // 出生點左前方路邊固定停一台車，一開始就能上車
         starter: { type: STARTER_CAR_TYPE, color: STARTER_CAR_COLOR, x: spawn.roadX + curbOffset(config.city.roadWidth, STARTER_CAR_TYPE), z: spawn.z - 7, yaw: 0 },
         // 不要擋到：玩家出生點、高架匝道的出入口、住宅車道
-        keepClear: [spawn, ...(highway ? highway.rampFeet() : []), ...world.layout.driveways.map((d) => ({ x: d.x, z: d.z, radius: 3.6 }))],
+        keepClear: [spawn, p1Spot, ...(highway ? highway.rampFeet() : []), ...world.layout.driveways.map((d) => ({ x: d.x, z: d.z, radius: 3.6 }))], // [P1 超跑] 加上 p1Spot
         scooterRows: traffic.parkedScooterRows ?? 0,
       });
     }
     const driveway = xinyi ? [] : planDrivewayCars(world.layout, { count: traffic.drivewayCars ?? 0, seed: config.seed + 313 });
     const moving = planTrafficCars(traffic.carCount, config.seed + 505, traffic.scooterCount ?? 0);
-    this.vehicles.build([...parked, ...driveway, ...moving]);
+    // [消費] 存檔裡買過的車：先一起建在地圖的角落，等一下停到家門口附近的路邊（Garage.js）
+    this.garage = xinyi ? new Garage(this) : null;
+    const corner = world.playBounds ?? spawn;
+    const owned = this.garage ? this.garage.plan((corner.minX ?? corner.x) + 4, (corner.minZ ?? corner.z) + 4) : [];
+    // [P1 超跑] V8 油電超跑：真實地圖先建在角落（等一下停到附近的路邊）
+    const p1 = p1Spot ?? { x: (corner.minX ?? corner.x) + 12, z: (corner.minZ ?? corner.z) + 4 };
+    this.vehicles.build([...parked, ...driveway, ...moving, ...owned, { type: 'p1', color: P1_COLOR, x: p1.x, z: p1.z, yaw: 0, pool: 'parked' }]);
     // 駕駛座視角的駕駛艙（儀表板、方向盤、後照鏡）
     this.cockpit = new Cockpit({ scene: this.scene, minimap: hud.el.minimap });
     this.playerCar = new PlayerCar(this); // [V12 超跑]
+    this.p1Car = new P1Car(this); // [P1 超跑]
 
     if (xinyi) {
       // 真實地圖：依照真實道路的車道、路口與人行道跑車流、紅綠燈和行人
@@ -267,6 +285,8 @@ export class Game {
       this.roads = new OsmRoadNetwork(world.graph, { onSidewalk, isWalk: onWalk });
       this.roads.markParked(parked); // 被路邊停車擋住的車道，AI 不開進去
       if (this._home) this.playerCar.respawnNear(start.x, start.z); // 超跑停到家門口附近的路邊（用 [V12 超跑] 的重生方法）
+      this.p1Car.respawnNear(start.x, start.z, false); // [P1 超跑] 油電超跑也停到附近的路邊（V12 超跑先停）
+      this.garage.attach(start); // [消費] 買過的車也停到家門口附近（超跑先停）
       this.trafficLights = new TrafficLights({
         scene: this.scene,
         network: this.roads,
@@ -331,10 +351,14 @@ export class Game {
     }
     this.pedestrians.onKnockDown = (ped, car) => this._onKnockDown(car);
     // 走進建築：室內場景（櫃台、提款機能做什麼由 Shops 決定）
+    // [消費] 台北 101 觀景台：窗外是從 382 公尺高看出去的這座城市（world.landmark：101 的位置）
+    const tower = world.landmark;
     this.interiors = new InteriorSystem({
       renderer: this.renderer,
       vehicles: this.vehicles,
       canUse: (station, door) => this.shops.hasStation(station, door),
+      outdoor: this.scene,
+      skyView: tower ? { x: tower.cx, y: world.groundHeightAt(tower.cx, tower.cz) + 382, z: tower.cz, hide: ['Taipei101'] } : null,
     });
 
     this.dayNight = new DayNight({
@@ -402,8 +426,7 @@ export class Game {
     this.player.spawn(start); // 從家門口出發（棋盤城市：地圖的出生點）
     if (this.view === 'third') this.player.pitch = -0.2; // 第三人稱一開始稍微往下看，看得到角色和前方的車
     this.character = new CharacterModel();
-    const outfit = findOutfit(this.life.data.outfit);
-    if (outfit.colors) this.character.setColors(outfit.colors); // 上次在衣櫃換的衣服
+    this._applyLook(); // 上次在衣櫃換的衣服（[消費] 加上配件和髮型）
     this.character.setFacing(start.yaw);
     this.scene.add(this.character.root);
 
@@ -461,12 +484,16 @@ export class Game {
     this.touch = new TouchControls(this);
     if (this.touchMode) this.touch.enable();
     this.redeem = new RedeemPanel(this); // [兌換碼] 暫停畫面多一個「兌換碼」按鈕（兌換碼寫在 src/game/RedeemCodes.js）
+    this.settings = new SettingsPanel(this); // [設定] 暫停畫面的「設定」按鈕（要在鏡頭、畫質、聲音、兌換碼都建好之後）
 
     this.timer = new Timer();
     this.timer.connect(document); // 切換分頁回來時不會累積一大段時間
     hud.setLoading(1, '載入完成');
     hud.showReady();
-    this.renderer.setAnimationLoop(() => this._frame());
+    this.renderer.setAnimationLoop((now) => {
+      if (this.settings.skipFrame(now)) return; // [設定] FPS 上限：太早的畫面先跳過
+      this._frame();
+    });
     // 分頁切到背景時暫停聲音（畫面停了，引擎聲不要一直響），也順便存檔
     document.addEventListener('visibilitychange', () => {
       this.audio.setSuspended(document.hidden);
@@ -550,6 +577,8 @@ export class Game {
     if (!this.interiors.active) this.world.buildingDetails?.update(this.camera, this.quality.level); // [建築細節] 玩家附近的公寓：立體的鐵窗、陽台、冷氣（走遠了拆掉）
     this._updateCockpit(dt);
     this.playerCar.update(dt); // [V12 超跑] 發動／熄火、儀表、車燈、引擎聲（要在 _updateAudio 之前）
+    this.p1Car.update(dt); // [P1 超跑] 油電系統、主動尾翼、車門、儀表、聲音（要在 V12 超跑之後、_updateAudio 之前）
+    this.garage?.update(dt); // [消費] 小地圖上買的車
     this._updateCharacter(this.playing ? dt : 0);
     this._updateTimeOfDay(dt);
     this.navigation.update(dt); // [地圖導航] 剪掉走過的路線、偏離時重新規劃、抵達提示（要在小地圖更新之前）
@@ -739,7 +768,7 @@ export class Game {
     this.vehicle = car;
     car.driven = true;
     car.wake();
-    if (car.spec.kind === 'scooter') this.vehicles.setRiderColors(car, PLAYER_RIDER.shirt, PLAYER_RIDER.helmet); // 騎士換成玩家
+    if (car.spec.kind === 'scooter') this.vehicles.setRiderColors(car, lookColors(this.life.data)?.jacket ?? PLAYER_RIDER.shirt, PLAYER_RIDER.helmet); // 騎士換成玩家（[消費] 穿現在的衣服）
     this.mode = 'driving';
     this._exitPending = false;
     this._nearbyVehicle = null;
@@ -820,12 +849,13 @@ export class Game {
   /**
    * 走進建築：建好房間，把玩家、碰撞和鏡頭換到室內。回傳有沒有進去。
    * 自己的家用 home 版面；wake：昏倒送醫後在家裡的床邊醒來（不播開門聲、不顯示名稱）。
+   * [消費] variant：同一棟建築裡的其他房間（'observatory' 台北 101 的 89 樓觀景台）。
    */
-  _enterInterior(door, { wake = false } = {}) {
-    const isHome = door.id === this._home?.id;
+  _enterInterior(door, { wake = false, variant = null } = {}) {
+    const isHome = !variant && door.id === this._home?.id;
     let spot;
     try {
-      spot = this.interiors.enter(door, { night: this.dayNight.lights, isHome, wake });
+      spot = this.interiors.enter(door, { night: this.dayNight.lights, isHome, wake, variant });
     } catch (error) {
       console.error('室內建立失敗', error);
       this.interiors.leave();
@@ -858,9 +888,17 @@ export class Game {
     this._placePlayer(spot);
     if (!wake) {
       this.audio.door();
-      this.shops.describe(door);
+      this.shops.describe(door, variant);
     }
     return true;
+  }
+
+  /** [消費] 走進同一棟建築的其他房間（台北 101 購物中心買票 → 89 樓觀景台）；從那裡的大門出去回到這棟建築的門口 */
+  _enterRoom(door, variant) {
+    this._startTransition(() => {
+      this._leaveInterior();
+      if (!this._enterInterior(door, { variant })) this._placePlayer(this._doorSpot(door));
+    });
   }
 
   /** 走出建築：回到門外，面向外面 */
@@ -993,6 +1031,7 @@ export class Game {
     }
     this._placePlayer(spot);
     this.playerCar.respawnNear(spot.x, spot.z); // [V12 超跑] 每次重生，超跑都停在附近的路邊
+    this.p1Car.respawnNear(spot.x, spot.z); // [P1 超跑] 油電超跑也是
     if (home) return this._enterInterior(home, { wake: true }) ? '家裡' : '家門口';
     return hospital ? hospital.name : '出生點附近';
   }
@@ -1072,8 +1111,33 @@ export class Game {
   /** 家裡的衣櫃：換衣服（記在存檔裡，下次打開遊戲還是穿這套） */
   _wear(id) {
     const outfit = findOutfit(id);
-    this.character.setColors(outfit.colors);
     this.life.setOutfit(outfit.id);
+    this._applyLook();
+  }
+
+  /** [消費] 角色的樣子：衣服＋配件（鞋子、包包）＋髮型（Outfits.js 的 lookColors；都是預設值時用原本的樣子） */
+  _applyLook() {
+    this.character.setColors(lookColors(this.life.data));
+  }
+
+  /** [消費] 買了房子：新家變成小地圖上的「家」、昏倒醒來和下次打開遊戲的地方，然後直接走進新家 */
+  _moveHome(door) {
+    this._home = door;
+    if (this.minimap) this.minimap.home = { x: door.ax, z: door.az, color: '#ffb02e', label: '家' };
+    this.save.flush();
+    this._startTransition(() => {
+      this._leaveInterior();
+      if (!this._enterInterior(door)) this._placePlayer(this._doorSpot(door));
+      this.hud.showToast(`搬進新家了！${door.address || ''}（小地圖上的「家」）`, 4800);
+    });
+  }
+
+  /** [P1 超跑] 家裡的鑰匙架：把 V8 油電超跑叫到家門口附近的路邊 */
+  _summonP1() {
+    if (!this._home || !this.p1Car?.car) return false;
+    const spot = this._doorSpot(this._home);
+    this.p1Car.respawnNear(spot.x, spot.z, false);
+    return true;
   }
 
   /** 家裡的鑰匙架：把超跑叫到家門口附近的路邊 */

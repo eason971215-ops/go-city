@@ -15,9 +15,14 @@ function defaults() {
     fines: 0, // 還沒繳的罰單
     home: null, // 家：門的 id（world.doors），第一次玩時在出生點附近隨機給一間
     homeRule: 0, // 家是用第幾版規則分配的（Home.js 的 HOME_RULE；舊規則分到的平房會搬到公寓一次）
+    homePaid: 0, // 家是花多少錢買的（0 = 一開始分配的租屋；搬家時買的房子可以用八成賣掉）
     outfit: null, // 身上穿的衣服（Outfits.js 的 id；null = 原本的衣服）
-    wardrobe: [], // 買過的衣服（Outfits.js 的 id）
-    vehicles: [], // 買的車：{ id, type, color, name }
+    wardrobe: [], // 買過的衣服和配件（Outfits.js 的 id）
+    gear: null, // 身上的配件：鞋子＋包包（Outfits.js 的 GEAR id；null = 衣服原本的鞋子、背包）
+    hair: null, // 髮型與髮色 { style, color }（Outfits.js 的 HAIR_STYLES、HAIR_COLORS；null = 原本的黑色短髮）
+    fitness: 0, // 體能 0～10（健身房練出來的：自己慢慢回血的上限變高）
+    gymPasses: 0, // 健身房的次數卡還剩幾次
+    vehicles: [], // 買的車：{ id, type, color, paint, name, price }（Garage.js）
     items: {}, // 買的東西：{ 名稱: 數量 }
     stats: { earned: 0, spent: 0, jobs: 0, meals: 0 },
     settings: { realTime: true, realWeather: true },
@@ -73,7 +78,8 @@ export class SaveGame {
     data.items = { ...(saved.items ?? {}) };
     data.vehicles = Array.isArray(saved.vehicles) ? saved.vehicles : [];
     data.wardrobe = Array.isArray(saved.wardrobe) ? saved.wardrobe : [];
-    for (const key of ['cash', 'bank', 'health', 'fines']) if (!Number.isFinite(data[key])) data[key] = base[key];
+    if (data.hair !== null && typeof data.hair !== 'object') data.hair = null;
+    for (const key of ['cash', 'bank', 'health', 'fines', 'fitness', 'gymPasses', 'homePaid']) if (!Number.isFinite(data[key])) data[key] = base[key];
     return data;
   }
 

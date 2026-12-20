@@ -62,6 +62,8 @@ export class Vehicle {
     this.longAccel = 0;
     this.restRoll = spec.kind === 'scooter' ? 0.1 : 0; // 停好的機車靠著側柱，往左斜一點
     this.bodyMatrix = new Matrix4(); // 車身在世界中的位置與方向（VehicleSystem 每格更新）
+    this.aeroDrag = 1; // [P1 超跑] 主動尾翼：風阻的倍數（一般車 1）
+    this.aeroGrip = 1; // [P1 超跑] 下壓力：側向抓地力的倍數（一般車 1）
     this.custom = null; // 有自己完整 3D 模型的車（玩家的超跑）：SvjModel
     this.drivetrain = null; // 有引擎與變速箱模擬的車（玩家的超跑）：開的時候取代下面的油門／煞車計算
 
@@ -169,7 +171,7 @@ export class Vehicle {
       vf = approach(vf, 0, cfg.coastDecel * h);
     }
     if (handbrake) vf = approach(vf, 0, cfg.handbrakeDecel * h);
-    vf -= (spec.airDrag ?? cfg.airDrag) * vf * Math.abs(vf) * h;
+    vf -= (spec.airDrag ?? cfg.airDrag) * this.aeroDrag * vf * Math.abs(vf) * h; // [P1 超跑] × aeroDrag
     if (driven) vf -= GRAVITY * this.slope * h; // 上坡變慢、下坡變快
 
     // ---- 側向：輪胎抓地力讓側滑速度消失；一部分轉回前進方向，過彎才不會掉太多速度 ----
@@ -188,7 +190,7 @@ export class Vehicle {
 
     // ---- 轉向：前輪角度決定轉彎速度，再受最大側向加速度限制 ----
     let targetRate = (vf * Math.tan(this.steer)) / spec.wheelbase;
-    const lateralLimit = (((spec.maxLateralAccel ?? cfg.maxLateralAccel) * traction) / Math.max(Math.abs(vf), 1)) * (handbrake ? 1.6 : 1);
+    const lateralLimit = (((spec.maxLateralAccel ?? cfg.maxLateralAccel) * traction * this.aeroGrip) / Math.max(Math.abs(vf), 1)) * (handbrake ? 1.6 : 1); // [P1 超跑] × aeroGrip
     targetRate = clamp(targetRate, -lateralLimit, lateralLimit);
     if (handbrake && Math.abs(vf) > 4) targetRate *= 1.4; // 手煞車讓車尾甩出去
     const response = this.impactTimer > 0 ? 2.5 : handbrake ? 5 : 10;

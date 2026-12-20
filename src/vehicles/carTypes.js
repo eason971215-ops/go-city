@@ -30,6 +30,7 @@
 
 import { pickWeighted } from '../utils/random.js';
 import { SVJ_SPEC } from './svj/spec.js';
+import { P1_SPEC } from './p1/spec.js'; // [P1 超跑]
 
 const BASE_CAR = {
   kind: 'car',
@@ -367,6 +368,8 @@ export const CAR_TYPES = {
   },
   // 玩家的 V12 超跑（出生點旁、每次重生都在附近）：有自己完整的模型與引擎模擬，規格見 svj/spec.js
   svj: SVJ_SPEC,
+  // [P1 超跑] 玩家的 V8 油電超跑（雙渦輪 V8 ＋ 電動馬達、主動尾翼、蝴蝶門）：規格見 p1/spec.js
+  p1: P1_SPEC,
 };
 
 /** 某一款車的車漆顏色（固定顏色的車，例如計程車、公車，永遠是同一個顏色） */

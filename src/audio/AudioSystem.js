@@ -18,6 +18,10 @@ export class AudioSystem {
     this._levels = {};
     this._engine = {};
     this.engineOverride = false; // 玩家開的車有自己的引擎聲（V12 超跑）時，這裡的一般引擎聲關掉
+    // [設定] 設定選單調的音量（0～1）：總音量、引擎聲（V12、V8 油電超跑也會讀）、環境音
+    this.masterVolume = 1;
+    this.engineVolume = 1;
+    this.ambientVolume = 1;
   }
 
   /** 在玩家點擊時呼叫（瀏覽器規定的「使用者手勢」），建立並啟動音效 */
@@ -152,7 +156,7 @@ export class AudioSystem {
   update(dt, state) {
     if (!this.ready) return;
     const t = this.ctx.currentTime;
-    this._set(this.master.gain, this.muted ? 0 : state.playing ? 0.9 : 0.3, 0.15);
+    this._set(this.master.gain, this.muted ? 0 : (state.playing ? 0.9 : 0.3) * this.masterVolume, 0.15); // [設定] 總音量
 
     // 引擎轉速：依車速判斷在第幾檔，同一檔裡速度越快轉速越高（和儀表板的轉速表用同一個算法）
     const speed = Math.abs(state.speed);
@@ -161,18 +165,19 @@ export class AudioSystem {
     for (const { osc, ratio } of this.engineOscillators) osc.frequency.setTargetAtTime(frequency * ratio, t, 0.05);
     this._set(this.engineFilter.frequency, 300 + rpm * 1400 + state.throttle * 900, 0.08);
     const generic = state.driving && !this.engineOverride;
-    this._set(this.engine.gain, generic ? 0.07 + state.throttle * 0.1 + rpm * 0.05 : 0, generic ? 0.1 : 0.3);
+    this._set(this.engine.gain, generic ? (0.07 + state.throttle * 0.1 + rpm * 0.05) * this.engineVolume : 0, generic ? 0.1 : 0.3); // [設定] 引擎聲音量
 
     const skid = state.driving && speed > 3 ? clamp((Math.abs(state.skid) - 2.2) / 5, 0, 1) : 0;
     this._set(this.skid.gain.gain, skid * 0.32, 0.05);
     this._set(this.horn.gain, state.driving && state.horn ? 0.12 : 0, 0.02);
 
-    this._set(this.rain.gain.gain, state.rain * 0.38, 0.4);
+    const ambient = this.ambientVolume; // [設定] 環境音音量（雨、風、城市、車流）
+    this._set(this.rain.gain.gain, state.rain * 0.38 * ambient, 0.4);
     const wind = clamp(state.wind / 7, 0, 1) * 0.16 + (state.driving ? clamp(speed / 45, 0, 1) * 0.12 : 0);
-    this._set(this.wind.gain.gain, wind, 0.3);
+    this._set(this.wind.gain.gain, wind * ambient, 0.3);
     this._set(this.wind.filter.frequency, 250 + wind * 900, 0.3);
-    this._set(this.city.gain.gain, lerp(0.13, 0.06, state.night), 0.5);
-    this._set(this.traffic.gain.gain, clamp(state.traffic / 6, 0, 1) * 0.12, 0.4);
+    this._set(this.city.gain.gain, lerp(0.13, 0.06, state.night) * ambient, 0.5);
+    this._set(this.traffic.gain.gain, clamp(state.traffic / 6, 0, 1) * 0.12 * ambient, 0.4);
   }
 
   // ---------- 一次性的聲音 ----------

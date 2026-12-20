@@ -145,7 +145,7 @@ export class TouchControls {
     }
 
     // V12 超跑的引擎按鈕：熄火時顯示「發動」並且閃一下提醒
-    const off = car?.custom ? ['off', 'stopping'].includes(car.drivetrain?.state) : null;
+    const off = car?.custom ? (car.spec.custom === 'p1' ? !car.drivetrain.ready : ['off', 'stopping'].includes(car.drivetrain?.state)) : null; // [P1 超跑] 油電超跑看 READY（純電模式引擎不轉也算發動）
     if (off !== this._engineOff) {
       this._engineOff = off;
       const el = this._byId.engine;

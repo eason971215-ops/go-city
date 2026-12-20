@@ -1,4 +1,4 @@
-import { Color, DirectionalLight, Group, HemisphereLight, Mesh, PMREMGenerator, Scene } from 'three';
+import { Color, DirectionalLight, Group, HemisphereLight, Mesh, PMREMGenerator, PerspectiveCamera, Quaternion, Scene, Vector3 } from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { planInterior } from './InteriorLayouts.js';
 import { CharacterModel } from '../player/CharacterModel.js';
@@ -13,6 +13,11 @@ const ENV_INTENSITY = 0.45;
 const PERSON_RADIUS = 0.24; // 店員、客人的碰撞（玩家不會穿過人）
 const SHOW_COLORS = ['#c41e1e', '#1d4fa8', '#f2f2f2', '#1b1d20', '#9aa0a6', '#2f7a1f', '#f2b134'];
 const _fill = new Color();
+const _up = new Vector3(0, 1, 0);
+const _turn = new Quaternion();
+const _eyeQuaternion = new Quaternion();
+const _shift = new Vector3();
+const EYE_HEIGHT = 1.6; // skyView 的高度是站著的眼睛高度
 
 /**
  * 室內：走進建築之後的房間（超商、銀行、警察局、百貨公司…）。
@@ -24,16 +29,24 @@ const _fill = new Color();
  * - 離開時釋放這個房間的幾何體、貼圖和人物。
  *
  * canUse(station, door)：這個站點現在能不能用（由 Shops 判斷）。
+ * outdoor：外面城市的 Scene；skyView：台北 101 觀景台的位置 { x, y, z, hide }（hide：畫窗外時要藏起來的物件名稱，例如塔身）。
+ *   兩個都有時，觀景台（room.sky）的窗外每格畫面都畫出從那裡看出去的真實城市（時間、天氣、夕陽都是即時的）。
  */
 export class InteriorSystem {
-  constructor({ renderer, vehicles = null, canUse = () => true }) {
+  constructor({ renderer, vehicles = null, canUse = () => true, outdoor = null, skyView = null }) {
     this.renderer = renderer;
     this.vehicles = vehicles;
     this.canUse = canUse;
+    this.outdoor = outdoor;
+    this.skyView = skyView;
+    this._eye = null; // 觀景台：畫窗外城市的鏡頭
+    this._yaw = 0; // 房間的 −Z 在外面世界的方向（Game 的 _roomYaw）
+    this._viewObjects = null; // 畫窗外時要藏起來、搬動的物件（第一次用到時找）
 
     this.scene = new Scene();
     this.scene.name = 'Interior';
     this.scene.background = new Color('#0c0d10');
+    this._dark = this.scene.background;
     this.hemisphere = new HemisphereLight('#fffaf0', '#a89c8a', HEMI_INTENSITY);
     // 天花板的燈：幾乎從正上方照下來，家具和人物底下有柔和的影子
     this.light = new DirectionalLight('#fff4e4', LIGHT_INTENSITY);
@@ -49,6 +62,7 @@ export class InteriorSystem {
 
     this.door = null; // 從哪個門走進來的
     this.room = null;
+    this.variant = null; // 同一棟建築裡的其他房間（'observatory' 101 觀景台）
     this.stations = []; // 可以用的站點
     this.nearest = null; // 玩家旁邊的站點
     this.time = 0; // 進來多久了（秒）
@@ -74,17 +88,26 @@ export class InteriorSystem {
     return this.room?.bounds ?? null;
   }
 
+  /** 觀景台的窗外能不能畫出真實的城市 */
+  get canSky() {
+    return Boolean(this.outdoor && this.skyView);
+  }
+
   /**
    * 走進這個門：建好房間，回傳玩家進門的位置 { x, y, z, yaw }（門內一點點，面向房間裡面）。
-   * night：外面的天色（窗戶的顏色用）；isHome：玩家自己的家；wake：昏倒送醫後在家裡的床邊醒來。
+   * night：外面的天色（窗戶的顏色用）；isHome：玩家自己的家；wake：昏倒送醫後在家裡的床邊醒來；
+   * variant：同一棟建築裡的其他房間（'observatory' 101 觀景台，見 InteriorLayouts 的 planInterior）。
    * 建房間失敗會丟出錯誤，呼叫的人要處理。
    */
-  enter(door, { night = 0, isHome = false, wake = false } = {}) {
+  enter(door, { night = 0, isHome = false, wake = false, variant = null } = {}) {
     if (this.room) this.leave();
-    const room = planInterior(door, { night, isHome });
+    const room = planInterior(door, { night, isHome, variant });
     this.door = door;
     this.room = room;
+    this.variant = variant;
     this.time = 0;
+    this._yaw = Math.atan2(door.nx, door.nz);
+    this.scene.background = room.sky && this.canSky ? null : this._dark; // 觀景台：窗外先畫城市，室內畫在上面
 
     for (const mesh of room.build()) {
       // 牆和天花板不擋光（燈在天花板外面），家具會投下影子
@@ -163,8 +186,10 @@ export class InteriorSystem {
     this._carMaterials.length = 0;
     this.room = null;
     this.door = null;
+    this.variant = null;
     this.stations = [];
     this.nearest = null;
+    this.scene.background = this._dark;
   }
 
   /** 每格畫面：人物呼吸、找出玩家旁邊的站點 */
@@ -197,16 +222,71 @@ export class InteriorSystem {
     if (this.room) this.light.castShadow = enabled;
   }
 
-  /** 畫室內：曝光固定、不加夜晚的人物補光（室內一直開著燈） */
+  /** 畫室內：曝光固定、不加夜晚的人物補光（室內一直開著燈）；觀景台先畫窗外的城市（用外面的曝光） */
   render(camera) {
     const renderer = this.renderer;
+    const sky = Boolean(this.room?.sky) && this.canSky;
+    if (sky) this._renderView(camera);
     const exposure = renderer.toneMappingExposure;
+    const autoClear = renderer.autoClear;
     _fill.copy(nightFill.value);
     renderer.toneMappingExposure = EXPOSURE;
     nightFill.value.setRGB(0, 0, 0);
+    if (sky) {
+      renderer.autoClear = false; // 留著窗外的城市，只清掉深度
+      renderer.clearDepth();
+    }
     renderer.render(this.scene, camera);
+    renderer.autoClear = autoClear;
     renderer.toneMappingExposure = exposure;
     nightFill.value.copy(_fill);
+  }
+
+  /**
+   * 觀景台的窗外：用一台跟著房間鏡頭轉的鏡頭，從 101 的觀景台高度畫外面的城市（和平常外面用同一套材質，不用另外編譯）。
+   * 房間裡往哪邊看，窗外就是真實世界的那個方向；房間的 (0, 0) 在塔的正中央。
+   */
+  _renderView(camera) {
+    const renderer = this.renderer;
+    const outdoor = this.outdoor;
+    const view = this.skyView;
+    const eye = (this._eye ??= new PerspectiveCamera());
+    eye.copy(camera, false);
+    _turn.setFromAxisAngle(_up, this._yaw);
+    camera.getWorldPosition(eye.position);
+    eye.position.y -= EYE_HEIGHT;
+    eye.position.applyQuaternion(_turn);
+    eye.position.x += view.x;
+    eye.position.y += view.y;
+    eye.position.z += view.z;
+    eye.quaternion.copy(camera.getWorldQuaternion(_eyeQuaternion)).premultiply(_turn);
+    eye.updateMatrixWorld(true);
+    // 鏡頭在塔身裡面：先把塔身藏起來；星星和月亮平常跟著玩家的鏡頭，先搬到這台鏡頭這裡
+    const objects = (this._viewObjects ??= {
+      hide: (view.hide ?? []).map((name) => outdoor.getObjectByName(name)).filter(Boolean),
+      stars: outdoor.getObjectByName('Stars') ?? null,
+      moon: outdoor.getObjectByName('Moon') ?? null,
+    });
+    const hidden = objects.hide.filter((object) => object.visible);
+    for (const object of hidden) object.visible = false;
+    const { stars, moon } = objects;
+    if (stars) {
+      _shift.copy(eye.position).sub(stars.position);
+      stars.position.add(_shift);
+      moon?.position.add(_shift);
+    }
+    const shadows = renderer.shadowMap.autoUpdate;
+    renderer.shadowMap.autoUpdate = false; // 外面的東西沒在動（在室內時車流暫停），用現在的影子就好
+    try {
+      renderer.render(outdoor, eye);
+    } finally {
+      renderer.shadowMap.autoUpdate = shadows;
+      if (stars) {
+        stars.position.sub(_shift);
+        moon?.position.sub(_shift);
+      }
+      for (const object of hidden) object.visible = true;
+    }
   }
 
   /** 室內的環境反射（白色房間的光），第一次進門時產生一次 */

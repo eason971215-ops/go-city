@@ -42,6 +42,8 @@ export class Minimap {
     this.range = FOOT_RANGE;
     this.markers = []; // { x, z, color, label }
     this.home = null; // 玩家的家 { x, z, color, label }（和 markers 分開，任務和超跑換掉 markers 時家還在）
+    this.p1 = null; // [P1 超跑] V8 油電超跑停在哪裡（P1Car.js；和 markers 分開）
+    this.owned = []; // [消費] 買的車 { x, z, color, label }（Garage.js；和 markers 分開，理由同上）
     this.route = null; // [[x, z], ...]
     this.navRoute = null; // [地圖導航] 導航路線 [[x, z], ...]（Navigation.js 設定）
     this.navTarget = null; // [地圖導航] 導航目的地 { x, z }
@@ -149,6 +151,8 @@ export class Minimap {
       this._marker(radius + sx, radius + sy, marker, outside, size / 176);
     };
     if (this.home) place(this.home);
+    for (const marker of this.owned) place(marker); // [消費] 買的車
+    if (this.p1) place(this.p1); // [P1 超跑]
     for (const marker of this.markers) place(marker);
     // [地圖導航] 導航目的地：藍色圓點、白框（超出範圍就貼在圓圈邊緣）
     if (this.navTarget) {

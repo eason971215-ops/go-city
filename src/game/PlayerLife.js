@@ -5,6 +5,8 @@ const REGEN_DELAY = 8; // 多久沒受傷之後開始慢慢回血（秒）
 const REGEN_RATE = 1.5; // 每秒回幾點
 const REGEN_CAP = 60; // 自己慢慢回血最多回到這裡（要回滿得吃東西、看醫生、休息）
 const WAKE_HEALTH = 30; // 昏倒途中關掉網頁（存檔的生命值是 0），下次打開時的生命值
+export const FITNESS_MAX = 10; // 體能最高幾點（健身房練出來的）
+const FITNESS_REGEN = 2; // 每 1 點體能，自己慢慢回血的上限多幾點（10 點 = 回到 80）
 
 /**
  * 玩家的「生活」：現金、銀行存款、生命值、罰單、家、買的車與衣服。
@@ -49,6 +51,16 @@ export class PlayerLife {
     return this.data.home;
   }
 
+  /** 體能 0～10（健身房） */
+  get fitness() {
+    return Math.min(FITNESS_MAX, Math.max(0, this.data.fitness ?? 0));
+  }
+
+  /** 自己慢慢回血最多回到哪裡：60，體能越好越高 */
+  get regenCap() {
+    return REGEN_CAP + this.fitness * FITNESS_REGEN;
+  }
+
   /** 現金加銀行，總共能花多少 */
   get spendable() {
     return this.data.cash + this.data.bank;
@@ -59,8 +71,9 @@ export class PlayerLife {
     this._hurtCooldown = Math.max(0, this._hurtCooldown - dt);
     this.sinceHurt += dt;
     const health = this.data.health;
-    if (this.wasted || health <= 0 || health >= REGEN_CAP || this.sinceHurt < REGEN_DELAY) return;
-    this.data.health = Math.min(REGEN_CAP, health + REGEN_RATE * dt);
+    const cap = this.regenCap;
+    if (this.wasted || health <= 0 || health >= cap || this.sinceHurt < REGEN_DELAY) return;
+    this.data.health = Math.min(cap, health + REGEN_RATE * dt);
     this.hud.setHealth(this.data.health / MAX_HEALTH);
     this.save.markDirty();
   }
@@ -169,6 +182,50 @@ export class PlayerLife {
 
   setHome(id) {
     this.data.home = id;
+    this.save.markDirty();
+  }
+
+  /** 買房子：記住花了多少錢（之後搬家時可以賣掉） */
+  buyHome(id, price) {
+    this.data.home = id;
+    this.data.homePaid = Math.max(0, Math.round(price));
+    this.save.markDirty();
+  }
+
+  /** 健身：體能 +1（最多 10）；回傳有沒有變好 */
+  train() {
+    if (this.fitness >= FITNESS_MAX) return false;
+    this.data.fitness = this.fitness + 1;
+    this.save.markDirty();
+    return true;
+  }
+
+  /** 健身房的次數卡：買了加次數，用一次減一次 */
+  get gymPasses() {
+    return Math.max(0, this.data.gymPasses ?? 0);
+  }
+
+  addGymPasses(count) {
+    this.data.gymPasses = this.gymPasses + count;
+    this.save.markDirty();
+  }
+
+  useGymPass() {
+    if (this.gymPasses <= 0) return false;
+    this.data.gymPasses = this.gymPasses - 1;
+    this.save.markDirty();
+    return true;
+  }
+
+  /** 髮型與髮色 { style, color }（Outfits.js） */
+  setHair(hair) {
+    this.data.hair = hair;
+    this.save.markDirty();
+  }
+
+  /** 配件（鞋子＋包包，Outfits.js 的 GEAR id；null = 拿下來） */
+  setGear(id) {
+    this.data.gear = id;
     this.save.markDirty();
   }
 

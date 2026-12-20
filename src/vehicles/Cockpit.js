@@ -703,7 +703,7 @@ export class Cockpit {
     if (!kit) {
       const kind = car.model.cabin.kind;
       if (kind === 'scooter') kit = this._buildScooterKit(car);
-      else if (kind === 'svj') kit = this._buildSvjKit(car);
+      else if (kind === 'svj' || kind === 'p1') kit = this._buildSvjKit(car); // [P1 超跑] 油電超跑的車內也都在自己的模型裡
       else kit = this._buildCabinKit(car);
       this._kits.set(car.type, kit);
     }

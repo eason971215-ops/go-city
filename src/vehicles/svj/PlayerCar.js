@@ -36,7 +36,7 @@ const HELP =
 export class PlayerCar {
   constructor(game) {
     this.game = game;
-    this.car = game.vehicles.cars.find((car) => car.custom) ?? null;
+    this.car = game.vehicles.cars.find((car) => car.spec.custom === 'svj') ?? null; // [P1 超跑] 只找 V12 超跑（V8 油電超跑由 P1Car 管）
     this.model = this.car ? this.car.custom : null;
     this.engine = new V12Engine(game.audio);
     this.active = false; // 玩家正在開這台車

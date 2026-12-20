@@ -280,3 +280,5 @@ export function createWheel(geometry, materials, { x, y, z, left }) {
 }
 
 export { dot, cross, normalize };
+// [P1 超跑] 車床曲面、圓環、實心塊這幾個小工具也給 V8 油電超跑的車輪用（src/vehicles/p1/wheels.js）
+export { lathe, annulus, prism, polar };

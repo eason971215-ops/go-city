@@ -50,6 +50,8 @@ const NOT_ENTERABLE = new Set(['garage', 'garages', 'shed', 'roof', 'carport', '
 
 /** 這棟建築的用途：有商家資料就用，沒有就依建築種類推測；不能進去回傳 null */
 export function buildingUse(b) {
+  // 運動中心、體育館是健身房（地圖資料裡信義運動中心因為裡面有超商被標成超商，體育館沒有標用途）
+  if (/運動中心$|^體育館$/.test(b.name ?? '')) return 'gym';
   if (b.use) return b.use;
   const kind = b.kind;
   if (NOT_ENTERABLE.has(kind)) return null;
@@ -120,7 +122,7 @@ const NAMES = {
 };
 
 /** 台北 101 等真實地標 */
-const LANDMARKS = [['台北101', '台北101購物中心']];
+const LANDMARKS = [['台北101', '台北101購物中心'], ['信義運動中心', '信義運動中心']]; // 地標、公共設施用真實名稱
 
 function pick(rand, list) {
   return list[Math.floor(rand() * list.length)];
