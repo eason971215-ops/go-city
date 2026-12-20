@@ -21,6 +21,10 @@ const ROUTE_INTERVAL = 0.4; // GPS 路線多久重算一次
  * - 送貨（$）：在時間內把包裹送到藍色標記；越早送到獎金越多
  * - 街頭競速（★，要開車）：在時間內依序開過 6 個紅色檢查點
  * 賺到的錢交給 earn(獎金)（PlayerLife 會存檔，下次打開遊戲還在）。
+ *
+ * [打工] 真實地圖（信義區）用的是子類別 OsmMissions：它換掉找地點（_spotNear、_spotAwayFrom、_deliveryTarget、
+ * _raceCourse）、規劃路線（_plan）、放標記（_setMarkers）和算競速距離（_courseDistance）的方法。
+ * 地點可以有高度 y、檢查點可以有自己的半徑 radius；setBlocked(true) 時收起光柱、不開始任務（做打工的時候）。
  */
 export class MissionSystem {
   constructor({ scene, layout, hud, minimap, seed, sound = () => {}, earn = () => {} }) {
@@ -39,6 +43,9 @@ export class MissionSystem {
     this._beacons = [];
     this.targetBeacon = new Beacon(scene, TARGET_COLOR);
     this.nextBeacon = new Beacon(scene, CHECKPOINT_COLOR);
+    // [打工] 時間限制：送貨 = 路線長 ÷ deliverySpeed + deliveryExtra 秒；競速 = 路線長 ÷ raceSpeed + raceExtra 秒
+    this.pace = { deliverySpeed: 9.5, deliveryExtra: 30, raceSpeed: 13, raceExtra: 15 };
+    this.blocked = false; // [打工] 做打工的時候：光柱收起來、不會開始任務
   }
 
   /** 遊戲開始時放好任務標記：第一個送貨任務就在出生點附近 */
@@ -56,7 +63,7 @@ export class MissionSystem {
     if (!running) return;
     this._cooldown = Math.max(0, this._cooldown - dt);
     if (this.active) this._updateActive(dt, player);
-    else if (this._cooldown <= 0) this._checkJobs(player);
+    else if (this._cooldown <= 0 && !this.blocked) this._checkJobs(player);
   }
 
   // ---------- 開始任務 ----------
@@ -72,18 +79,27 @@ export class MissionSystem {
       if (player.driving && Math.abs(player.speed) > STOP_SPEED * 1.5) return; // 開太快只是路過
       this._removeJob(job);
       this._showJobs(false); // 任務進行中先把其他任務標記藏起來
-      if (job.type === 'delivery') this._startDelivery(job, player);
-      else this._startRace(job, player);
+      const started = job.type === 'delivery' ? this._startDelivery(job, player) : this._startRace(job, player);
+      if (started === false) {
+        // [打工] 找不到目的地或路線（真實地圖偶爾會）：任務放回原處
+        this._addJob(job.type, job);
+        this._showJobs(true);
+        this._refreshMarkers();
+        this._notice('這個任務現在找不到路線，換一個試試', 2600);
+        this._cooldown = 3;
+      }
       return;
     }
   }
 
   _startDelivery(job, player) {
     const target = this._deliveryTarget(job.x, job.z);
-    const distance = routeLength(planRoute(this.layout, job.x, job.z, target.x, target.z));
-    const time = Math.round(distance / 9.5 + 30);
+    const path = target ? this._plan(job.x, job.z, target.x, target.z, player) : null; // [打工] _plan、找不到就不開始
+    if (!path) return false;
+    const distance = routeLength(path);
+    const time = Math.round(distance / this.pace.deliverySpeed + this.pace.deliveryExtra);
     this.active = { type: 'delivery', target, time, total: time, distance, reward: 120 + Math.round(distance * 0.45) };
-    this.targetBeacon.show(target.x, 0, target.z, TARGET_COLOR);
+    this.targetBeacon.show(target.x, target.y ?? 0, target.z, TARGET_COLOR);
     this._notice(`送貨任務開始！把包裹在 ${formatTime(time)} 內送到藍色標記`, 3200);
     this.sound('start');
     this._refresh(player);
@@ -91,15 +107,9 @@ export class MissionSystem {
 
   _startRace(job, player) {
     const checkpoints = this._raceCourse(job.x, job.z);
-    let distance = 0;
-    let lastX = player.x;
-    let lastZ = player.z;
-    for (const c of checkpoints) {
-      distance += Math.abs(c.x - lastX) + Math.abs(c.z - lastZ);
-      lastX = c.x;
-      lastZ = c.z;
-    }
-    const time = Math.round(distance / 13 + 15);
+    if (!checkpoints) return false; // [打工] 真實地圖找不到路線
+    const distance = this._courseDistance(player, checkpoints);
+    const time = Math.round(distance / this.pace.raceSpeed + this.pace.raceExtra);
     this.active = { type: 'race', checkpoints, index: 0, time, total: time, distance, offFoot: 0, reward: 250 + Math.round(distance * 0.3) };
     this._notice(`街頭競速開始！${formatTime(time)} 內依序開過 ${checkpoints.length} 個紅色檢查點`, 3200);
     this.sound('start');
@@ -120,7 +130,7 @@ export class MissionSystem {
     if (mission.type === 'delivery') {
       const { target } = mission;
       const distance = Math.hypot(player.x - target.x, player.z - target.z);
-      if (distance <= JOB_RADIUS) {
+      if (distance <= (target.radius ?? JOB_RADIUS)) {
         if (!player.driving || Math.abs(player.speed) <= STOP_SPEED) {
           const bonus = Math.round(mission.time * 3);
           this._finish(true, `送達！獲得 $${mission.reward}（提早 ${Math.floor(mission.time)} 秒，加 $${bonus}）`, mission.reward + bonus);
@@ -136,7 +146,7 @@ export class MissionSystem {
         return;
       }
       const checkpoint = mission.checkpoints[mission.index];
-      if (Math.hypot(player.x - checkpoint.x, player.z - checkpoint.z) <= CHECKPOINT_RADIUS) {
+      if (Math.hypot(player.x - checkpoint.x, player.z - checkpoint.z) <= (checkpoint.radius ?? CHECKPOINT_RADIUS)) {
         mission.index++;
         if (mission.index >= mission.checkpoints.length) {
           const bonus = Math.round(mission.time * 8);
@@ -181,9 +191,9 @@ export class MissionSystem {
   _showCheckpoint() {
     const { checkpoints, index } = this.active;
     const current = checkpoints[index];
-    this.nextBeacon.show(current.x, 0, current.z, CHECKPOINT_COLOR);
+    this.nextBeacon.show(current.x, current.y ?? 0, current.z, CHECKPOINT_COLOR);
     const after = checkpoints[index + 1];
-    if (after) this.targetBeacon.show(after.x, 0, after.z, '#7a2d2d');
+    if (after) this.targetBeacon.show(after.x, after.y ?? 0, after.z, '#7a2d2d');
     else this.targetBeacon.hide();
   }
 
@@ -192,14 +202,16 @@ export class MissionSystem {
     const mission = this.active;
     if (!mission) return;
     const goal = mission.type === 'delivery' ? mission.target : mission.checkpoints[mission.index];
-    this.minimap.route = planRoute(this.layout, player.x, player.z, goal.x, goal.z);
-    mission.remaining = routeLength(this.minimap.route);
+    this.minimap.route = this._plan(player.x, player.z, goal.x, goal.z, player);
+    mission.remaining = this.minimap.route ? routeLength(this.minimap.route) : Math.hypot(goal.x - player.x, goal.z - player.z);
     if (mission.type === 'delivery') {
-      this.minimap.markers = [{ x: goal.x, z: goal.z, color: TARGET_COLOR, label: '▼' }];
+      this._setMarkers([{ x: goal.x, z: goal.z, color: TARGET_COLOR, label: '▼' }]);
     } else {
-      this.minimap.markers = mission.checkpoints
-        .slice(mission.index, mission.index + 2)
-        .map((c, k) => ({ x: c.x, z: c.z, color: k === 0 ? CHECKPOINT_COLOR : '#8a3a3a', label: String(mission.index + k + 1) }));
+      this._setMarkers(
+        mission.checkpoints
+          .slice(mission.index, mission.index + 2)
+          .map((c, k) => ({ x: c.x, z: c.z, color: k === 0 ? CHECKPOINT_COLOR : '#8a3a3a', label: String(mission.index + k + 1) })),
+      );
     }
     this._updatePanel(player);
   }
@@ -224,7 +236,46 @@ export class MissionSystem {
 
   _refreshMarkers() {
     if (this.active) return;
-    this.minimap.markers = this.jobs.map((job) => ({ x: job.x, z: job.z, color: JOBS[job.type].color, label: JOBS[job.type].label }));
+    this._setMarkers(this.blocked ? [] : this.jobs.map((job) => ({ x: job.x, z: job.z, color: JOBS[job.type].color, label: JOBS[job.type].label })));
+  }
+
+  // ---------- [打工] 子類別（OsmMissions）會換掉的方法 ----------
+
+  /** 從 (fx, fz) 到 (tx, tz) 的路線 [[x, z], ...]；找不到回傳 null */
+  _plan(fx, fz, tx, tz) {
+    return planRoute(this.layout, fx, fz, tx, tz);
+  }
+
+  /** 小地圖上的任務標記 */
+  _setMarkers(list) {
+    this.minimap.markers = list;
+  }
+
+  /** 競速路線的長度（棋盤城市：一段一段直走） */
+  _courseDistance(player, checkpoints) {
+    let distance = 0;
+    let lastX = player.x;
+    let lastZ = player.z;
+    for (const c of checkpoints) {
+      distance += Math.abs(c.x - lastX) + Math.abs(c.z - lastZ);
+      lastX = c.x;
+      lastZ = c.z;
+    }
+    return distance;
+  }
+
+  /** [打工] 做打工的時候（JobSystem）：收起光柱和標記、不會開始任務 */
+  setBlocked(value) {
+    if (value === this.blocked) return;
+    this.blocked = value;
+    if (this.active) return;
+    this._showJobs(!value);
+    this._refreshMarkers();
+  }
+
+  /** [打工] 放棄進行中的任務（打工選單） */
+  abandon() {
+    if (this.active) this._finish(false, '放棄任務了');
   }
 
   _notice(message, duration) {
@@ -237,13 +288,14 @@ export class MissionSystem {
     // 重複使用沒在用的標記（不用每次都新建）
     const beacon = this._beacons.find((b) => !this.jobs.some((j) => j.beacon === b)) ?? new Beacon(this.scene, JOBS[type].color);
     if (!this._beacons.includes(beacon)) this._beacons.push(beacon);
-    beacon.show(spot.x, 0, spot.z, JOBS[type].color);
-    this.jobs.push({ type, x: spot.x, z: spot.z, beacon });
+    beacon.show(spot.x, spot.y ?? 0, spot.z, JOBS[type].color);
+    if (this.blocked) beacon.hide(); // [打工]
+    this.jobs.push({ type, x: spot.x, z: spot.z, y: spot.y ?? 0, beacon });
   }
 
   _showJobs(visible) {
     for (const job of this.jobs) {
-      if (visible) job.beacon.show(job.x, 0, job.z, JOBS[job.type].color);
+      if (visible && !this.blocked) job.beacon.show(job.x, job.y ?? 0, job.z, JOBS[job.type].color);
       else job.beacon.hide();
     }
   }
@@ -251,7 +303,7 @@ export class MissionSystem {
   _removeJob(job) {
     job.beacon.hide();
     this.jobs.splice(this.jobs.indexOf(job), 1);
-    this.minimap.markers = [];
+    this._setMarkers([]);
   }
 
   /** 路邊的一個點（在馬路上、靠近路緣，車子和行人都到得了） */

@@ -61,6 +61,11 @@ export class Navigation {
     return this.target !== null;
   }
 
+  /** [打工] 路線規劃（GraphRouter 或 GridRouter）：打工找路邊、算路線長度用 */
+  get router() {
+    return this._router;
+  }
+
   /** 預覽：從現在的位置到 (x, z) 的路線 { path, length }；找不到回傳 null（不會開始導航） */
   preview(x, z) {
     const path = this._planFromPlayer(x, z);
@@ -75,6 +80,7 @@ export class Navigation {
   /**
    * 開始導航到 target：{ x, z, name, key?, color?, icon?, follow? }
    * follow()（選用）回傳目的地目前的位置（例如自己的車），會跟著更新。
+   * [打工] job: true：打工的目的地，到了也不會自己結束（由打工決定）；quiet: true：開始時不顯示提示、不響提示音。
    * 找不到路線時回傳 false。
    */
   setTarget(target) {
@@ -90,6 +96,7 @@ export class Navigation {
     this._off = 0;
     this._sinceReplan = 0;
     this._refresh(this.game._worldPosition());
+    if (target.quiet) return true; // [打工] 打工自己會說要去哪裡
     this.game.hud.showToast(`導航：${target.name}（${formatDistance(this.remaining)}）`, 2400);
     this.game.audio?.chime('start');
     return true;
@@ -132,7 +139,7 @@ export class Navigation {
     }
 
     // 到了
-    if (Math.hypot(target.x - p.x, target.z - p.z) < (driving ? ARRIVE_DRIVE : ARRIVE_FOOT)) {
+    if (!target.job && Math.hypot(target.x - p.x, target.z - p.z) < (driving ? ARRIVE_DRIVE : ARRIVE_FOOT)) { // [打工] 打工的目的地由打工自己結束
       this.clear(`已抵達：${target.name}`);
       game.audio?.chime('success');
       return;

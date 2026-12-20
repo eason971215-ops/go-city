@@ -71,7 +71,10 @@ export class Beacon {
   }
 
   show(x, y, z, color) {
-    if (color) this.color.set(color);
+    if (color) {
+      this.color.set(color);
+      this.ringMaterial.color.set(color); // [打工] 地上的光圈也換顏色（材質建立時複製了一份顏色，不會跟著光柱變）
+    }
     this.group.position.set(x, y, z);
     this.group.visible = true;
   }

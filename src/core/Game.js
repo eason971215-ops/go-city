@@ -33,6 +33,7 @@ import { planOsmParking } from '../world/xinyi/OsmParking.js';
 import { drawXinyiMinimap } from '../world/xinyi/OsmMinimap.js';
 import { CURB, ROAD_SURFACE_Y } from '../world/xinyi/OsmRoads.js';
 import { MissionSystem } from '../missions/MissionSystem.js';
+import { JobSystem } from '../jobs/JobSystem.js'; // [打工] 信義區的打工（J）：計程車、外送、快遞、公車，和沿真實道路的送貨／競速任務
 import { AudioSystem } from '../audio/AudioSystem.js';
 import { FirstPersonRig } from '../camera/FirstPersonRig.js';
 import { ThirdPersonRig } from '../camera/ThirdPersonRig.js';
@@ -395,7 +396,9 @@ export class Game {
     await step(0.86, '畫小地圖、安排任務…');
     this.minimap = new Minimap({ canvas: hud.el.minimap, layout: world.layout, cityMap: xinyi ? drawXinyiMinimap(world.map, world.graph) : null });
     if (this._home) this.minimap.home = { x: this._home.ax, z: this._home.az, color: '#ffb02e', label: '家' };
-    this.missions = xinyi ? { update() {}, populate() {} } : new MissionSystem({
+    this.jobs = xinyi ? new JobSystem(this) : null; // [打工] 信義區：打工（J）＋沿真實道路的送貨、街頭競速任務
+    hud.setJobsAvailable(Boolean(this.jobs)); // [打工] 有打工的地圖才顯示 J 鍵說明
+    this.missions = this.jobs ?? new MissionSystem({ // [打工] 信義區的任務由 JobSystem 管
       scene: this.scene,
       layout: world.layout,
       hud,
@@ -407,7 +410,7 @@ export class Game {
         this.life.addStat('jobs');
       },
     });
-    this.missions.populate(spawn);
+    this.missions.populate(this.jobs ? start : spawn); // [打工] 信義區：任務光柱放在家門口附近
     // [地圖導航] 全螢幕地圖（M）與導航；地圖關掉後繼續遊戲
     this.navigation = new Navigation(this);
     this.bigMap = new BigMap(this);
@@ -551,6 +554,7 @@ export class Game {
         }
         if (input.wasPressed('KeyY')) this._toggleLiveSync(); // [即時天氣] Y：時間和天氣跟著台北現在（開／關）
         if (input.wasPressed('KeyM')) this._openMap(); // [地圖導航] M：全螢幕地圖
+        if (input.wasPressed('KeyJ')) this._onJobKey(); // [打工] J：打工選單
         if (input.wasPressed('KeyN')) {
           // [地圖導航] 聲音開關改用 N（M 給地圖用）
           const muted = this.audio.toggleMute();
@@ -718,8 +722,8 @@ export class Game {
     this.vehicleRig.look(mouse.x, mouse.y);
 
     const controls = car.controls;
-    if (this._wasted) {
-      // 昏倒了：放開油門、車子自己煞停
+    if (this._wasted || this.menu.isOpen) {
+      // 昏倒了（[打工] 或開著選單，例如 J 打工選單）：放開油門、車子自己煞停
       Object.assign(controls, { throttle: 0, brake: 0, steer: 0, handbrake: false, autoBrake: true });
     } else {
       controls.throttle = down('KeyW') || down('ArrowUp') ? 1 : 0;
@@ -751,7 +755,7 @@ export class Game {
       if (!car) return;
       if (car.ai) {
         this.traffic.release(car);
-        this.hud.showToast('原本的司機嚇得下車跑走了', 2200);
+        this.hud.showToast(this.jobs?.takeoverText(car) ?? '原本的司機嚇得下車跑走了', 2200); // [打工] 打工時是和司機換班
       }
       this._enterVehicle(car);
       return;
@@ -1339,6 +1343,12 @@ export class Game {
   }
 
   // ---------- 任務與小地圖 ----------
+
+  /** [打工] J：打工選單（信義區）；棋盤城市沒有打工，只有任務光柱 */
+  _onJobKey() {
+    if (this.jobs) this.jobs.openMenu();
+    else this.hud.showToast('打工只有信義區（真實地圖）才有；這裡可以走進 $、★ 光柱接任務', 2800);
+  }
 
   _updateMissions(dt) {
     const driving = this.mode === 'driving';

@@ -568,6 +568,11 @@ export class BigMap {
       const info = markerInfo(marker.label ?? '');
       list.push({ kind: 'mission', key: `mission:${info.name}:${Math.round(marker.x)}:${Math.round(marker.z)}`, x: marker.x, z: marker.z, color: marker.color, ...info });
     }
+    // [打工] 打工、任務的標記（JobSystem.js 放在 minimap.jobs）
+    for (const marker of minimap.jobs ?? []) {
+      const info = marker.name ? { name: marker.name, type: '打工', icon: marker.label } : markerInfo(marker.label ?? '');
+      list.push({ kind: 'mission', key: marker.key ?? `job:${info.name}:${Math.round(marker.x)}:${Math.round(marker.z)}`, x: marker.x, z: marker.z, color: marker.color, ...info });
+    }
     const picked = this._popup?.item;
     if (picked?.kind === 'point') list.push(picked);
     return list;

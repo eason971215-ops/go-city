@@ -61,6 +61,7 @@
           <span><kbd>T</kbd> 快轉時間</span>
           <span><kbd>R</kbd> 天氣</span>
           <span><kbd>M</kbd> 地圖</span>
+          <span id="hint-job" hidden><kbd>J</kbd> 打工</span><!-- [打工] -->
           <span><kbd>Esc</kbd> 暫停</span>
         </div>
 
@@ -76,6 +77,7 @@
           <span><kbd>T</kbd> 快轉時間</span>
           <span><kbd>R</kbd> 天氣</span>
           <span><kbd>M</kbd> 地圖</span>
+          <span id="hint-job-drive" hidden><kbd>J</kbd> 打工</span><!-- [打工] -->
           <span><kbd>Esc</kbd> 暫停</span>
         </div>
       </div>
@@ -125,7 +127,7 @@
             <li><span><b>畫面其他地方</b>滑動：轉動視角</span></li>
             <li><span><b>右下角</b>按鈕：跳、上車／下車、進門、手煞車、喇叭、發動引擎</span></li>
             <li><span><b>畫面下方的提示</b>（例如「E 回家」）可以直接點</span></li>
-            <li><span><b>右上角</b>按鈕：地圖（可以導航）、視角、快轉時間、天氣、聲音、同步（台北現在的時間和天氣）、暫停</span></li>
+            <li><span><b>右上角</b>按鈕：地圖（可以導航）、視角、快轉時間、天氣、聲音、同步（台北現在的時間和天氣）、打工（信義區）、暫停</span></li>
           </ul>
           <ul class="controls">
             <li><span class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span>移動／開車</li>
@@ -141,7 +143,8 @@
             <li><span class="keys"><kbd>H</kbd></span>開車時按喇叭</li>
             <li><span class="keys"><kbd>M</kbd></span>打開全螢幕地圖：點地圖上的標誌（醫院、銀行、超商、家、自己的車…）可以導航到那裡</li>
             <li><span class="keys"><kbd>N</kbd></span>聲音開／關</li>
-            <li class="only-grid"><span class="keys"><kbd>$</kbd><kbd>★</kbd></span>走進或開進光柱接任務（送貨、街頭競速），小地圖會帶路</li><!-- [預設地圖] 光柱任務只有棋盤城市有，信義區不顯示這一行 -->
+            <li id="controls-job" hidden><span class="keys"><kbd>J</kbd></span>打工選單：計程車司機、外送員、快遞員、公車司機，做完就拿現金（開車時要先停下來才能看）</li><!-- [打工] 信義區才顯示 -->
+            <li><span class="keys"><kbd>$</kbd><kbd>★</kbd></span>走進或開進光柱接任務（送貨、街頭競速），小地圖會帶路</li><!-- [打工] 信義區也有了（沿著真實道路） -->
             <li><span class="keys"><kbd>Esc</kbd></span>暫停並放開滑鼠</li>
           </ul>
         </div>

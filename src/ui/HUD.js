@@ -48,6 +48,9 @@ export class HUD {
       wastedText: byId('wasted-text'),
       hintDoor: byId('hint-door'),
       controlsDoor: byId('controls-door'),
+      hintJob: byId('hint-job'), // [打工]
+      hintJobDrive: byId('hint-job-drive'), // [打工]
+      controlsJob: byId('controls-job'), // [打工]
     };
     this._missionKey = '';
     this.showFps = true; // [設定] 右上角顯示 FPS 和畫質
@@ -249,6 +252,11 @@ export class HUD {
   setDoorsAvailable(available) {
     this.el.hintDoor.hidden = !available;
     this.el.controlsDoor.hidden = !available;
+  }
+
+  /** [打工] 有打工的地圖（信義區）才顯示 J 鍵說明 */
+  setJobsAvailable(available) {
+    for (const el of [this.el.hintJob, this.el.hintJobDrive, this.el.controlsJob]) if (el) el.hidden = !available;
   }
 
   showError(message) {

@@ -26,7 +26,8 @@ const TOUCH_QUALITY = 2; // 手機、平板從「低」畫質開始（很順的�
 /**
  * 按鈕：key 是對應的鍵盤按鍵（event.code）；hold 表示按住才有效；
  * mode 'foot'／'drive' 只在走路／開車時顯示；slot 是右下角的位置；
- * when：'F'／'E' 表示畫面下方的提示有這個鍵時才出現，'svj' 表示開 V12 超跑時才出現。
+ * when：'F'／'E' 表示畫面下方的提示有這個鍵時才出現，'svj' 表示開 V12 超跑時才出現，
+ *   'jobs' 表示有打工的地圖（信義區）才出現（[打工]）。
  */
 const BUTTONS = [
   { id: 'jump', key: 'Space', label: '跳', mode: 'foot', slot: 'big', hold: true },
@@ -42,6 +43,7 @@ const BUTTONS = [
   { id: 'weather', key: 'KeyR', label: '天氣', bar: true },
   { id: 'sound', key: 'KeyN', label: '聲音', bar: true },
   { id: 'sync', key: 'KeyY', label: '同步', bar: true }, // [即時天氣] 台北現在的時間和天氣
+  { id: 'job', key: 'KeyJ', label: '打工', bar: true, when: 'jobs' }, // [打工] 信義區的打工選單
   { id: 'pause', label: '暫停', bar: true, action: 'pause' },
 ];
 
@@ -137,7 +139,7 @@ export class TouchControls {
     const car = driving ? game.vehicle : null;
     for (const { def, el } of this._buttons) {
       let show = !def.mode || def.mode === (driving ? 'drive' : 'foot');
-      if (show && def.when) show = def.when === 'svj' ? Boolean(car?.custom) : this._promptKeys.has(def.when);
+      if (show && def.when) show = def.when === 'jobs' ? Boolean(game.jobs) : def.when === 'svj' ? Boolean(car?.custom) : this._promptKeys.has(def.when); // [打工] 'jobs'
       if (this._shown.get(el) !== show) {
         this._shown.set(el, show);
         el.hidden = !show;

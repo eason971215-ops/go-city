@@ -44,6 +44,7 @@ export class Minimap {
     this.home = null; // 玩家的家 { x, z, color, label }（和 markers 分開，任務和超跑換掉 markers 時家還在）
     this.p1 = null; // [P1 超跑] V8 油電超跑停在哪裡（P1Car.js；和 markers 分開）
     this.owned = []; // [消費] 買的車 { x, z, color, label }（Garage.js；和 markers 分開，理由同上）
+    this.jobs = []; // [打工] 打工、任務的標記 { x, z, color, label }（JobSystem.js；和 markers 分開，信義區的超跑每格畫面都會換掉 markers）
     this.route = null; // [[x, z], ...]
     this.navRoute = null; // [地圖導航] 導航路線 [[x, z], ...]（Navigation.js 設定）
     this.navTarget = null; // [地圖導航] 導航目的地 { x, z }
@@ -178,6 +179,7 @@ export class Minimap {
       ctx.fillStyle = '#ffffff';
       ctx.fill();
     }
+    for (const marker of this.jobs) place(marker); // [打工] 畫在導航目的地上面（打工的目的地常常就是導航目的地）
 
     // 玩家箭頭（指向玩家實際面對的方向）
     ctx.save();
