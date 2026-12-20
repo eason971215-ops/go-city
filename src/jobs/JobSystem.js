@@ -265,7 +265,7 @@ export class JobSystem {
       const name = mission.job.type === 'race' ? '★ 街頭競速' : '$ 送貨任務';
       items.push({
         label: '送貨／街頭競速任務',
-        detail: `城市裡的光柱，走進或開進去就開始；最近的是「${name}」，在 ${formatDistance(mission.d)} 外：導航過去`,
+        detail: `城市裡的光柱，走進或開進去就開始；最近的是「${name}」，在 ${formatDistance(mission.d)}外：導航過去`,
         note: '導航',
         action: () => {
           this.navigate({ x: mission.job.x, z: mission.job.z, name: name.slice(2), key: 'job:mission' });
