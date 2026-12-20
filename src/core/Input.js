@@ -6,6 +6,7 @@ const GAME_KEYS = new Set([
   'KeyF', 'KeyV', 'KeyT', 'KeyR', 'KeyH', 'KeyM', 'KeyN', // [地圖導航] M 地圖、N 聲音
   'KeyY', // [即時天氣] Y：台北現在的時間和天氣（同步開／關）
   'KeyJ', // [打工] J：打工選單
+  'KeyK', // [手機] K：GO Phone
 ]);
 
 /** 部分瀏覽器偶爾會回報異常巨大的滑鼠位移，超過這個值就忽略 */

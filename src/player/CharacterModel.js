@@ -1,4 +1,4 @@
-import { BoxGeometry, CapsuleGeometry, CylinderGeometry, Group, Mesh, MeshStandardMaterial, SphereGeometry } from 'three';
+import { BoxGeometry, CapsuleGeometry, CylinderGeometry, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, SphereGeometry } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp, damp, dampAngle, lerp } from '../utils/math.js';
 import { paintedPart as part } from '../utils/paint.js';
@@ -156,6 +156,10 @@ export class CharacterModel {
     this._run = 0; // 0 走路 → 1 奔跑
     this._air = 0; // 0 地上 → 1 空中
     this._sitting = false;
+    // [手機] 拿出手機（Game 每格依照 phone.isOpen 設定 holdingPhone）：右手舉到胸前，手上的手機出現
+    this.holdingPhone = false;
+    this._phoneHold = 0;
+    this._phoneMesh = null; // 第一次拿出手機才建立（店員、客人用不到）
   }
 
   /** 室內的人物：'stand' 站著、'sit' 坐在椅子上 */
@@ -222,6 +226,12 @@ export class CharacterModel {
     this._move = damp(this._move, clamp(speed / 2, 0, 1), 10, dt);
     this._run = damp(this._run, clamp((speed - 4.8) / 4, 0, 1), 6, dt);
     this._air = damp(this._air, player.onGround ? 0 : 1, player.onGround ? 14 : 8, dt);
+    this._phoneHold = damp(this._phoneHold, this.holdingPhone ? 1 : 0, 10, dt); // [手機]
+    if (this.holdingPhone && !this._phoneMesh) {
+      this._phoneMesh = createPhoneMesh();
+      this.rightArm.elbow.add(this._phoneMesh);
+    }
+    if (this._phoneMesh) this._phoneMesh.visible = this._phoneHold > 0.5;
 
     // 速度越快，步伐頻率越高
     const cyclesPerSecond = 0.9 + 0.11 * speed;
@@ -273,13 +283,21 @@ export class CharacterModel {
     elbowL = lerp(elbowL, 0.6, air);
     elbowR = lerp(elbowR, 0.6, air);
     spread = lerp(spread, 0.55, air);
+    // [手機] 看手機：右手拿在胸前（和路人看手機的姿勢一樣）
+    const hold = this._phoneHold * (1 - air);
+    let spreadR = spread;
+    if (hold > 0) {
+      shoulderR = lerp(shoulderR, 0.38, hold);
+      elbowR = lerp(elbowR, 2.05, hold);
+      spreadR = lerp(spread, 0.22, hold);
+    }
 
     this.leftLeg.hip.rotation.x = hipL;
     this.rightLeg.hip.rotation.x = hipR;
     this.leftLeg.knee.rotation.x = kneeL;
     this.rightLeg.knee.rotation.x = kneeR;
     this.leftArm.shoulder.rotation.set(shoulderL, 0, -spread);
-    this.rightArm.shoulder.rotation.set(shoulderR, 0, spread);
+    this.rightArm.shoulder.rotation.set(shoulderR, 0, spreadR); // [手機] spreadR：拿手機時手往內收
     this.leftArm.elbow.rotation.x = elbowL;
     this.rightArm.elbow.rotation.x = elbowR;
 
@@ -303,4 +321,25 @@ export class CharacterModel {
     this.body.position.y = SIT_HIP_HEIGHT + breath * 0.003;
     this.torso.rotation.set(0.04 + breath * 0.01, 0, 0);
   }
+}
+
+/** [手機] 玩家手上的 GO Phone：大螢幕、細邊框、背面三顆鏡頭（和路人的手機同一款，見 PedestrianModel.js） */
+function createPhoneMesh() {
+  const group = new Group();
+  group.name = 'PlayerPhone';
+  const body = new MeshStandardMaterial({ color: '#2a2c31', metalness: 0.6, roughness: 0.35 });
+  const add = (geometry, material, x, y, z) => {
+    const m = new Mesh(geometry, material);
+    m.position.set(x, y, z);
+    group.add(m);
+    return m;
+  };
+  add(new BoxGeometry(0.076, 0.162, 0.008), body, 0, -0.3, -0.052);
+  add(new BoxGeometry(0.071, 0.156, 0.0015), new MeshBasicMaterial({ color: '#8fd3ff' }), 0, -0.3, -0.0565);
+  add(new BoxGeometry(0.036, 0.036, 0.003), new MeshStandardMaterial({ color: '#3c3f46', roughness: 0.4 }), -0.015, -0.36, -0.0465);
+  const lens = new MeshStandardMaterial({ color: '#0d0e11', roughness: 0.15, metalness: 0.3 });
+  for (const [x, y] of [[-0.024, -0.351], [-0.024, -0.369], [-0.006, -0.36]]) {
+    add(new CylinderGeometry(0.0068, 0.0068, 0.004, 10).rotateX(Math.PI / 2), lens, x, y, -0.0445);
+  }
+  return group;
 }

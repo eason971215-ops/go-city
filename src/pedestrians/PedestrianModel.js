@@ -9,6 +9,7 @@ import {
   Euler,
   InstancedMesh,
   Matrix4,
+  MeshBasicMaterial,
   MeshStandardMaterial,
   Object3D,
   Quaternion,
@@ -44,6 +45,8 @@ const MASKS = ['#f4f6f8', '#f4f6f8', '#bcd7ea', '#bcd7ea', '#2a2b2e', '#f2c6cf',
 const CAPS = ['#1f2228', '#2b2f36', '#f4f1ea', '#3a5a8c', '#b8323a', '#59604f', '#c9b48a', '#2f9e6e'];
 const GLASSES = ['#1b1b1d', '#1b1b1d', '#5a3a26', '#a2a8ae'];
 const BAGS = ['#2b2420', '#1f2228', '#6b4a32', '#8a6a48', '#c9b48a', '#2f3e5c', '#7a2e3a'];
+// [手機] 手機螢幕的顏色（亮的桌布、App 畫面；用衣服顏色決定，不多用亂數，其他人的外表才不會變）
+const SCREENS = ['#8fd3ff', '#ffb7d5', '#b9f5c8', '#ffe28a', '#c9b8ff', '#ffd0a1', '#9ff0ec'];
 const SHOPPING = ['#f4f1ea', '#c8a477', '#1f2228', '#b8323a', '#2f4f6f', '#d94f70', '#e9e2d0'];
 // 髮型：短髮、長髮、丸子頭、馬尾、平頭（[值, 權重]）
 const HAIR_STYLES = [['short', 40], ['long', 22], ['bun', 8], ['pony', 12], ['buzz', 18]];
@@ -84,6 +87,7 @@ export function randomLook(rand, temperature = 22) {
     bag: rand.chance(0.22) ? rand.pick(BAGS) : null, // 斜背包（背在左後方）
     shopping: !phone && rand.chance(0.15) ? rand.pick(SHOPPING) : null, // 右手提購物袋（看手機的人不提）
     phone,
+    screen: phone ? SCREENS[SHIRTS.indexOf(shirt) % SCREENS.length] : null, // [手機] 螢幕的顏色
     height: rand.range(0.92, 1.08),
     width: rand.range(0.94, 1.1),
     umbrella: rand.chance(0.6) ? rand.pick(UMBRELLAS) : null, // 有帶傘的人下雨時會撐傘，沒帶的會趕路
@@ -230,10 +234,15 @@ function createGeometries() {
       part(new BoxGeometry(0.115, 0.022, 0.265), SOLE, 0, -0.4475, -0.045),
     ]),
     // [人物細節] 手機（拿在右手，螢幕朝自己的臉）
+    // [手機] 和玩家的 GO Phone 同一款：大螢幕、細邊框（螢幕是另一個零件 phoneScreen，會發亮），背面三顆鏡頭
     phone: mergeGeometries([
-      part(new BoxGeometry(0.07, 0.142, 0.011), '#1d1e22', 0, -0.3, -0.052),
-      part(new BoxGeometry(0.062, 0.128, 0.003), '#34465a', 0, -0.3, -0.0585),
+      part(new BoxGeometry(0.076, 0.162, 0.008), '#2a2c31', 0, -0.3, -0.052),
+      part(new BoxGeometry(0.036, 0.036, 0.003), '#3c3f46', -0.015, -0.36, -0.0465), // 鏡頭模組（背面）
+      ...[[-0.024, -0.351], [-0.024, -0.369], [-0.006, -0.36]].map(([x, y]) =>
+        part(new CylinderGeometry(0.0068, 0.0068, 0.004, 8).rotateX(Math.PI / 2), '#0d0e11', x, y, -0.0445),
+      ),
     ]),
+    phoneScreen: part(new BoxGeometry(0.071, 0.156, 0.0015), WHITE, 0, -0.3, -0.0565), // [手機] 螢幕（細邊框）
     // [人物細節] 購物袋：提把＋袋子（掛在右手下面，一直保持直立）
     shopping: mergeGeometries([
       part(new BoxGeometry(0.006, 0.07, 0.006), WHITE, 0, -0.035, -0.05),
@@ -272,14 +281,15 @@ const PARTS = [
   ['shin', 2, 'legs'],
   ['shoe', 2, 'shoes'],
   ['phone', 1, 'device'],
+  ['phoneScreen', 1, 'screen'], // [手機]
   ['shopping', 1, 'shopping'],
   ['umbrellaShaft', 1, 'shaft'],
   ['umbrellaCanopy', 1, 'umbrella'],
 ];
 // 沒有這樣東西的人：顏色用預設值（反正不會畫出來）
-const DEFAULT_COLORS = { shaft: SHAFT, umbrella: SHAFT, jacket: WHITE, mask: WHITE, cap: WHITE, glasses: WHITE, bag: WHITE, shopping: WHITE, device: WHITE, arm: WHITE };
+const DEFAULT_COLORS = { shaft: SHAFT, umbrella: SHAFT, jacket: WHITE, mask: WHITE, cap: WHITE, glasses: WHITE, bag: WHITE, shopping: WHITE, device: WHITE, screen: WHITE, arm: WHITE };
 // 太小的東西不投射陰影（省效能）
-const NO_SHADOW = new Set(['mask', 'glasses', 'phone']);
+const NO_SHADOW = new Set(['mask', 'glasses', 'phone', 'phoneScreen']);
 // [人物細節] 不是每個人都有的零件（髮型、外套、口罩…）：有的人才排進去畫（mesh.count = 幾個人有），沒有的人不花顯示卡的力氣
 const SLOTTED = {
   jacket: (look) => !!look.jacket,
@@ -288,6 +298,7 @@ const SLOTTED = {
   glasses: (look) => !!look.glasses,
   bag: (look) => !!look.bag,
   phone: (look) => !!look.phone,
+  phoneScreen: (look) => !!look.phone, // [手機]
   shopping: (look) => !!look.shopping,
 };
 for (const [name, style] of HAIR_MESHES) SLOTTED[name] = (look) => (look.hairStyle ?? 'short') === style;
@@ -308,10 +319,13 @@ export class PedestrianCrowd {
     const canopyMaterial = addNightFill(
       new MeshStandardMaterial({ vertexColors: true, roughness: 0.45, side: DoubleSide, flatShading: true }),
     );
+    // [手機] 手機螢幕：不受光影響（自己會亮，晚上看得到）
+    const screenMaterial = new MeshBasicMaterial({ vertexColors: true });
     const white = new Color('#ffffff');
     this.meshes = {};
     for (const [name, perPerson] of PARTS) {
-      const mesh = new InstancedMesh(geometry[name], name === 'umbrellaCanopy' ? canopyMaterial : material, count * perPerson);
+      const partMaterial = name === 'umbrellaCanopy' ? canopyMaterial : name === 'phoneScreen' ? screenMaterial : material; // [手機]
+      const mesh = new InstancedMesh(geometry[name], partMaterial, count * perPerson);
       mesh.name = `Pedestrian_${name}`;
       mesh.instanceMatrix.setUsage(DynamicDrawUsage);
       mesh.frustumCulled = false; // 行人會到處走，用整群的範圍判斷會出錯
@@ -458,6 +472,7 @@ export class PedestrianCrowd {
     m.head.setMatrixAt(index, torso);
     for (const name of ON_TORSO) this._put(name, index, torso);
     this._put('phone', index, this.elbows[1].matrixWorld);
+    this._put('phoneScreen', index, this.elbows[1].matrixWorld); // [手機]
     this._put('shopping', index, this.carry.matrixWorld);
     for (let k = 0; k < 2; k++) {
       const i = index * 2 + k;

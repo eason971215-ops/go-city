@@ -44,6 +44,7 @@ const BUTTONS = [
   { id: 'sound', key: 'KeyN', label: '聲音', bar: true },
   { id: 'sync', key: 'KeyY', label: '同步', bar: true }, // [即時天氣] 台北現在的時間和天氣
   { id: 'job', key: 'KeyJ', label: '打工', bar: true, when: 'jobs' }, // [打工] 信義區的打工選單
+  { id: 'phone', key: 'KeyK', label: '手機', bar: true }, // [手機] GO Phone（再按一次收起來）
   { id: 'pause', label: '暫停', bar: true, action: 'pause' },
 ];
 

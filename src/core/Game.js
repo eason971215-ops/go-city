@@ -28,6 +28,7 @@ import { Navigation } from '../game/Navigation.js'; // [地圖導航] 沿著道�
 import { TouchControls, wantsTouch } from '../ui/TouchControls.js'; // [手機觸控] 手機、平板的搖桿與按鈕
 import { RedeemPanel } from '../ui/RedeemPanel.js'; // [兌換碼] 開始／暫停畫面的「兌換碼」：輸入兌換碼領獎勵
 import { SettingsPanel } from '../ui/SettingsPanel.js'; // [設定] 開始／暫停畫面的「設定」：音量、畫質、FPS 上限、視野、靈敏度、兌換碼
+import { Phone } from '../ui/Phone.js'; // [手機] GO Phone（K）：打工、短片、地圖、電話、兌換碼、設定
 import { LiveWeather, WEATHER_CREDIT, taipeiNow } from '../world/LiveWeather.js'; // [即時天氣] 台北現在的時間和天氣
 import { planOsmParking } from '../world/xinyi/OsmParking.js';
 import { drawXinyiMinimap } from '../world/xinyi/OsmMinimap.js';
@@ -476,6 +477,7 @@ export class Game {
     this.input = new Input(this.renderer.domElement);
     this.input.onLockChange = (locked) => {
       if (!locked && this.bigMap.isOpen) return; // [地圖導航] 打開地圖時放開滑鼠：遊戲已經暫停了，不要顯示暫停畫面
+      if (!locked && this.phone?.isOpen) return; // [手機] 拿出手機時放開滑鼠：世界照樣在跑，不要顯示暫停畫面
       this._setPlaying(locked);
     };
     this.input.onLockError = () => this._handleLockError();
@@ -488,6 +490,7 @@ export class Game {
     if (this.touchMode) this.touch.enable();
     this.redeem = new RedeemPanel(this); // [兌換碼] 暫停畫面多一個「兌換碼」按鈕（兌換碼寫在 src/game/RedeemCodes.js）
     this.settings = new SettingsPanel(this); // [設定] 暫停畫面的「設定」按鈕（要在鏡頭、畫質、聲音、兌換碼都建好之後）
+    this.phone = new Phone(this); // [手機] GO Phone（要在兌換碼、設定之後）
 
     this.timer = new Timer();
     this.timer.connect(document); // 切換分頁回來時不會累積一大段時間
@@ -555,6 +558,7 @@ export class Game {
         if (input.wasPressed('KeyY')) this._toggleLiveSync(); // [即時天氣] Y：時間和天氣跟著台北現在（開／關）
         if (input.wasPressed('KeyM')) this._openMap(); // [地圖導航] M：全螢幕地圖
         if (input.wasPressed('KeyJ')) this._onJobKey(); // [打工] J：打工選單
+        if (input.wasPressed('KeyK')) this.phone.open(); // [手機] K：拿出手機
         if (input.wasPressed('KeyN')) {
           // [地圖導航] 聲音開關改用 N（M 給地圖用）
           const muted = this.audio.toggleMute();
@@ -592,6 +596,7 @@ export class Game {
     this.environment.update(dt, this._shadowFocus);
     this.quality.update(rawDt, this.playing);
     this._updateHud(dt);
+    this.phone?.update(dt); // [手機] 狀態列、短片、地圖；觸控的「手機」按鈕再按一次收起來（要在 input.endFrame 之前）
     this.touch?.update(); // [手機觸控] 走路／開車換一組按鈕，依照畫面下方的提示顯示「上車」「互動」
     input.endFrame();
 
@@ -600,6 +605,7 @@ export class Game {
       if (this._pausedTimer < PAUSED_FRAME_INTERVAL) return;
       this._pausedTimer = 0;
     }
+    this.phone?.renderFeed(this.renderer, this.scene, this.camera); // [手機] 短片的即時鏡頭（借畫面一角先畫，主畫面再整個蓋掉）
     if (this.interiors.active) {
       this.interiors.render(this.camera); // 在室內：只畫房間
       return;
@@ -666,6 +672,7 @@ export class Game {
 
   /** 選單開著、昏倒送醫中、正在進出建築：角色不能動 */
   get _busy() {
+    if (this.phone?.isOpen) return true; // [手機] 拿著手機：角色不動、按鍵不觸發
     return this.menu.isOpen || this._wasted !== null || this._transition !== null;
   }
 
@@ -722,7 +729,7 @@ export class Game {
     this.vehicleRig.look(mouse.x, mouse.y);
 
     const controls = car.controls;
-    if (this._wasted || this.menu.isOpen) {
+    if (this._wasted || this.menu.isOpen || this.phone?.isOpen) { // [手機] 拿著手機也自動煞停
       // 昏倒了（[打工] 或開著選單，例如 J 打工選單）：放開油門、車子自己煞停
       Object.assign(controls, { throttle: 0, brake: 0, steer: 0, handbrake: false, autoBrake: true });
     } else {

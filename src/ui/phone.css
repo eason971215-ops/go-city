@@ -1,0 +1,720 @@
+/* [手機] GO Phone（見 Phone.js）。大小由 Phone._layout 設定：手機的高、寬和字的大小（1em ≈ 手機高度的 1/50） */
+
+.gophone {
+  position: absolute;
+  inset: 0;
+  z-index: 9; /* 蓋住 3D 畫面、HUD 和觸控按鈕；提示訊息（toast，10）和店家選單（20）在它上面 */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(ellipse at center, rgba(4, 8, 16, 0.15), rgba(4, 8, 16, 0.5));
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: none;
+}
+
+.gophone[hidden] {
+  display: none;
+}
+
+/* 機身：細邊框、圓角、金屬邊 */
+.gophone-device {
+  position: relative;
+  padding: 0.42em;
+  border-radius: 3.4em;
+  background: linear-gradient(145deg, #5b5f66, #2a2c31 40%, #45484e 70%, #1d1f23);
+  box-shadow: 0 0 0 0.1em #0b0c0e, 0 1.6em 3.5em rgba(0, 0, 0, 0.55), inset 0 0 0.15em rgba(255, 255, 255, 0.25);
+  animation: gophone-in 0.22s ease-out;
+}
+
+@keyframes gophone-in {
+  from {
+    transform: translateY(12%) scale(0.96);
+    opacity: 0;
+  }
+}
+
+/* 側邊的按鍵（只是外型） */
+.gophone-side {
+  position: absolute;
+  width: 0.25em;
+  border-radius: 0.2em;
+  background: #3a3d43;
+}
+.gophone-side-l1 { left: -0.22em; top: 15%; height: 3%; }
+.gophone-side-l2 { left: -0.22em; top: 21%; height: 6%; }
+.gophone-side-l3 { left: -0.22em; top: 28.5%; height: 6%; }
+.gophone-side-r1 { right: -0.22em; top: 24%; height: 9%; }
+
+/* 螢幕 */
+.gophone-screen {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: 3em;
+  background: radial-gradient(circle at 20% 10%, #ff9a5a 0, transparent 45%), radial-gradient(circle at 85% 35%, #7b5cff 0, transparent 50%),
+    linear-gradient(170deg, #1b2a5a, #14193a 55%, #2a1440);
+  color: #fff;
+  font-family: 'Segoe UI', 'Microsoft JhengHei', 'PingFang TC', 'Noto Sans TC', system-ui, sans-serif;
+}
+
+.gophone-screen.is-dark {
+  background: #05060a;
+}
+
+/* 狀態列和藥丸形挖孔 */
+.gophone-status {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  height: 3.4em;
+  padding: 0 2.1em;
+  font-size: 0.95em;
+  font-weight: 700;
+}
+
+.gophone-island {
+  position: absolute;
+  top: 0.85em;
+  left: 50%;
+  width: 7.2em;
+  height: 2.05em;
+  border-radius: 999px;
+  background: #000;
+  transform: translateX(-50%);
+}
+
+.gophone-signal {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 0.12em;
+  font-size: 0.8em;
+}
+.gophone-signal i {
+  display: inline-block;
+  width: 0.22em;
+  border-radius: 0.1em;
+  background: #fff;
+}
+.gophone-signal i:nth-child(1) { height: 0.35em; margin-left: 0.3em; }
+.gophone-signal i:nth-child(2) { height: 0.55em; }
+.gophone-signal i:nth-child(3) { height: 0.75em; }
+.gophone-signal i:nth-child(4) { height: 0.95em; }
+
+.gophone-views {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.gophone-views > section {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.gophone-views > section[hidden] {
+  display: none;
+}
+
+/* 下面的橫條：點一下回主畫面（在主畫面點一下收起手機） */
+.gophone-homebar {
+  position: absolute;
+  bottom: 0.5em;
+  left: 50%;
+  z-index: 5;
+  width: 9em;
+  height: 1.4em;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  transform: translateX(-50%);
+  cursor: pointer;
+}
+.gophone-homebar::after {
+  content: '';
+  display: block;
+  width: 100%;
+  height: 0.35em;
+  margin-top: 0.5em;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.85);
+}
+
+.gophone button {
+  font-family: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+/* ---------- 主畫面 ---------- */
+
+.gophone-home {
+  padding: 0.8em 1.4em 2.6em;
+}
+
+.gophone-widget {
+  margin: 0.6em 0 1.6em;
+  padding: 1.1em 1.2em;
+  border-radius: 1.6em;
+  background: rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(6px);
+  text-align: center;
+}
+.gophone-widget-time {
+  font-size: 3.6em;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.02em;
+}
+.gophone-widget-line {
+  margin-top: 0.45em;
+  font-size: 0.95em;
+  opacity: 0.9;
+}
+.gophone-widget-cash {
+  margin-top: 0.3em;
+  font-size: 1.05em;
+  font-weight: 700;
+  color: #ffd27a;
+}
+
+.gophone-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 1.3em 0.6em;
+}
+
+.gophone-app {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35em;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.gophone-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 0.25em 0.6em rgba(0, 0, 0, 0.3), inset 0 0.1em 0 rgba(255, 255, 255, 0.3);
+  font-size: 1.6em;
+  width: 2.4em;
+  height: 2.4em;
+  border-radius: 0.7em;
+}
+.gophone-app:hover .gophone-icon,
+.gophone-app:focus-visible .gophone-icon {
+  filter: brightness(1.15);
+}
+.gophone-app:active .gophone-icon {
+  transform: scale(0.92);
+}
+.gophone-app-name {
+  font-size: 0.82em;
+  font-weight: 600;
+  text-shadow: 0 0.1em 0.3em rgba(0, 0, 0, 0.5);
+  white-space: nowrap;
+}
+
+.gophone-hint {
+  margin: auto 0 0;
+  font-size: 0.78em;
+  text-align: center;
+  opacity: 0.65;
+}
+
+/* ---------- 一般的 App 頁面 ---------- */
+
+.gophone-page {
+  padding: 0 1.1em 2.4em;
+  background: rgba(10, 14, 26, 0.92);
+}
+
+.gophone-head {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  flex: none;
+  padding: 0.3em 0 0.6em;
+}
+.gophone-head h2 {
+  margin: 0;
+  font-size: 1.5em;
+}
+.gophone-back {
+  padding: 0.3em 0.5em;
+  border: 0;
+  border-radius: 0.6em;
+  background: rgba(255, 255, 255, 0.1);
+  font-size: 0.9em;
+}
+
+.gophone-sub {
+  flex: none;
+  margin: 0 0 0.7em;
+  font-size: 0.85em;
+  line-height: 1.4;
+  color: #b8c4d8;
+}
+
+.gophone-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5em;
+  min-height: 0;
+  overflow-y: auto;
+  touch-action: pan-y;
+}
+
+.gophone-row {
+  display: flex;
+  align-items: center;
+  gap: 0.7em;
+  padding: 0.7em 0.8em;
+  border: 0;
+  border-radius: 1em;
+  background: rgba(255, 255, 255, 0.08);
+  text-align: left;
+}
+.gophone-row:hover:not(:disabled),
+.gophone-row:focus-visible {
+  background: rgba(255, 255, 255, 0.16);
+}
+.gophone-row:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.gophone-row-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.2em;
+  min-width: 0;
+}
+.gophone-row-main b {
+  font-size: 1em;
+}
+.gophone-row-main small {
+  font-size: 0.78em;
+  line-height: 1.35;
+  color: #b8c4d8;
+}
+.gophone-row-note {
+  flex: none;
+  font-size: 0.8em;
+  font-weight: 700;
+  color: #ffd27a;
+}
+
+.gophone-btn {
+  padding: 0.55em 0.8em;
+  border: 0;
+  border-radius: 0.8em;
+  background: rgba(255, 255, 255, 0.12);
+  font-size: 0.85em;
+  font-weight: 600;
+}
+.gophone-btn:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+.gophone-btn.is-primary {
+  background: #2f9bff;
+}
+
+/* ---------- GO 短片 ---------- */
+
+.gophone-videos {
+  background: #05060a;
+}
+.gophone-video-stage {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+}
+.gophone-video-stage.is-up {
+  animation: gophone-slide-up 0.28s ease-out;
+}
+.gophone-video-stage.is-down {
+  animation: gophone-slide-down 0.28s ease-out;
+}
+@keyframes gophone-slide-up {
+  from { transform: translateY(35%); opacity: 0.2; }
+}
+@keyframes gophone-slide-down {
+  from { transform: translateY(-35%); opacity: 0.2; }
+}
+.gophone-video-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.gophone-video-back {
+  position: absolute;
+  top: 0.4em;
+  left: 0.8em;
+  z-index: 2;
+  font-size: 1.3em;
+  background: rgba(0, 0, 0, 0.35);
+}
+.gophone-video-badge {
+  position: absolute;
+  top: 0.55em;
+  right: 0.8em;
+  z-index: 2;
+  padding: 0.3em 0.6em;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.5);
+  font-size: 0.75em;
+  font-weight: 700;
+  pointer-events: none;
+}
+.gophone-video-badge.is-live {
+  color: #ff7b7b;
+}
+.gophone-video-side {
+  position: absolute;
+  right: 0.7em;
+  bottom: 9em;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.8em;
+}
+.gophone-like {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 2em;
+  color: #fff;
+  text-shadow: 0 0.05em 0.2em rgba(0, 0, 0, 0.6);
+}
+.gophone-like small {
+  font-size: 0.38em;
+  font-weight: 700;
+}
+.gophone-like.is-liked {
+  color: #ff4f6d;
+}
+.gophone-video-count {
+  font-size: 0.8em;
+  font-weight: 700;
+  text-shadow: 0 0.05em 0.2em rgba(0, 0, 0, 0.7);
+}
+.gophone-video-info {
+  position: absolute;
+  right: 4em;
+  bottom: 3em;
+  left: 1em;
+  z-index: 2;
+  pointer-events: none;
+  text-shadow: 0 0.05em 0.25em rgba(0, 0, 0, 0.8);
+}
+.gophone-video-info b {
+  display: block;
+  font-size: 0.95em;
+}
+.gophone-video-info span {
+  display: block;
+  margin-top: 0.2em;
+  font-size: 1.05em;
+  font-weight: 700;
+}
+.gophone-video-info p {
+  margin: 0.3em 0 0;
+  font-size: 0.8em;
+  line-height: 1.4;
+  opacity: 0.9;
+}
+.gophone-video-tip {
+  position: absolute;
+  bottom: 1.6em;
+  left: 0;
+  right: 0;
+  z-index: 2;
+  font-size: 0.7em;
+  text-align: center;
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+/* ---------- 地圖 ---------- */
+
+.gophone-map {
+  position: relative;
+  flex: 1;
+  min-height: 8em;
+  overflow: hidden;
+  border-radius: 1.2em;
+  touch-action: none;
+}
+.gophone-map-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+}
+.gophone-map-zoom {
+  position: absolute;
+  top: 0.6em;
+  right: 0.6em;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35em;
+}
+.gophone-map-zoom button {
+  width: 2.2em;
+  height: 2.2em;
+  border: 0;
+  border-radius: 0.7em;
+  background: rgba(10, 14, 26, 0.8);
+  font-size: 1em;
+  font-weight: 700;
+}
+.gophone-map-info {
+  flex: none;
+  margin: 0.5em 0 0.4em;
+  font-size: 0.8em;
+  color: #b8c4d8;
+}
+.gophone-map-pick {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.5em;
+  margin-bottom: 0.4em;
+  font-size: 0.85em;
+}
+.gophone-map-pick[hidden] {
+  display: none;
+}
+.gophone-map-pick span {
+  flex: 1;
+}
+.gophone-map-actions {
+  display: grid;
+  flex: none;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.4em;
+}
+
+/* ---------- 電話 ---------- */
+
+.gophone-tabs {
+  display: flex;
+  flex: none;
+  gap: 0.4em;
+  margin-bottom: 0.7em;
+  padding: 0.25em;
+  border-radius: 0.9em;
+  background: rgba(255, 255, 255, 0.08);
+}
+.gophone-tabs button {
+  flex: 1;
+  padding: 0.45em;
+  border: 0;
+  border-radius: 0.7em;
+  background: none;
+  font-size: 0.9em;
+  font-weight: 600;
+}
+.gophone-tabs button.is-active {
+  background: rgba(255, 255, 255, 0.18);
+}
+.gophone-tab {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.gophone-tab[hidden] {
+  display: none;
+}
+.gophone-avatar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 2.3em;
+  height: 2.3em;
+  border-radius: 50%;
+  background: linear-gradient(150deg, #6f86ff, #b05cff);
+  font-weight: 800;
+}
+.gophone-dial-number {
+  flex: none;
+  min-height: 1.6em;
+  margin: 0.4em 0 0.8em;
+  font-size: 1.8em;
+  font-weight: 300;
+  text-align: center;
+  letter-spacing: 0.05em;
+}
+.gophone-pad {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.8em 1.2em;
+  padding: 0 1.2em;
+}
+.gophone-pad button {
+  aspect-ratio: 1;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.14);
+  font-size: 1.6em;
+}
+.gophone-pad button:active {
+  background: rgba(255, 255, 255, 0.3);
+}
+.gophone-pad-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 1.2em;
+  margin-top: 0.8em;
+  padding: 0 1.2em;
+}
+.gophone-call {
+  aspect-ratio: 1;
+  border: 0;
+  border-radius: 50%;
+  background: #2fc35a;
+  font-size: 1.5em;
+}
+.gophone-del {
+  border: 0;
+  background: none;
+  font-size: 1.4em;
+}
+
+/* 「多人連線之後才能打電話」 */
+.gophone-notice {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5em;
+  background: rgba(5, 8, 16, 0.86);
+}
+.gophone-notice[hidden] {
+  display: none;
+}
+.gophone-notice-card {
+  text-align: center;
+}
+.gophone-notice-icon {
+  font-size: 3.4em;
+}
+.gophone-notice-card h3 {
+  margin: 0.4em 0;
+  font-size: 1.3em;
+}
+.gophone-notice-card p {
+  margin: 0 0 0.8em;
+  font-size: 0.9em;
+  line-height: 1.5;
+  color: #c8d2e2;
+}
+.gophone-notice-who {
+  font-weight: 700;
+  color: #fff !important;
+}
+
+/* ---------- 橫的手機（畫面很矮）：手機橫著拿（Phone._layout 加上 .is-landscape） ---------- */
+
+.gophone-device.is-landscape .gophone-island {
+  top: 50%;
+  left: 0.6em;
+  width: 1.6em;
+  height: 5.4em;
+  transform: translateY(-50%);
+}
+.gophone-device.is-landscape .gophone-status {
+  height: 2.2em;
+  padding: 0 2.4em 0 3.2em;
+}
+.gophone-device.is-landscape .gophone-views {
+  margin-left: 2.4em;
+}
+.gophone-device.is-landscape .gophone-home {
+  display: grid;
+  grid-template-columns: 1fr 1.6fr;
+  grid-template-rows: 1fr auto;
+  column-gap: 1.2em;
+  padding: 0.2em 1.2em 1.8em 0;
+}
+.gophone-device.is-landscape .gophone-widget {
+  margin: 0;
+  align-self: start;
+}
+.gophone-device.is-landscape .gophone-widget-time {
+  font-size: 2.6em;
+}
+.gophone-device.is-landscape .gophone-hint {
+  grid-column: 1 / -1;
+}
+.gophone-device.is-landscape .gophone-page {
+  padding: 0 1.2em 1.8em 0.4em;
+}
+.gophone-device.is-landscape .gophone-head {
+  padding: 0 0 0.3em;
+}
+.gophone-device.is-landscape .gophone-mappage {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr;
+  grid-template-rows: auto 1fr auto auto;
+  column-gap: 0.8em;
+}
+.gophone-device.is-landscape .gophone-mappage .gophone-head {
+  grid-column: 1 / -1;
+}
+.gophone-device.is-landscape .gophone-map {
+  grid-row: 2 / 5;
+}
+.gophone-device.is-landscape .gophone-pad {
+  gap: 0.3em 0.8em;
+  padding: 0 6em;
+}
+.gophone-device.is-landscape .gophone-pad button {
+  aspect-ratio: auto;
+  height: 1.9em;
+  border-radius: 1em;
+  font-size: 1.2em;
+}
+.gophone-device.is-landscape .gophone-pad-row {
+  margin-top: 0.4em;
+  padding: 0 6em;
+}
+.gophone-device.is-landscape .gophone-call {
+  aspect-ratio: auto;
+  height: 1.9em;
+  border-radius: 1em;
+  font-size: 1.2em;
+}
+.gophone-device.is-landscape .gophone-dial-number {
+  margin: 0 0 0.3em;
+  font-size: 1.4em;
+}
+.gophone-device.is-landscape .gophone-video-side {
+  bottom: 4em;
+}
+.gophone-device.is-landscape .gophone-video-info {
+  bottom: 1.6em;
+  right: 30%;
+}
+.gophone-device.is-landscape .gophone-grid {
+  align-content: start;
+}
