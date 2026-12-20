@@ -92,6 +92,7 @@ export class HUD {
   setMap(name, credit) {
     this._mapName = name;
     if (name) this.el.subtitle.textContent = name;
+    this.el.overlay.classList.toggle('is-real-map', Boolean(name)); // [預設地圖] 真實地圖：藏起只有棋盤城市才有的說明（光柱任務）
     this._mapCredit = credit ?? '';
     this._renderCredit();
   }

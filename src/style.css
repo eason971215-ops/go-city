@@ -718,3 +718,8 @@ kbd {
   font-size: 16px;
   color: #e9d4d0;
 }
+
+/* [預設地圖] 只有棋盤城市才有的說明（光柱任務），在信義區（真實地圖）不顯示 */
+.overlay.is-real-map .only-grid {
+  display: none;
+}

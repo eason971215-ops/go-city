@@ -123,7 +123,7 @@ export const CONFIG = {
   },
 
   world: {
-    map: 'grid', // 'xinyi' 真實的台北信義區（OpenStreetMap）｜'grid' 棋盤式虛構城市
+    map: 'xinyi', // [預設地圖] 'xinyi' 真實的台北信義區（OpenStreetMap，2026-12-20 起是預設）｜'grid' 棋盤式虛構城市（網址加 ?map=grid）
     playableMargin: 350, // 玩家可以走出城市邊界多遠
     forestTreeCount: 2800, // 城市外圍樹林的樹木數量
     forestRange: 700, // 樹林從城市邊緣往外延伸的距離
