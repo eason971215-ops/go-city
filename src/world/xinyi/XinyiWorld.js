@@ -1,4 +1,5 @@
 import { Color } from 'three';
+import { DetailCuller } from '../DetailCuller.js'; // [大地圖]
 import { Terrain } from '../Terrain.js';
 import { loadMapData } from './MapData.js';
 import { RoadGraph } from './RoadGraph.js';
@@ -116,9 +117,20 @@ export async function buildXinyiWorld(world, report) {
   }
 
   await report(0.86, `設置 ${roads.lamps.length} 盞路燈…`);
-  const streetLights = buildStreetLights(roads.lamps, { collision: world.collision });
-  world.lampMaterial = streetLights.userData.headMaterial;
-  world.root.add(streetLights);
+  // [大地圖] 路燈也分區（每區 600 公尺），遠的區不畫（DetailCuller）；燈頭共用同一個材質，晚上才會一起亮
+  for (const [key, list] of world._splitByRegion(roads.lamps, 600)) {
+    const streetLights = buildStreetLights(list, { collision: world.collision });
+    streetLights.name = `StreetLights ${key}`;
+    const head = streetLights.userData.headMaterial;
+    if (!world.lampMaterial) world.lampMaterial = head;
+    else if (head && head !== world.lampMaterial) {
+      streetLights.traverse((o) => {
+        if (o.material === head) o.material = world.lampMaterial;
+      });
+      head.dispose();
+    }
+    world.root.add(streetLights);
+  }
 
   await report(0.92, '安排每棟建築的大門與招牌…');
   const doorSet = buildDoors(map, { heightAt, surface: roads.surface, collision: world.collision, footprints, graph, seed: seed + 23 });
@@ -153,6 +165,7 @@ export async function buildXinyiWorld(world, report) {
     doorsSkipped: doorSet.stats.skipped,
     ...streetscape.stats,
   };
+  world.detailCuller = new DetailCuller(world.root); // [大地圖] 遠的地方不畫小東西
   await report(1, '信義區建造完成');
 }
 

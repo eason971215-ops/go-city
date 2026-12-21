@@ -47,7 +47,7 @@ const GROUPS = [
   { id: 'money', label: '銀行／郵局', uses: ['bank', 'post'], show: true, minZoom: 0 },
   { id: 'car', label: '汽車／機車行', uses: ['car_dealer', 'scooter_dealer'], show: true, minZoom: 0 },
   { id: 'daily', label: '便利商店／超市', uses: ['convenience', 'supermarket'], show: true, minZoom: 0.45 },
-  { id: 'mrt', label: '捷運出入口', uses: ['station'], show: true, minZoom: 0.45 },
+  { id: 'mrt', label: '捷運出入口／機場', uses: ['station', 'airport'], show: true, minZoom: 0.45 },
   { id: 'shop', label: '購物', uses: ['mall', 'clothes', 'electronics', 'books', 'store'], show: true, minZoom: 0.6 },
   { id: 'fun', label: '旅館／電影院／美髮', uses: ['hotel', 'cinema', 'gym', 'salon'], show: true, minZoom: 0.6 },
   { id: 'food', label: '餐廳／咖啡／酒吧', uses: ['restaurant', 'cafe', 'bar'], show: true, minZoom: 0.8 },

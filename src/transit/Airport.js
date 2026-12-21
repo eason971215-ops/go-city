@@ -1,0 +1,678 @@
+import {
+  BoxGeometry,
+  BufferGeometry,
+  CanvasTexture,
+  ConeGeometry,
+  CylinderGeometry,
+  DoubleSide,
+  Float32BufferAttribute,
+  Group,
+  Mesh,
+  MeshBasicMaterial,
+  MeshStandardMaterial,
+  PlaneGeometry,
+  ShapeUtils,
+  SphereGeometry,
+  SRGBColorSpace,
+  Vector2,
+} from 'three';
+
+/**
+ * [交通] 松山機場的外觀（地圖資料 map.aeroways：跑道、滑行道、停機坪、空橋、停機位）＋飛機。
+ *
+ * - 跑道：深色柏油、白色中心虛線、兩邊的邊線、跑道頭的斑馬線和跑道號碼（10／28）。
+ * - 滑行道：柏油＋黃色中心線；停機坪：水泥地；機場範圍裡鋪草地。
+ * - 停機位上停著飛機（虛構的「GO 航空」塗裝），飛機有碰撞，走不過去。
+ * - 每隔一段時間有一架飛機在跑道上起飛或降落。
+ * - 航廈可以走進去（Places 的 'airport'）：觀光飛行櫃台買票，坐在客艙裡從窗戶看台北（起飛 → 飛過台北 101 → 降落）。
+ * 飛機的模型都是程式畫的原創造型（不是哪一家真實的航空公司或機型）。
+ */
+
+const LIFT = { grass: 0.07, apron: 0.09, taxiway: 0.11, runway: 0.12, paint: 0.14 }; // 比地圖的草地（0.03）高一點，不會閃
+const CYCLE = 70; // 每隔幾秒一架起飛或降落
+const TOUR_FARE = 1200; // 觀光飛行的票價
+const TOUR_SPEED = 95; // 空中的速度（公尺／秒，比真的快一點，免得飛太久）
+const LIVERIES = [
+  { body: '#f4f6f8', stripe: '#1f6fd1', tail: '#1f6fd1' },
+  { body: '#f4f6f8', stripe: '#d6283a', tail: '#d6283a' },
+  { body: '#f4f6f8', stripe: '#2f9e6a', tail: '#2f9e6a' },
+  { body: '#eef1f4', stripe: '#f2a93b', tail: '#30343a' },
+];
+
+export class Airport {
+  constructor(game) {
+    this.game = game;
+    const map = game.world.map;
+    this.data = map?.aeroways ?? null;
+    this.group = new Group();
+    this.group.name = 'Airport';
+    this.parked = [];
+    this.runway = null;
+    this.time = 0;
+    this.flight = null;
+    this.flights = 0;
+    if (!this.data || this.data.lines.length === 0) return;
+    this._build();
+    game.scene.add(this.group);
+  }
+
+  get available() {
+    return Boolean(this.runway);
+  }
+
+  _build() {
+    const world = this.game.world;
+    const h = (x, z) => world.groundHeightAt(x, z);
+    const geo = { grass: new Builder(), apron: new Builder(), taxiway: new Builder(), runway: new Builder(), white: new Builder(), yellow: new Builder(), bridge: new Builder() };
+
+    for (const ring of this.data.boundary) geo.grass.polygon(ring, h, LIFT.grass);
+    for (const area of this.data.areas) geo.apron.polygon(area.ring, h, LIFT.apron);
+    for (const line of this.data.lines) {
+      const pts = toPoints(line.pts);
+      if (line.kind === 'runway') {
+        geo.runway.strip(pts, line.width, h, LIFT.runway);
+        this._runwayMarks(pts, line, geo.white, h);
+        if (!this.runway || length(pts) > length(this.runway.pts)) this.runway = { pts, width: line.width, ref: line.ref };
+      } else if (line.kind === 'taxiway' || line.kind === 'stopway') {
+        geo.taxiway.strip(pts, line.width, h, LIFT.taxiway);
+        geo.yellow.strip(pts, 0.35, h, LIFT.paint);
+      } else if (line.kind === 'jet_bridge') {
+        geo.bridge.tube(pts, line.width, 3.0, h, 3.2);
+      }
+    }
+    const mats = {
+      grass: new MeshStandardMaterial({ color: '#5d7444', roughness: 1 }),
+      apron: new MeshStandardMaterial({ color: '#6b6e71', roughness: 0.95 }),
+      taxiway: new MeshStandardMaterial({ color: '#3d3f43', roughness: 0.9 }),
+      runway: new MeshStandardMaterial({ color: '#2e3033', roughness: 0.92 }),
+      white: new MeshStandardMaterial({ color: '#d8d8d4', roughness: 0.8 }),
+      yellow: new MeshStandardMaterial({ color: '#f2c230', roughness: 0.8 }),
+      bridge: new MeshStandardMaterial({ color: '#b9bec4', metalness: 0.3, roughness: 0.6 }),
+    };
+    for (const [kind, builder] of Object.entries(geo)) {
+      const geometry = builder.geometry();
+      if (!geometry) continue;
+      const mesh = new Mesh(geometry, mats[kind]);
+      mesh.receiveShadow = true;
+      mesh.castShadow = kind === 'bridge';
+      mesh.name = `Airport-${kind}`;
+      this.group.add(mesh);
+    }
+    this._runwayNumbers(h);
+    this._parkPlanes(h);
+    // 起降用的飛機
+    this.mover = makeAirliner(LIVERIES[0]);
+    this.mover.name = 'AirlinerFlying';
+    this.mover.visible = false;
+    this.group.add(this.mover);
+  }
+
+  /** 跑道標線：中心虛線、邊線、跑道頭斑馬線 */
+  _runwayMarks(pts, line, white, h) {
+    const a = pts[0];
+    const b = pts[pts.length - 1];
+    const total = Math.hypot(b.x - a.x, b.z - a.z);
+    const tx = (b.x - a.x) / total;
+    const tz = (b.z - a.z) / total;
+    const nx = -tz;
+    const nz = tx;
+    const half = line.width / 2;
+    const seg = (s0, s1, off, w) => {
+      const p = { x: a.x + tx * s0 + nx * off, z: a.z + tz * s0 + nz * off };
+      const q = { x: a.x + tx * s1 + nx * off, z: a.z + tz * s1 + nz * off };
+      white.strip([p, q], w, h, LIFT.paint);
+    };
+    for (let s = 120; s < total - 140; s += 50) seg(s, s + 30, 0, 0.9); // 中心虛線
+    seg(6, total - 6, half - 1.5, 0.9); // 邊線
+    seg(6, total - 6, -half + 1.5, 0.9);
+    for (const end of [0, 1]) {
+      // 斑馬線（piano keys）
+      for (let k = 0; k < 6; k++) {
+        const off = 3 + k * 4.2;
+        for (const side of [-1, 1]) {
+          const s0 = end ? total - 46 : 6;
+          seg(s0, s0 + 40, side * off, 1.8);
+        }
+      }
+      // 著陸區的粗條
+      const s0 = end ? total - 400 : 340;
+      for (const side of [-1, 1]) seg(s0, s0 + 60, side * 10, 4);
+    }
+  }
+
+  /** 跑道兩頭的號碼：方位角 ÷ 10 */
+  _runwayNumbers(h) {
+    const pts = this.runway.pts;
+    const a = pts[0];
+    const b = pts[pts.length - 1];
+    const heading = (Math.atan2(b.x - a.x, -(b.z - a.z)) * 180) / Math.PI; // 從北順時針
+    const num = (deg) => String(Math.round((((deg % 360) + 360) % 360) / 10) || 36).padStart(2, '0');
+    const total = Math.hypot(b.x - a.x, b.z - a.z);
+    const tx = (b.x - a.x) / total;
+    const tz = (b.z - a.z) / total;
+    const place = (text, s, dirX, dirZ) => {
+      const mat = new MeshBasicMaterial({ map: numberTexture(text), transparent: true, depthWrite: false });
+      const mesh = new Mesh(new PlaneGeometry(18, 30), mat);
+      const x = a.x + tx * s;
+      const z = a.z + tz * s;
+      mesh.position.set(x, h(x, z) + LIFT.paint + 0.01, z);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.rotation.z = Math.atan2(-dirX, -dirZ) + Math.PI; // 從進場方向看是正的
+      mesh.renderOrder = 1;
+      this.group.add(mesh);
+    };
+    place(num(heading), 80, tx, tz); // 從 a 頭起飛／降落：方向 a→b
+    place(num(heading + 180), total - 80, -tx, -tz);
+  }
+
+  /** 停機位上停飛機 */
+  _parkPlanes(h) {
+    const world = this.game.world;
+    const gates = this.data.gates;
+    const used = [];
+    let k = 0;
+    for (let i = 0; i + 3 < gates.length; i += 4) {
+      const x = gates[i];
+      const z = gates[i + 1];
+      let dx = gates[i + 2];
+      let dz = gates[i + 3];
+      if (used.some((p) => Math.hypot(p.x - x, p.z - z) < 30)) continue; // 太擠的停機位跳過
+      if (dx === 0 && dz === 0) continue;
+      if ((k++ % 3) === 2) continue; // 不是每個停機位都有飛機
+      used.push({ x, z });
+      const plane = makeAirliner(LIVERIES[k % LIVERIES.length]);
+      // 機頭朝向航廈（停機位的線是從滑行道畫到停機點：反方向）
+      const yaw = Math.atan2(dx, dz);
+      plane.position.set(x, h(x, z), z);
+      plane.rotation.y = yaw;
+      this.group.add(plane);
+      this.parked.push(plane);
+      // 碰撞：機身、機翼
+      const angle = Math.atan2(-dz, -dx); // addOrientedBox 的角度：沿著 +x 轉（機身方向）
+      world.collision.addOrientedBox(x - dx * 2, z - dz * 2, 19, 2.2, angle, h(x, z), h(x, z) + 6, 'building');
+      world.collision.addOrientedBox(x + dx * 1, z + dz * 1, 2.5, 15, angle, h(x, z) + 1.6, h(x, z) + 3.2, 'building');
+    }
+  }
+
+  // ---------- 起飛、降落 ----------
+
+  update(dt) {
+    if (!this.runway) return;
+    if (this.tour) {
+      this._updateTour(dt);
+      return;
+    }
+    this.time += dt;
+    const f = this.flight;
+    if (!f) {
+      if (this.time >= CYCLE) {
+        this.time = 0;
+        this._startFlight(this.flights++ % 2 === 0 ? 'land' : 'takeoff');
+      }
+      return;
+    }
+    f.t += dt;
+    const pose = f.pose(f.t);
+    if (!pose) {
+      this.mover.visible = false;
+      this.flight = null;
+      return;
+    }
+    this.mover.position.set(pose.x, pose.y, pose.z);
+    this.mover.rotation.set(pose.pitch, pose.yaw, 0, 'YXZ');
+    this.mover.visible = true;
+  }
+
+  /** 起飛或降落（沿著跑道方向 a→b） */
+  _startFlight(kind) {
+    const world = this.game.world;
+    const pts = this.runway.pts;
+    const a = pts[0];
+    const b = pts[pts.length - 1];
+    const total = Math.hypot(b.x - a.x, b.z - a.z);
+    const tx = (b.x - a.x) / total;
+    const tz = (b.z - a.z) / total;
+    const ground = (s) => world.groundHeightAt(a.x + tx * s, a.z + tz * s);
+    const yaw = Math.atan2(-tx, -tz);
+    const at = (s, y, pitch) => ({ x: a.x + tx * s, z: a.z + tz * s, y, yaw, pitch });
+    this.mover.userData.setLivery?.(LIVERIES[(this.flights + 1) % LIVERIES.length]);
+    if (kind === 'takeoff') {
+      // 跑道頭起步：加速 2.6 m/s²，到 70 m/s 抬頭，用 8 度爬升
+      const A = 2.6;
+      const VR = 70;
+      const tRoll = VR / A;
+      const sRoll = 0.5 * A * tRoll * tRoll;
+      this.flight = {
+        t: 0,
+        pose: (t) => {
+          if (t < tRoll) return at(80 + 0.5 * A * t * t, ground(80) + 0.1, 0);
+          const climb = t - tRoll;
+          const s = 80 + sRoll + VR * climb;
+          if (s > total + 4500) return null;
+          return at(s, ground(80) + 0.1 + Math.sin(0.14) * VR * climb, Math.min(0.14, climb * 0.12));
+        },
+      };
+    } else {
+      // 從 a 那頭外面 5 公里、3 度下滑道進場，接地後減速，到跑道另一頭前消失（滑進滑行道）
+      const touch = 320;
+      const V = 68;
+      const glide = Math.tan((3 * Math.PI) / 180);
+      const tApproach = 5000 / V;
+      const D = 2.2;
+      this.flight = {
+        t: 0,
+        pose: (t) => {
+          if (t < tApproach) {
+            const s = touch - 5000 + V * t;
+            return at(s, ground(touch) + (touch - s) * glide + 0.1, -0.05);
+          }
+          const r = t - tApproach;
+          const v = Math.max(12, V - D * r);
+          const s = touch + V * r - 0.5 * D * r * r;
+          if (v <= 12.5 || s > total - 250) return null;
+          return at(s, ground(touch) + 0.1, 0);
+        },
+      };
+    }
+  }
+}
+
+// ---------- 觀光飛行（玩家坐在客艙裡） ----------
+
+Airport.prototype.items = function items(door, kind) {
+  const game = this.game;
+  if (kind === 'skip') {
+    const tour = this.tour;
+    if (!tour || tour.s >= tour.approach) return [];
+    return [{ label: '快轉：直接到降落前', detail: '跳過空中這一段', action: () => ((tour.s = tour.approach), undefined) }];
+  }
+  if (kind === 'board') {
+    return [
+      { label: '今天的航班', detail: '往金門、澎湖、馬祖、台東、花蓮（觀光飛行在右邊的 GO 航空櫃台）', action: () => 'keep' },
+    ];
+  }
+  if (!this.runway) return [{ label: '今天沒有飛', detail: '跑道資料沒有載入', action: () => 'keep' }];
+  return [
+    {
+      label: '觀光飛行：台北上空繞一圈',
+      detail: `從松山機場起飛，飛過台北 101，再降落回來（大約 ${Math.round(this._tourPlan().total / TOUR_SPEED / 60 + 1)} 分鐘，可以快轉）`,
+      price: TOUR_FARE,
+      action: () => {
+        if (!game.life.pay(TOUR_FARE)) {
+          game.hud.showToast(`錢不夠：要 $${TOUR_FARE}`, 2600);
+          game.audio?.chime('fail');
+          return 'keep';
+        }
+        this._startTour(door);
+        return undefined;
+      },
+    },
+  ];
+};
+
+/** 飛行路線：跑道起飛 → 爬升 → 繞到台北 101 上空 → 對準跑道 → 降落 → 減速 */
+Airport.prototype._tourPlan = function _tourPlan() {
+  if (this._plan) return this._plan;
+  const world = this.game.world;
+  const pts = this.runway.pts;
+  const a = pts[0];
+  const b = pts[pts.length - 1];
+  const len = Math.hypot(b.x - a.x, b.z - a.z);
+  const t = { x: (b.x - a.x) / len, z: (b.z - a.z) / len };
+  const g = world.groundHeightAt((a.x + b.x) / 2, (a.z + b.z) / 2);
+  const P = (s, alt) => ({ x: a.x + t.x * s, z: a.z + t.z * s, y: g + alt });
+  const view = this.game.interiors?.skyView;
+  const tower = view ? { x: view.x, z: view.z } : { x: 0, z: 0 };
+  // 台北 101 在跑道的哪一邊
+  const side = Math.sign(-t.z * (tower.x - a.x) + t.x * (tower.z - a.z)) || 1;
+  const n = { x: -t.z * side, z: t.x * side };
+  const along = (tower.x - a.x) * t.x + (tower.z - a.z) * t.z;
+  const across = (tower.x - a.x) * n.x + (tower.z - a.z) * n.z; // 101 離跑道多遠（往 101 那邊是正的）
+  // R(s, d, 高度)：沿跑道 s 公尺、往 101 那邊 d 公尺（都在地圖範圍附近，窗外才看得到城市）
+  const R = (sAlong, d, alt) => ({ x: a.x + t.x * sAlong + n.x * d, z: a.z + t.z * sAlong + n.z * d, y: g + alt });
+  const points = [
+    P(80, 0),
+    P(1300, 0),
+    R(len + 150, 250, 200),
+    R(len - 300, 1300, 360),
+    R(len * 0.55, across * 0.7, 520),
+    R(along + 700, across - 500, 620),
+    R(along, across, 650), // 101 上空（101 有 508 公尺高）
+    R(along - 1100, across - 400, 560),
+    R(-700, across * 0.55, 420),
+    R(-1700, 900, 260),
+    R(-2400, 0, 140), // 對準跑道（3 度下滑）
+    R(-1100, 0, 75),
+    P(320, 0), // 接地
+    P(Math.min(len - 300, 1900), 0),
+  ];
+  // Catmull-Rom 平滑，算出一路的長度表
+  const samples = [];
+  let total = 0;
+  let prev = null;
+  for (let i = 0; i < points.length - 1; i++) {
+    const p0 = points[Math.max(0, i - 1)];
+    const p1 = points[i];
+    const p2 = points[i + 1];
+    const p3 = points[Math.min(points.length - 1, i + 2)];
+    const flat = i <= 0 || i >= points.length - 3; // 跑道上：直線
+    for (let k = 0; k < 40; k++) {
+      const u = k / 40;
+      const q = flat ? lerp3(p1, p2, u) : catmull(p0, p1, p2, p3, u);
+      if (prev) total += Math.hypot(q.x - prev.x, q.y - prev.y, q.z - prev.z);
+      samples.push({ ...q, s: total });
+      prev = q;
+    }
+  }
+  const last = points[points.length - 1];
+  total += Math.hypot(last.x - prev.x, last.z - prev.z);
+  samples.push({ ...last, s: total });
+  const lengthTo = (index) => samples[index * 40]?.s ?? total;
+  this._plan = { samples, total, liftoff: lengthTo(1), approach: lengthTo(points.length - 4), touch: lengthTo(points.length - 2), g };
+  return this._plan;
+};
+
+Airport.prototype._startTour = function _startTour(door) {
+  const game = this.game;
+  const plan = this._tourPlan();
+  this.flight = null;
+  this.mover.visible = false;
+  this.tour = { door, s: 0, v: 0, plan, approach: plan.approach, entered: false, done: false, i: 0 };
+  this._savedView = game.interiors.skyView;
+  game.audio?.chime('start');
+  game._enterRoom({ ...door, id: 958000, flight: true, name: 'GO 航空 觀光飛行' }, 'flight');
+};
+
+Airport.prototype._updateTour = function _updateTour(dt) {
+  const game = this.game;
+  const tour = this.tour;
+  const interiors = game.interiors;
+  const inside = interiors.active && interiors.variant === 'flight';
+  this.boardText = '';
+  if (!inside) {
+    if (tour.entered) this._endTour(); // 被打斷（或已經下飛機）
+    return;
+  }
+  tour.entered = true;
+  const plan = tour.plan;
+  // 速度：跑道上加速 → 空中等速 → 接地後減速
+  if (tour.s < plan.liftoff) tour.v = Math.min(75, tour.v + 3 * dt);
+  else if (tour.s < plan.touch) tour.v += (TOUR_SPEED * (tour.s > plan.approach ? 0.75 : 1) - tour.v) * Math.min(1, dt * 0.4);
+  else tour.v = Math.max(8, tour.v - 4.5 * dt);
+  tour.s += tour.v * dt;
+  if (tour.s >= plan.total || (tour.s > plan.touch && tour.v <= 8.5)) {
+    if (!tour.done) {
+      tour.done = true;
+      game.hud.showToast('降落了，謝謝搭乘 GO 航空！', 3200);
+      game.audio?.chime('success');
+      game._enterRoom(tour.door, null);
+    }
+    return;
+  }
+  const p = sampleAt(plan.samples, tour.s);
+  const view = (this._tourView ??= { x: 0, y: 0, z: 0, hide: ['AirlinerFlying'] });
+  view.x = p.x;
+  view.y = p.y + 3.2;
+  view.z = p.z;
+  interiors.setSkyView?.(view, Math.atan2(-p.tx, -p.tz));
+  const phase = tour.s < plan.liftoff ? '起飛滑行中' : tour.s < plan.approach ? `高度 ${Math.round(p.y - plan.g)} 公尺` : tour.s < plan.touch ? '準備降落' : '降落滑行中';
+  this.boardText = `GO 航空 觀光飛行｜${phase}｜時速 ${Math.round(tour.v * 3.6)} 公里`;
+};
+
+Airport.prototype._endTour = function _endTour() {
+  const interiors = this.game.interiors;
+  if (this._savedView !== undefined) interiors.setSkyView?.(this._savedView, null);
+  this._savedView = undefined;
+  this.tour = null;
+  this.boardText = '';
+  this.time = 0;
+};
+
+function lerp3(a, b, u) {
+  return { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u, z: a.z + (b.z - a.z) * u };
+}
+
+function catmull(p0, p1, p2, p3, u) {
+  const c = (a, b, c2, d) => 0.5 * (2 * b + (-a + c2) * u + (2 * a - 5 * b + 4 * c2 - d) * u * u + (-a + 3 * b - 3 * c2 + d) * u * u * u);
+  return { x: c(p0.x, p1.x, p2.x, p3.x), y: Math.max(Math.min(p1.y, p2.y), c(p0.y, p1.y, p2.y, p3.y)), z: c(p0.z, p1.z, p2.z, p3.z) };
+}
+
+function sampleAt(samples, s) {
+  let lo = 0;
+  let hi = samples.length - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (samples[mid].s <= s) lo = mid;
+    else hi = mid;
+  }
+  const a = samples[lo];
+  const b = samples[hi];
+  const u = b.s > a.s ? (s - a.s) / (b.s - a.s) : 0;
+  const l = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+  return { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u, z: a.z + (b.z - a.z) * u, tx: (b.x - a.x) / l, tz: (b.z - a.z) / l };
+}
+
+// ---------- 幾何體 ----------
+
+class Builder {
+  constructor() {
+    this.pos = [];
+  }
+
+  tri(a, b, c) {
+    this.pos.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+  }
+
+  /** 有寬度的線（平鋪在地上） */
+  strip(pts, width, h, lift) {
+    const half = width / 2;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p = pts[i];
+      const q = pts[i + 1];
+      const l = Math.hypot(q.x - p.x, q.z - p.z) || 1;
+      const nx = (-(q.z - p.z) / l) * half;
+      const nz = ((q.x - p.x) / l) * half;
+      const v = (x, z) => ({ x, y: h(x, z) + lift, z });
+      const a = v(p.x + nx, p.z + nz);
+      const b = v(p.x - nx, p.z - nz);
+      const c = v(q.x - nx, q.z - nz);
+      const d = v(q.x + nx, q.z + nz);
+      this.tri(a, c, b); // 面朝上
+      this.tri(a, d, c);
+      // 接頭補一塊圓（轉彎處不會有缺口）
+      if (i > 0) {
+        for (let k = 0; k < 8; k++) {
+          const a0 = (k / 8) * Math.PI * 2;
+          const a1 = ((k + 1) / 8) * Math.PI * 2;
+          this.tri(v(p.x, p.z), v(p.x + Math.cos(a1) * half, p.z + Math.sin(a1) * half), v(p.x + Math.cos(a0) * half, p.z + Math.sin(a0) * half));
+        }
+      }
+    }
+  }
+
+  /** 平的多邊形 */
+  polygon(ring, h, lift) {
+    const contour = [];
+    for (let i = 0; i < ring.length; i += 2) contour.push(new Vector2(ring[i], ring[i + 1]));
+    if (contour.length < 3) return;
+    const faces = ShapeUtils.triangulateShape(contour, []);
+    const v = (p) => ({ x: p.x, y: h(p.x, p.y) + lift, z: p.y });
+    const clockwise = ShapeUtils.isClockWise(contour);
+    for (const [i, j, k] of faces) {
+      if (clockwise) this.tri(v(contour[i]), v(contour[k]), v(contour[j])); // 面朝上
+      else this.tri(v(contour[i]), v(contour[j]), v(contour[k]));
+    }
+  }
+
+  /** 空橋：架高的方管 */
+  tube(pts, width, height, h, base) {
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p = pts[i];
+      const q = pts[i + 1];
+      const l = Math.hypot(q.x - p.x, q.z - p.z) || 1;
+      const nx = (-(q.z - p.z) / l) * (width / 2);
+      const nz = ((q.x - p.x) / l) * (width / 2);
+      const y0 = h(p.x, p.z) + base;
+      const y1 = y0 + height;
+      const corner = (pt, sx, y) => ({ x: pt.x + nx * sx, y, z: pt.z + nz * sx });
+      const quad = (a, b, c, d) => {
+        this.tri(a, b, c);
+        this.tri(a, c, d);
+        this.tri(a, c, b);
+        this.tri(a, d, c);
+      };
+      quad(corner(p, 1, y0), corner(q, 1, y0), corner(q, 1, y1), corner(p, 1, y1));
+      quad(corner(p, -1, y0), corner(q, -1, y0), corner(q, -1, y1), corner(p, -1, y1));
+      quad(corner(p, -1, y1), corner(q, -1, y1), corner(q, 1, y1), corner(p, 1, y1));
+      quad(corner(p, -1, y0), corner(q, -1, y0), corner(q, 1, y0), corner(p, 1, y0));
+    }
+  }
+
+  geometry() {
+    if (this.pos.length === 0) return null;
+    const g = new BufferGeometry();
+    g.setAttribute('position', new Float32BufferAttribute(this.pos, 3));
+    g.computeVertexNormals();
+    return g;
+  }
+}
+
+function toPoints(flat) {
+  const pts = [];
+  for (let i = 0; i + 1 < flat.length; i += 2) pts.push({ x: flat[i], z: flat[i + 1] });
+  return pts;
+}
+
+function length(pts) {
+  let total = 0;
+  for (let i = 1; i < pts.length; i++) total += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
+  return total;
+}
+
+function numberTexture(text) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 214;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#f2f2ee';
+  ctx.font = 'bold 150px Arial, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.save();
+  ctx.scale(1, 1.6);
+  ctx.fillText(text, 64, 214 / 3.2);
+  ctx.restore();
+  const texture = new CanvasTexture(canvas);
+  texture.colorSpace = SRGBColorSpace;
+  return texture;
+}
+
+// ---------- 飛機（原創的雙發噴射客機造型，機頭朝 −Z） ----------
+
+const shared = {};
+function sharedGeometry() {
+  if (shared.body) return shared;
+  shared.body = new CylinderGeometry(2.0, 2.0, 30, 16, 1, true).rotateX(Math.PI / 2);
+  shared.nose = new SphereGeometry(2.0, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2).rotateX(-Math.PI / 2).scale(1, 0.95, 2.2);
+  shared.tail = new ConeGeometry(2.0, 8, 16, 1, true).rotateX(Math.PI / 2);
+  shared.wing = wingGeometry(17, 5.5, 1.6, 0.35);
+  shared.stab = wingGeometry(6.5, 3.2, 1.2, 0.18);
+  shared.fin = finGeometry();
+  shared.engine = new CylinderGeometry(1.05, 0.9, 4.2, 14).rotateX(Math.PI / 2);
+  shared.windows = new BoxGeometry(0.06, 0.4, 22);
+  shared.stripe = new BoxGeometry(0.05, 0.35, 30);
+  shared.gear = new CylinderGeometry(0.55, 0.55, 0.5, 10).rotateZ(Math.PI / 2);
+  shared.strut = new BoxGeometry(0.2, 1.6, 0.2);
+  return shared;
+}
+
+/** 後掠的機翼（從機身往右伸 span 公尺；左邊用 scale.x = −1） */
+function wingGeometry(span, root, tip, thick) {
+  const sweep = span * 0.45;
+  const p = [
+    [0, 0, -root / 2],
+    [span, 0, -root / 2 + sweep],
+    [span, 0, -root / 2 + sweep + tip],
+    [0, 0, root / 2],
+  ];
+  const pos = [];
+  const quad = (a, b, c, d) => pos.push(...a, ...b, ...c, ...a, ...c, ...d);
+  const up = p.map(([x, y, z]) => [x, y + thick / 2, z]);
+  const down = p.map(([x, y, z]) => [x, y - thick / 2, z]);
+  quad(up[0], up[3], up[2], up[1]);
+  quad(down[0], down[1], down[2], down[3]);
+  quad(up[0], up[1], down[1], down[0]);
+  quad(up[1], up[2], down[2], down[1]);
+  quad(up[2], up[3], down[3], down[2]);
+  const g = new BufferGeometry();
+  g.setAttribute('position', new Float32BufferAttribute(pos, 3));
+  g.computeVertexNormals();
+  return g;
+}
+
+function finGeometry() {
+  const pos = [];
+  const t = 0.2;
+  const p = [
+    [0, 0, 3.5],
+    [0, 7.5, 7.5],
+    [0, 7.5, 9.5],
+    [0, 0, 9.5],
+  ];
+  const l = p.map(([x, y, z]) => [x - t, y, z]);
+  const r = p.map(([x, y, z]) => [x + t, y, z]);
+  const quad = (a, b, c, d) => pos.push(...a, ...b, ...c, ...a, ...c, ...d);
+  quad(r[0], r[1], r[2], r[3]);
+  quad(l[0], l[3], l[2], l[1]);
+  quad(l[0], l[1], r[1], r[0]);
+  quad(l[1], l[2], r[2], r[1]);
+  const g = new BufferGeometry();
+  g.setAttribute('position', new Float32BufferAttribute(pos, 3));
+  g.computeVertexNormals();
+  return g;
+}
+
+export function makeAirliner(livery) {
+  const g = sharedGeometry();
+  const body = new MeshStandardMaterial({ color: livery.body, metalness: 0.25, roughness: 0.45 });
+  const stripe = new MeshStandardMaterial({ color: livery.stripe, roughness: 0.5 });
+  const tail = new MeshStandardMaterial({ color: livery.tail, roughness: 0.5, side: DoubleSide });
+  const dark = new MeshStandardMaterial({ color: '#1d242c', roughness: 0.3, metalness: 0.4 });
+  const grey = new MeshStandardMaterial({ color: '#9aa1a8', metalness: 0.5, roughness: 0.4, side: DoubleSide });
+  const plane = new Group();
+  plane.name = 'Airliner';
+  const add = (geometry, material, x, y, z, sx = 1) => {
+    const mesh = new Mesh(geometry, material);
+    mesh.position.set(x, y, z);
+    mesh.scale.x = sx;
+    mesh.castShadow = true;
+    plane.add(mesh);
+    return mesh;
+  };
+  const Y = 3.4; // 機身中心離地
+  add(g.body, body, 0, Y, 0);
+  add(g.nose, body, 0, Y, -15);
+  add(g.tail, body, 0, Y + 0.6, 19).scale.set(1, 0.7, 1);
+  add(g.windows, dark, 2.0, Y + 0.6, -1);
+  add(g.windows, dark, -2.0, Y + 0.6, -1);
+  add(g.stripe, stripe, 2.01, Y - 0.2, 0);
+  add(g.stripe, stripe, -2.01, Y - 0.2, 0);
+  add(new BoxGeometry(2.2, 0.5, 0.06), dark, 0, Y + 0.9, -17.3).rotation.x = -0.5; // 駕駛艙窗
+  add(g.wing, grey, 1.4, Y - 1.2, 1);
+  add(g.wing, grey, -1.4, Y - 1.2, 1, -1);
+  add(g.stab, grey, 0.5, Y + 0.8, 19.5);
+  add(g.stab, grey, -0.5, Y + 0.8, 19.5, -1);
+  add(g.fin, tail, 0, Y + 1.2, 11.2);
+  add(g.engine, grey, 6.2, Y - 2.2, -1.5);
+  add(g.engine, grey, -6.2, Y - 2.2, -1.5);
+  // 起落架
+  for (const [x, z] of [[0, -12], [2.4, 2], [-2.4, 2]]) {
+    add(g.strut, grey, x, 1.0, z);
+    add(g.gear, dark, x, 0.4, z);
+  }
+  plane.userData.setLivery = (l) => {
+    stripe.color.set(l.stripe);
+    tail.color.set(l.tail);
+  };
+  return plane;
+}

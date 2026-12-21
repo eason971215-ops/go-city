@@ -1,7 +1,8 @@
 // 把下載的原始地圖資料整理成遊戲用的地圖檔（只在資料更新時執行）：
 //   node tools/build-map.mjs data/raw public/data/xinyi-map.json
 // 輸入：data/raw/xinyi-osm.json（OpenStreetMap）、data/raw/terrain/*.png（地形高度）、data/raw/source.json
-// 輸出：遊戲直接讀取的 JSON（座標已換成公尺，x 往東、z 往南，原點在地圖中央）
+// 輸出：遊戲直接讀取的 JSON（座標已換成公尺，x 往東、z 往南）
+// 原點：source.json 的 origin（2026-12-21 地圖擴大到松山機場後，原點仍固定在原本信義區的中心，舊座標都不變）；沒有 origin 時用範圍中心。
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { decodePng } from './png.mjs';
@@ -13,9 +14,9 @@ const osm = JSON.parse(readFileSync(join(rawDir, source.osm.file), 'utf8'));
 const { bbox } = source;
 
 // ---------------------------------------------------------------------------
-// 座標換算：經緯度 → 公尺（以地圖範圍中心為原點）
-const lat0 = (bbox.south + bbox.north) / 2;
-const lon0 = (bbox.west + bbox.east) / 2;
+// 座標換算：經緯度 → 公尺
+const lat0 = source.origin?.lat ?? (bbox.south + bbox.north) / 2;
+const lon0 = source.origin?.lon ?? (bbox.west + bbox.east) / 2;
 const phi = (lat0 * Math.PI) / 180;
 const M_LAT = 111132.92 - 559.82 * Math.cos(2 * phi) + 1.175 * Math.cos(4 * phi) - 0.0023 * Math.cos(6 * phi);
 const M_LON = 111412.84 * Math.cos(phi) - 93.5 * Math.cos(3 * phi) + 0.118 * Math.cos(5 * phi);
@@ -426,6 +427,7 @@ const STYLE = {
   industrial: 'industrial',
   warehouse: 'industrial',
   garage: 'industrial',
+  hangar: 'industrial',
   garages: 'industrial',
 };
 
@@ -476,7 +478,8 @@ for (const way of ways.values()) {
   const t = way.tags;
   if (!t) continue;
   const isPart = Boolean(t['building:part']) && t['building:part'] !== 'no';
-  const isBuilding = Boolean(t.building) && t.building !== 'no';
+  // 機場的航廈、機棚：有些只標 aeroway 沒標 building，也當建築
+  const isBuilding = (Boolean(t.building) && t.building !== 'no') || t.aeroway === 'terminal' || t.aeroway === 'hangar';
   if (!isPart && !isBuilding) continue;
   if (t.building === 'roof' || t['building:part'] === 'roof') continue; // 遮雨棚，先不做
   if (isUnderground(t)) {
@@ -519,7 +522,8 @@ const buildings = [];
 const kindCounts = {};
 for (const shape of buildingShapes) {
   const t = shape.tags;
-  const kind = shape.part ? (t.building && t.building !== 'yes' ? t.building : shape.parent?.tags.building ?? 'yes') : t.building;
+  let kind = shape.part ? (t.building && t.building !== 'yes' ? t.building : shape.parent?.tags.building ?? 'yes') : t.building;
+  if (!kind || kind === 'yes') kind = t.aeroway === 'terminal' ? 'transportation' : t.aeroway === 'hangar' ? 'hangar' : kind ?? 'yes';
   const info = heightInfo(t, shape.id, kind);
   const style = STYLE[kind] ?? (info.height > 30 ? 'office' : 'home');
   kindCounts[style] = (kindCounts[style] ?? 0) + 1;
@@ -539,6 +543,7 @@ for (const shape of buildingShapes) {
     ring: flat(shape.ring),
     holes: shape.holes.map(flat),
     name: t.name ?? '',
+    ...(t.aeroway === 'terminal' || t.aeroway === 'hangar' ? { aero: t.aeroway } : {}),
   });
 }
 
@@ -579,6 +584,52 @@ for (const rel of relations) {
   addArea(assembleRings(outer), t);
 }
 areas.sort((a, b) => AREA_ORDER[a.kind] - AREA_ORDER[b.kind]);
+
+// --- 機場：跑道、滑行道（線，有寬度）、停機坪、直升機坪（面）、機場範圍 -------------------
+const AERO_WIDTH = { runway: 60, taxiway: 23, stopway: 60 };
+const aeroways = { lines: [], areas: [], gates: [], boundary: [] };
+for (const way of ways.values()) {
+  const t = way.tags;
+  if (!t?.aeroway) continue;
+  const pts = coordsOf(way.nodes);
+  if (pts.length < 2) continue;
+  const closed = way.nodes[0] === way.nodes[way.nodes.length - 1];
+  if (AERO_WIDTH[t.aeroway] && !(closed && t.area === 'yes')) {
+    const width = parseMeters(t.width) ?? AERO_WIDTH[t.aeroway];
+    aeroways.lines.push({ kind: t.aeroway, width: r1(width), ref: t.ref ?? '', pts: flat(pts) });
+  } else if ((t.aeroway === 'apron' || t.aeroway === 'helipad') && closed) {
+    const ring = cleanRing(pts);
+    if (ring) aeroways.areas.push({ kind: t.aeroway, ring: flat(ring) });
+  } else if (t.aeroway === 'aerodrome' && closed) {
+    const ring = cleanRing(pts);
+    if (ring) aeroways.boundary.push(flat(ring));
+  } else if (t.aeroway === 'jet_bridge') {
+    aeroways.lines.push({ kind: 'jet_bridge', width: 3.5, ref: '', pts: flat(pts) });
+  }
+}
+for (const n of nodes.values()) {
+  const t = n.tags;
+  if (t?.aeroway === 'parking_position' || t?.aeroway === 'gate') aeroways.gates.push(r1(n.x), r1(n.z), 0, 0); // 4 個一組：停機點 x, z、機頭朝向 dx, dz（0,0 = 不知道）
+}
+// 停機位有些畫成線（從滑行道到停機的點）：取最後一點
+for (const way of ways.values()) {
+  if (way.tags?.aeroway !== 'parking_position') continue;
+  const pts = coordsOf(way.nodes);
+  if (pts.length < 2) continue;
+  const a = pts[0];
+  const b = pts[pts.length - 1];
+  const l = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+  aeroways.gates.push(r1(b.x), r1(b.z), Math.round(((a.x - b.x) / l) * 100) / 100, Math.round(((a.z - b.z) / l) * 100) / 100); // 機頭朝向滑行道
+}
+for (const rel of relations) {
+  const t = rel.tags ?? {};
+  if (t.aeroway !== 'aerodrome') continue;
+  const outer = rel.members.filter((m) => m.type === 'way' && m.role !== 'inner').map((m) => ways.get(m.ref)).filter(Boolean);
+  for (const ring of assembleRings(outer)) {
+    const clean = cleanRing(ring);
+    if (clean) aeroways.boundary.push(flat(clean));
+  }
+}
 
 // --- 點：樹、公車站、捷運出口、路燈 ----------------------------------------
 const trees = [];
@@ -753,6 +804,7 @@ const map = {
   areas,
   points: { trees, busStops, subway, lamps },
   pois,
+  aeroways,
 };
 mkdirSync(dirname(outFile), { recursive: true });
 const json = JSON.stringify(map);

@@ -4,6 +4,7 @@ import { clamp } from '../utils/math.js';
 import { MOVIES, isChurch } from '../game/Shops.js';
 import { PAINTS } from '../game/Garage.js';
 import { metroStation, metroTrain } from '../transit/MetroInteriors.js'; // [交通] 捷運站、列車車廂
+import { airportTerminal, airplaneCabin } from '../transit/AirportInteriors.js';
 
 /**
  * 各種室內的擺設：依照建築的用途（銀行、超商、餐廳、警察局、百貨公司、車行、你的家…）
@@ -59,6 +60,7 @@ export function cuisineFor(door) {
 }
 
 const LAYOUTS = {
+  airport: airportTerminal, // [交通] 松山機場航廈
   convenience(door, rand) {
     const { width, depth } = roomSize(door, 9, 11, 10, 12, rand);
     const room = new RoomBuilder({ width, depth, height: 3.1, seed: door.id, floor: 'tile', wallColor: '#f7f7f5', lightColor: '#ffffff' });
@@ -857,6 +859,7 @@ export function planInterior(door, { isHome = false, night = 0, variant = null }
   const rand = createRandom(door.id * 13 + 7);
   RoomBuilder.night = night;
   if (variant === 'observatory') return LAYOUTS.observatory(door, rand);
+  if (door.flight) return airplaneCabin(door, rand); // [交通] 觀光飛行
   if (door.mrt) return variant === 'train' ? metroTrain(door, rand) : metroStation(door, rand, variant === 'arrive'); // [交通] 捷運
   if (isHome) return LAYOUTS.home(door, rand, { night });
   const use = door.use;

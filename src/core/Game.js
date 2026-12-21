@@ -588,6 +588,7 @@ export class Game {
     this.save.update(dt); // 有變動時幾秒內自動存檔
 
     this._updateCamera(dt);
+    this._updateDetailCulling(); // [大地圖] 遠的地方不畫小東西（行道樹、路燈、水塔…）
     if (!this.interiors.active) this.world.buildingDetails?.update(this.camera, this.quality.level); // [建築細節] 玩家附近的公寓：立體的鐵窗、陽台、冷氣（走遠了拆掉）
     this._updateCockpit(dt);
     this.playerCar.update(dt); // [V12 超跑] 發動／熄火、儀表、車燈、引擎聲（要在 _updateAudio 之前）
@@ -623,6 +624,15 @@ export class Game {
   }
 
   // ---------- 走路 ----------
+
+  /** [大地圖] 遠的地方不畫小東西：用鏡頭的位置；在觀景台、觀光飛行裡用窗外視角的位置 */
+  _updateDetailCulling() {
+    const culler = this.world.detailCuller;
+    if (!culler) return;
+    const view = this.interiors.active && this.interiors.room?.sky ? this.interiors.skyView : null;
+    if (view) culler.update(view.x, view.z);
+    else if (!this.interiors.active) culler.update(this.camera.position.x, this.camera.position.z);
+  }
 
   _updateOnFoot(dt, mouse) {
     const { player } = this;

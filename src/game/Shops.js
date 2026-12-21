@@ -190,6 +190,7 @@ const VERBS = {
   electronics: '買 3C',
   store: '買東西',
   station: '搭捷運', // [交通]
+  airport: '觀光飛行、報到櫃台', // [交通]
 };
 
 /** 地圖資料裡「宗教場所」也包含教會：教會不拜拜、不求籤，改成禱告和奉獻 */
@@ -275,7 +276,8 @@ export class Shops {
 
   /** 顯示地點的名稱、種類和地址（走進建築時） */
   describe(place, variant = null) {
-    if (variant === 'observatory') this.hud.showToast('台北 101 觀景台（89 樓・382 公尺）｜走到窗邊看看台北，望遠鏡可以看四個方向', 5200);
+    if (variant === 'flight') this.hud.showToast('GO 航空 觀光飛行｜從窗戶看出去：起飛、飛過台北 101、再降落｜按 E 可以快轉', 5200); // [交通]
+    else if (variant === 'observatory') this.hud.showToast('台北 101 觀景台（89 樓・382 公尺）｜走到窗邊看看台北，望遠鏡可以看四個方向', 5200);
     else if (this.isHome(place)) this.hud.showToast(['我的家', place.address].filter(Boolean).join('｜'), 3200);
     else if (place.mrt && this.hooks.transit) this.hud.showToast(this.hooks.transit().describe(place, variant), 4600); // [交通]
     else this._describe(place);
@@ -414,6 +416,9 @@ export class Shops {
       // [交通] 捷運：加值機（票價）、月台（選目的地上車）、車廂（快轉）
       case 'mrt':
         return this.hooks.transit ? () => this.hooks.transit().items(door, data) : null;
+      // [交通] 松山機場：報到櫃台、觀光飛行、飛行中快轉
+      case 'flight':
+        return this.hooks.transit?.()?.airport?.available ? () => this.hooks.transit().airport.items(door, data) : null;
       default:
         return null;
     }

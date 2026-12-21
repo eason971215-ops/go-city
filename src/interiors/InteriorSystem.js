@@ -88,6 +88,16 @@ export class InteriorSystem {
     return this.room?.bounds ?? null;
   }
 
+  /**
+   * [交通] 換窗外的視角（觀光飛行：每一幀跟著飛機走）。yaw：房間的 −Z 在外面世界的方向；null = 不改。
+   * view 換成別的物件時，要藏起來的東西重新找。
+   */
+  setSkyView(view, yaw = null) {
+    if (view !== this.skyView) this._viewObjects = null;
+    this.skyView = view;
+    if (yaw !== null) this._yaw = yaw;
+  }
+
   /** 觀景台的窗外能不能畫出真實的城市 */
   get canSky() {
     return Boolean(this.outdoor && this.skyView);

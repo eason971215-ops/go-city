@@ -40,6 +40,7 @@ export const USES = {
   office: { label: '辦公大樓', icon: '', color: '#9aa4b2' },
   home: { label: '住宅', icon: '', color: '#9aa4b2' },
   station: { label: '捷運站', icon: 'M', color: '#1e90ff', sign: ['#0b4f9c', '#ffffff'], real: true },
+  airport: { label: '機場航廈', icon: '機', color: '#3aa0ff', sign: ['#0d3b66', '#ffffff'], real: true }, // [交通] 松山機場
 };
 
 /** 門口有招牌的種類（招牌貼圖上每一格的順序） */
@@ -52,6 +53,7 @@ const NOT_ENTERABLE = new Set(['garage', 'garages', 'shed', 'roof', 'carport', '
 export function buildingUse(b) {
   // 運動中心、體育館是健身房（地圖資料裡信義運動中心因為裡面有超商被標成超商，體育館沒有標用途）
   if (/運動中心$|^體育館$/.test(b.name ?? '')) return 'gym';
+  if (b.aero === 'terminal' && !/觀景台/.test(b.name ?? '')) return 'airport'; // [交通] 航廈（裡面的商家不算）
   if (b.use) return b.use;
   const kind = b.kind;
   if (NOT_ENTERABLE.has(kind)) return null;

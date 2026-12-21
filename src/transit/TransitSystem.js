@@ -1,6 +1,7 @@
 import { BoxGeometry, CanvasTexture, DoubleSide, Group, InstancedMesh, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, PlaneGeometry, SRGBColorSpace } from 'three';
-import { findMetroStations, metroFare, METRO_LINES } from './MetroLines.js';
+import { findMetroStations, metroFare, METRO_LINES, stationLines } from './MetroLines.js';
 import { BusRide } from './BusRide.js';
+import { Airport } from './Airport.js';
 import './transit.css';
 
 /**
@@ -31,6 +32,7 @@ export class TransitSystem {
     for (const door of this.entrances) settle(door, world);
     this.ride = null;
     this.busRide = game.jobs ? new BusRide(game) : null; // 搭公車（站牌按 E）
+    this.airport = game.world?.map?.aeroways ? new Airport(game) : null; // 松山機場（跑道、停機坪、飛機起降）
     this._stopDoors = null;
     this._offset = 0;
     this._speed = 0;
@@ -97,7 +99,8 @@ export class TransitSystem {
     const line = station.line;
     if (variant === 'train') return `GO 捷運${line.name}｜往 ${this._towards(this.ride)}｜在車廂裡可以走動，按 E 快轉`;
     if (variant === 'arrive') return `${station.name}站到了｜出站請往後走（出口在閘門那邊）`;
-    return `捷運${station.name}站（GO 捷運${line.name}）｜${door.address}｜走到月台門前按 E 搭車`;
+    const names = stationLines(station).map((s) => s.line.name).join('、');
+    return `捷運${station.name}站（GO 捷運${names}${stationLines(station).length > 1 ? '・轉乘站' : ''}）｜${door.address}｜走到月台門前按 E 搭車`;
   }
 
   /** 站裡、車上按 E 的選單（Shops 的 'mrt' 站點） */
@@ -119,39 +122,48 @@ export class TransitSystem {
         },
       ];
     }
+    const here = stationLines(station); // 轉乘站：每條線各一個
+    const multi = here.length > 1;
     if (kind === 'fares') {
-      return line.list.filter((s) => s !== station).map((s) => {
-        const hops = Math.abs(s.index - station.index);
-        return { label: `到 ${s.name}站`, detail: `${hops} 站`, price: metroFare(hops), action: () => 'keep' };
-      });
+      return here.flatMap((at) =>
+        at.line.list.filter((s) => s !== at).map((s) => {
+          const hops = Math.abs(s.index - at.index);
+          return { label: `${multi ? `${at.line.name}・` : ''}到 ${s.name}站`, detail: `${hops} 站`, price: metroFare(hops), action: () => 'keep' };
+        }),
+      );
     }
-    // 月台：選要去哪一站
-    const items = line.list
-      .filter((s) => s !== station)
-      .sort((a, b) => Math.abs(a.index - station.index) - Math.abs(b.index - station.index))
-      .map((s) => {
-        const hops = Math.abs(s.index - station.index);
-        const fare = metroFare(hops);
-        return {
-          label: `到 ${s.name}站`,
-          detail: `${hops} 站，坐車大約 ${Math.round(hops * (HOP_TIME + DWELL_TIME) - DWELL_TIME)} 秒（往 ${line.ends[s.index > station.index ? 1 : 0]}）`,
-          price: fare,
-          action: () => {
-            if (!game.life.pay(fare)) {
-              game.hud.showToast(`GO 卡餘額不夠：要 $${fare}`, 2600);
-              game.audio?.chime('fail');
-              return 'keep';
-            }
-            this._start(station, s);
-            return undefined;
-          },
-        };
-      });
-    const other = METRO_LINES.find((l) => l !== line && l.list?.length);
-    if (other) {
+    // 月台：選要去哪一站（轉乘站：每條線都列出來）
+    const items = here.flatMap((at) =>
+      at.line.list
+        .filter((s) => s !== at)
+        .sort((a, b) => Math.abs(a.index - at.index) - Math.abs(b.index - at.index))
+        .map((s) => {
+          const hops = Math.abs(s.index - at.index);
+          const fare = metroFare(hops);
+          return {
+            label: `${multi ? `${at.line.name}・` : ''}到 ${s.name}站`,
+            detail: `${hops} 站，坐車大約 ${Math.round(hops * (HOP_TIME + DWELL_TIME) - DWELL_TIME)} 秒（${at.line.name}往 ${at.line.ends[s.index > at.index ? 1 : 0]}）`,
+            price: fare,
+            action: () => {
+              if (!game.life.pay(fare)) {
+                game.hud.showToast(`GO 卡餘額不夠：要 $${fare}`, 2600);
+                game.audio?.chime('fail');
+                return 'keep';
+              }
+              this._start(at, s);
+              return undefined;
+            },
+          };
+        }),
+    );
+    const others = METRO_LINES.filter((l) => l.list?.length && !here.some((at) => at.line === l));
+    for (const other of others) {
+      const transfer = other.list.find((s) => METRO_LINES.some((l) => l !== other && here.some((at) => at.line === l) && l.list?.some((t) => t.name === s.name)));
       items.push({
         label: `要去${other.name}的站？`,
-        detail: `${other.name}（${other.list.map((s) => s.name).join('、')}）在${other.road}，地圖裡兩條線沒有轉乘站，要走過去搭`,
+        detail: transfer
+          ? `${other.name}（${other.list.map((s) => s.name).join('、')}）：先坐到「${transfer.name}」站換車`
+          : `${other.name}（${other.list.map((s) => s.name).join('、')}）在${other.road}，要走過去搭`,
         action: () => 'keep',
       });
     }
@@ -205,8 +217,9 @@ export class TransitSystem {
     } else if (this._tunnel.parent) {
       this._tunnel.parent.remove(this._tunnel);
     }
-    this._setBoard(inTrain && this.ride ? this._boardFor(this.ride) : '');
     this.busRide?.update(dt);
+    this.airport?.update(dt);
+    this._setBoard(inTrain && this.ride ? this._boardFor(this.ride) : this.airport?.boardText || '');
   }
 
   _updateRide(dt, ride) {

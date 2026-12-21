@@ -59,6 +59,36 @@ export function drawXinyiMinimap(map, graph, { scale = 1, margin = 160 } = {}) {
     ctx.fill();
   }
 
+  // [交通] 機場：草地、停機坪、滑行道、跑道（地圖資料有 aeroways 才畫）
+  const aero = map.aeroways;
+  if (aero) {
+    ctx.fillStyle = '#b7c99a';
+    for (const ring of aero.boundary) {
+      fillRing(ring);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#c9cacb';
+    for (const area of aero.areas) {
+      fillRing(area.ring);
+      ctx.fill();
+    }
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'butt';
+    for (const kind of ['taxiway', 'stopway', 'runway']) {
+      ctx.strokeStyle = kind === 'runway' ? '#55585c' : '#8a8c90';
+      for (const line of aero.lines) {
+        if (line.kind !== kind) continue;
+        ctx.lineWidth = line.width;
+        ctx.beginPath();
+        for (let i = 0; i < line.pts.length; i += 2) {
+          if (i === 0) ctx.moveTo(line.pts[i], line.pts[i + 1]);
+          else ctx.lineTo(line.pts[i], line.pts[i + 1]);
+        }
+        ctx.stroke();
+      }
+    }
+  }
+
   // 道路：先畫人行道（比較寬），再畫路面，最後畫主要道路的中線
   const trace = (e) => {
     const { x, z, count } = e.line;
