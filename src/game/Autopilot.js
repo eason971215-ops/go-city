@@ -1,0 +1,1353 @@
+import { clamp } from '../utils/math.js';
+import { distanceToObb } from '../physics/obb.js';
+import '../ui/autopilot.css';
+
+/**
+ * [自動駕駛] 在全螢幕地圖（M）點一個地方按「自動駕駛到這裡」，或導航中按 P：車子自己開到目的地。
+ *
+ * 開法就是路上 NPC 司機的程式（TrafficSystem）：沿著車道開、紅燈停、黃燈來不及停就過、和前車保持距離、
+ * 路口讓車（左轉讓直行、支道讓幹道）、遇到過馬路的行人停下來、彎道前減速、卡住時倒車再試。
+ * 只有「到了路口要轉去哪裡」改成照路線走（NPC 是隨機選的）：
+ * 在車道網上找最快的路線（照單行道、不迴轉、只走 NPC 會開的路，不走穿過路口會撞到房子的轉彎、盡量不走被路邊停車擋住的路），導航的路線也換成這條，
+ * 小地圖和全螢幕地圖上畫的就是車子要開的路。
+ *
+ * - 車子離車道有點遠（例如停在路邊）：先慢慢併進最近的車道，再交給 NPC 司機開。
+ * - 快到的時候慢慢減速，停在目的地旁邊的車道上，然後換回玩家自己開。
+ * - 玩家踩油門、煞車、轉方向盤或拉手煞車（鍵盤、觸控都算），或按 P、按「停止」，就馬上換回自己開。
+ * - 被撞歪、偏離車道：先停下來，再接回車道繼續開；一直接不回去、或前面一直過不去，就換回玩家開。
+ * - 前面有不會動的車擋路（撞壞沒人開的 NPC 車、路邊停的車、玩家丟下的車、卡在它們後面的 NPC 車）：NPC 司機只會停下來一直等，
+ *   自動駕駛會換到旁邊的車道繞過去；擋在路口另一邊就轉進別條車道或改走別條路；都不行才換回玩家開。
+ * - 路口裡有卡住不動、車身沒擋到自己路線的車：等一陣子就不等它了；和 NPC 車互相等（並排卡住）：倒車讓一下。
+ * - 塞車：一直不動就試著改路；3 分鐘前進不到 30 公尺就換回玩家開；目的地附近塞住就當作到了。
+ * - 公車、卡車：路線盡量不迴轉、不鑽巷子（車身長，轉不過去、轉彎時車尾會掃到路燈和旁邊的車）。
+ * - 打工的目的地（計程車接送客、公車站）：停好等下一站，打工換了目的地就自己開過去（打工自己判斷有沒有到）。
+ * - 選單開著（例如 J 打工選單）時照遊戲原本的規則煞停；按 F 下車時先停車。
+ * - 超跑沒發動會先幫忙發動，並換成自動換檔（自動駕駛不會用撥片）。
+ * - 只有信義區（真實地圖）有：棋盤城市的道路網是另一套。
+ *
+ * 不改 TrafficSystem 本身：用 Object.create(traffic) 做一個「分身」，它的道路網的 chooseNext 換成照路線選，
+ * 其他（開車、跟車、紅綠燈、路口規則）都直接用 NPC 的程式。開車的時候玩家的車帶著 car.ai，
+ * 路上的 NPC 和行人也會把它當成一般的 AI 車（路口讓車、行人過馬路的判斷都一樣）。
+ */
+
+const STRAIGHT = 0.42; // 轉向角小於這個（弧度）算直走（和 OsmRoadNetwork 一樣）
+const UTURN = 2.4; // 大於這個算髮夾彎（和 OsmRoadNetwork 一樣）
+const ADOPT_RANGE = 12; // 車子離車道多遠以內才接得上（公尺）
+const ADOPT_AHEAD = 25; // 在大路口中間：路口另一邊、車頭前方的車道起點這麼遠以內也接得上（公尺）
+const ADOPT_ALIGN = 0.45; // 車頭和車道方向夾角的餘弦至少這麼多（約 63 度以內）
+const HANDOVER_OFFSET = 0.8; // 離車道中心這麼近、方向也對了，就交給 NPC 司機開
+const HANDOVER_ALIGN = 0.94;
+const MERGE_SPEED = 4; // 併進車道時開多快（公尺/秒）
+const MERGE_TIMEOUT = 20; // 這麼久還併不進去就放棄（秒）
+const WEDGE_TIME = 1.2; // 併車道時踩油門卻開不動（卡在路樹、燈桿、路緣）這麼久：方向盤打反邊倒車一下（三點迴轉）
+const BACK_TIME = 1.4; // 倒車多久
+const BACK_TRIES = 4; // 最多倒車幾次
+const MERGE_DEADLOCK = 4; // 併車道時和旁邊的 NPC 車互相等這麼久（秒；它在等我、我也在等它）：先倒車讓一下
+const MUTUAL_WAIT = 3; // 開車時和前面、旁邊的 NPC 車互相等這麼久（秒；例如並排停著的機車）：倒車讓一下
+const MUTUAL_BACK = 1.2; // 倒車多久（秒）
+const START_TIMEOUT = 8; // 等超跑發動最多幾秒
+const GOAL_SLACK = 30; // 終點車道：離目的地不比最近的車道遠超過這麼多（公尺）
+const GOAL_MAX = 250; // 離目的地更遠的車道不當終點
+const SIDE_COST = 2; // 終點車道離目的地每遠 1 公尺多算幾秒（優先停在目的地旁邊、目的地那一側）
+const TURN_COST = { straight: 0, right: 3, left: 7, sharp: 45 }; // 路口轉彎多算幾秒
+const BIG_SHARP_COST = 900; // 公車、卡車在路口迴轉（例如有分隔島的大路）：車身太長轉不過去，沒有別條路才這樣走
+const SIGNAL_COST = 5; // 有紅綠燈的路口多算幾秒（平均要等一下紅燈）
+const NONCORE_FACTOR = 1.6; // 不在主要路網的車道（死巷、只進不出）：時間乘上這個
+const NONCORE_COST = 15;
+const MINOR_FACTOR = 1.3; // 巷弄（等級 2 以下）：常有機車、行人、路邊停車，開不快；時間乘上這個（優先走大馬路）
+const JUNCTION_COST = 2; // 每過一個路口多算幾秒（減速、讓車）
+const BLOCKED_COST = 600; // 整個方向都被路邊停車擋住（停的車就在車道上，NPC 司機過不去，只會排在後面）：沒有別條路才走
+const NARROW_COST = 40; // 公車、卡車開進窄巷
+const BIG_MINOR_COST = 120; // 公車、卡車開進巷子（車身長，轉彎時車尾會掃到路燈、路邊的車）：盡量走大路
+const STOP_DECEL = 2.2; // 快到目的地時減速的力道（公尺/秒²）
+const ARRIVE_GAP = 1.6; // 停在離終點幾公尺內就算到了
+const STUCK_LIMIT = 25; // 卡住多久（等紅燈、排隊不算）就換回玩家開（秒）
+const SCRAPE_LIMIT = 3; // NPC 司機倒車重試三次還是轉不過去（卡在路樹、燈桿、路緣）：再卡這麼久就自己倒車接回車道
+const SCRAPE_TRIES = 2; // 一分鐘內最多這樣接回幾次，再卡住就換回玩家開
+const LOST_LIMIT = 5; // NPC 司機放棄（被撞歪、偏離車道）後，多久接不回車道就換回玩家開（秒）
+const LOST_RETRY = 0.25; // 接回車道時，每隔幾秒找一次
+const LOSE_WINDOW = 4; // 接上車道後這麼快（秒）又放棄，算是一直接不回去
+const LOSE_LIMIT = 8; // 連續這樣幾次就換回玩家開
+const GOAL_MOVE = 10; // 導航的目的地移動超過這麼多（公尺）才重新找路
+const JOB_SLACK = 4; // 打工的目的地在路邊（接客、公車站）：只停在目的地那一側的車道
+const BLOCK_SEE = 60; // 前面這麼近以內有不會動的車擋路才處理（公尺；NPC 司機開到路口前就會看到路口另一邊）
+const BLOCK_DELAY = 0.4; // 擋住這麼久才處理（秒），之後每次再試多等一下
+const BLOCK_RETRY = 1.5;
+const BLOCK_TRIES = 3; // 同一台車最多試幾次繞過去
+const BLOCK_GIVEUP = 6; // 繞不過去、停著等這麼久就換回玩家開（秒）
+const BLOCK_NEAR_GOAL = 12; // 擋路的車就在目的地前面：停在這裡就算到了
+const NEAR_STOP = 30; // 被擋住或塞住時，離要停的地方（沿著路）這麼近也算到了（公尺）
+const JOB_NEAR = 5; // 打工的上下車點要停得準（計程車、公車站）：離這麼近才算
+const JAM_ARRIVE = 6; // 目的地就在前面、塞住這麼久（秒）：停在這裡就算到了
+const BOX_PATIENCE = 6; // 在停止線讓路口裡的車這麼久（秒）：看看是不是在等卡在路口裡不會動的車
+const BOX_STILL = 8; // 路口裡的車停著不動這麼久（秒）：當成卡住了，車身沒擋到自己的路線就不等它
+const BLOCK_JAMMED = 3; // 前面的 NPC 車想開卻開不動這麼久（秒；卡在路樹、燈桿、路緣）：也算不會動的車
+const BLOCK_CHAIN = 10; // 往前追幾台車：排在不會動的車後面的一整排車（例如巷子裡停著的車後面卡了 5 台 NPC）也算不會動
+const BLOCK_STILL = 20; // 前面的 NPC 車停著不動這麼久（秒；不是在等紅燈，例如在路口一直讓車）：試著換車道繞過去（不放棄，可能只是塞車）
+const JAM_PROGRESS = 6; // 塞車時往前開了這麼多（公尺）就重新算停了多久
+const SLOW_DISTANCE = 30; // 要往前開這麼遠（公尺）才算有在前進
+const SLOW_GIVEUP = 180; // 這麼久（秒，等紅燈也算）都沒前進這麼遠：塞死了（車陣偶爾挪一點也一樣），換回玩家開
+const AVOID_TIME = 120; // 被擋住的路，這段時間內找路時先不走（秒）
+const AVOID_COST = 400;
+const JAM_REROUTE = 25; // 停著不動（不是在等紅燈、不是在路口讓車）這麼久：試試看改走別條路（秒），之後每次多等一倍
+const JAM_DETOUR_MAX = 60; // 塞車時改走的路最多比原本的路多花這麼久（秒），不然繼續等
+const JAM_GIVEUP = 90; // 塞住這麼久就換回玩家開
+/** 玩家自己操作：按住這些鍵（觸控的搖桿、踏板也是這些鍵）就換回自己開 */
+const MANUAL_KEYS = ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'];
+
+export class Autopilot {
+  constructor(game) {
+    this.game = game;
+    this.available = Boolean(game.roads?.buildPath && game.traffic); // 真實地圖（信義區）才有
+    this.state = 'off'; // off｜start 等超跑發動｜merge 併進車道｜drive NPC 司機在開
+    this.car = null; // 正在自動駕駛的車
+    this.goal = null; // { x, z, name } 目的地
+    this.route = null; // 路線：一組組車道（同一段路、同一個方向的幾條車道），第 0 組是出發的那一組
+    this._step = 0; // 現在開在路線的第幾組
+    this._lane = null; // 併進車道時，要併進哪一條
+    this._timer = 0;
+    this._lostTime = 0;
+    this._retry = 0;
+    this._cranked = false;
+    this._cruise = 12;
+    this._stop = null; // { pathS, x, z } 終點：NPC 司機的路徑上要停在哪裡
+    this._stopLane = undefined; // 算終點時的車道（換了車道就重算）
+    this._stopNext = undefined;
+    this._reroute = false; // 路線改了：等一下也更新導航畫的路線
+    this._ends = null; // 目的地附近可以停的車道組
+    this._graph = null; // 車道組的路網（第一次用到時建立）
+    this._pilot = null; // 照路線選路口的 NPC 司機（TrafficSystem 的分身）
+    this._planner = (x, z) => this._navPath(x, z); // 給導航用（Navigation.planner）
+    this._clock = 0; // 自動駕駛開了多久（秒；避開被擋住的路用）
+    this._job = false; // 目的地是打工的（停好等下一站）
+    this._navDone = false; // 導航已經說過「已抵達」了
+    this._blockTime = 0; // 被不會動的車擋住多久了
+    this._blocker = null; // 擋路的是哪一台車
+    this._tries = 0; // 試過幾次繞過它
+    this._avoid = new Map(); // 被擋住的路（車道組的編號 → 到什麼時候以前先不走）
+    this._forceLane = null; // 下一個路口一定要轉進這條車道（另一條被擋住了）
+    this._still = 0; // 停著不動多久了（等紅燈不算）
+    this._wedged = 0; // 併車道時踩油門卻開不動多久了
+    this._backing = 0; // 還要倒車多久
+    this._backSteer = 0;
+    this._backs = 0; // 這次併車道倒車過幾次
+    this._scrapes = 0; // NPC 司機轉不過去、自己接回車道的次數
+    this._scrapeClock = -Infinity;
+    this._loses = 0; // 連續接不回車道幾次
+    this._mutual = 0; // 和 NPC 車互相等多久了
+    this._mutualBacks = 0; // 為了讓 NPC 車倒車過幾次
+    this._loseClock = -Infinity;
+    this._jams = 0; // 塞車時試過幾次改走別條路
+    this._jamAt = null; // 從哪裡開始停著不動（往前挪一段就重新算）
+    this._slowAt = null; // 上次「有在前進」的地方和時間
+    this._badge = null;
+    this._badgeText = '';
+    if (this.available) {
+      // 開車提示列、說明裡的「P 自動駕駛」
+      for (const id of ['hint-autopilot-drive', 'controls-autopilot', 'touch-autopilot']) {
+        const el = document.getElementById(id);
+        if (el) el.hidden = false;
+      }
+    }
+  }
+
+  get active() {
+    return this.state !== 'off';
+  }
+
+  /** P 鍵：開始或結束 */
+  toggle() {
+    if (this.active) this.stop('自動駕駛結束，換你開');
+    else this.start();
+  }
+
+  /** 開始自動駕駛（開去導航的目的地）；不能開始時顯示原因，回傳 false */
+  start() {
+    const game = this.game;
+    const hud = game.hud;
+    if (this.active) return true;
+    if (!this.available) {
+      hud.showToast('自動駕駛只有信義區（真實地圖）才有', 2400);
+      return false;
+    }
+    const car = game.mode === 'driving' && !game.interiors?.active ? game.vehicle : null;
+    if (!car) {
+      hud.showToast('上車後才能自動駕駛', 2000);
+      return false;
+    }
+    const target = game.navigation?.target;
+    if (!target) {
+      hud.showToast('先按 M 打開地圖，選一個地方再自動駕駛', 2600);
+      return false;
+    }
+    const pick = this._findLane(car);
+    if (!pick) {
+      hud.showToast('自動駕駛：附近找不到可以接上的車道，先把車開到馬路上（車頭朝行車方向）', 3400);
+      return false;
+    }
+    const kind = car.spec.kind;
+    this._cruise = game.config.traffic.cruiseSpeed * (kind === 'scooter' ? 1.05 : kind === 'bus' ? 0.8 : kind === 'truck' ? 0.9 : 1);
+    this.car = car;
+    this.goal = { x: target.x, z: target.z, name: target.name };
+    this._job = Boolean(target.job);
+    this._ends = null;
+    if (!this._planFrom(pick.lane, pick.s)) {
+      this.car = null;
+      this.goal = null;
+      hud.showToast('自動駕駛：找不到開得到那裡的路線', 2600);
+      return false;
+    }
+    this._pilot ??= this._makePilot();
+    this._lane = pick.lane;
+    this._timer = 0;
+    this._resetMerge();
+    this._scrapes = 0;
+    this._lostTime = 0;
+    this._cranked = false;
+    this._reroute = false;
+    this._navDone = false;
+    this._clearBlock();
+    car.ai = null;
+    this.state = this._prepareEngine(car) ? 'merge' : 'start';
+    const nav = game.navigation;
+    nav.planner = this._planner;
+    nav.reroute?.(); // 導航改畫自動駕駛的路線
+    hud.showToast(`自動駕駛：前往${this.goal.name}（踩油門、煞車或轉方向就換回自己開）`, 3400);
+    game.audio?.chime('toggle');
+    this._showBadge(true);
+    return true;
+  }
+
+  /** 結束自動駕駛，換回玩家自己開；message 有值就顯示 */
+  stop(message = null, { hold = false } = {}) {
+    if (this.state === 'off') return;
+    const game = this.game;
+    const car = this.car;
+    this.state = 'off';
+    if (car) {
+      car.ai = null; // NPC 司機下車：路口的佔用、讓車都會自動解除
+      car.lost = false;
+      if (game.vehicle === car) car.driven = true;
+      Object.assign(car.controls, { throttle: 0, brake: 0, steer: 0, handbrake: false, autoBrake: hold });
+    }
+    this.car = null;
+    this.route = null;
+    this._lane = null;
+    this._stop = null;
+    this._stopLane = undefined;
+    this._clearBlock();
+    const nav = game.navigation;
+    if (nav?.planner === this._planner) {
+      nav.planner = null;
+      nav.reroute?.(); // 還在導航的話，換回一般的導航路線
+    }
+    this._showBadge(false);
+    if (message) game.hud.showToast(message, 2600);
+  }
+
+  /** 開車時每格畫面呼叫（Game._updateDriving：鍵盤設定油門方向盤之後、車輛物理之前） */
+  update(dt) {
+    if (this.state === 'off') return;
+    const game = this.game;
+    if (game.vehicle !== this.car || game.mode !== 'driving' || game.interiors?.active) {
+      this.stop();
+      return;
+    }
+    if (game._wasted) {
+      this.stop('自動駕駛結束');
+      return;
+    }
+    // 選單開著（例如 J 打工選單）或拿著手機：照 _updateDriving 的規則煞停，自動駕駛先暫停（方向鍵是在選選項，不算接手）
+    if (game.menu?.isOpen || game.phone?.isOpen) return;
+    // 按了 F 要下車：先停車（_updateDriving 會自動煞車，停下來就下車）
+    if (game._exitPending) {
+      this.stop('自動駕駛結束：停車準備下車', { hold: true });
+      return;
+    }
+    // 玩家自己踩油門、煞車、轉方向：換回自己開
+    if (this._manual()) {
+      this.stop('你接手了：自動駕駛結束');
+      return;
+    }
+    this._clock += dt;
+    if (!this._syncGoal()) return;
+    if (this.state === 'start') this._waitEngine(dt);
+    else if (this.state === 'merge') this._merge(dt);
+    else if (this.state === 'wait') this._hold();
+    else this._drive(dt);
+    if (this._reroute && this.state !== 'off') {
+      this._reroute = false;
+      game.navigation.reroute?.();
+    }
+    this._updateBadge();
+  }
+
+  // ---------- 開車 ----------
+
+  _manual() {
+    const input = this.game.input;
+    return MANUAL_KEYS.some((code) => input.isDown(code));
+  }
+
+  /** NPC 司機的分身：開車的程式都和路上的 NPC 一樣，只有路口怎麼轉改成照路線 */
+  _makePilot() {
+    const traffic = this.game.traffic;
+    const network = Object.create(traffic.network);
+    network.chooseNext = (lane, rand, avoidRight, big) => this._choose(lane, rand, avoidRight, big);
+    const pilot = Object.create(traffic);
+    pilot.network = network;
+    // NPC 司機放棄時會把車變成「沒人開」：玩家還坐在車上，車子要保持可以開
+    pilot.release = (car, lost = false) => {
+      traffic.release(car, lost);
+      if (car === this.car && this.game.vehicle === car) car.driven = true;
+    };
+    // 路口裡有卡住不動的車（卡在路樹上、互相擋住），NPC 司機會在停止線一直等（整個路口塞死）：
+    // 等一陣子之後，車身沒擋到自己路線的就不等它，小心開過去（前面真的有車或有人，NPC 司機還是會停）
+    const mustWait = traffic._mustWait;
+    pilot._mustWait = (car, ai) => {
+      const node = ai.node;
+      const box = node.box;
+      if (!box || ai.yieldTime < BOX_PATIENCE) return mustWait.call(pilot, car, ai);
+      const ignore = box.filter((other) => other !== car && other.speed < 0.3 && (other.ai?.still ?? 0) > BOX_STILL && !this._onPath(other, ai.connPts, car));
+      if (!ignore.length) return mustWait.call(pilot, car, ai);
+      node.box = box.filter((other) => !ignore.includes(other));
+      try {
+        return mustWait.call(pilot, car, ai);
+      } finally {
+        node.box = box;
+      }
+    };
+    return pilot;
+  }
+
+  /** 這台車的車身有沒有擋在路線（[x0, z0, x1, z1, …]）上 */
+  _onPath(other, pts, car) {
+    const margin = car.halfWidth + 0.6;
+    for (let i = 0; i < pts.length; i += 2) if (distanceToObb(other, pts[i], pts[i + 1]) < margin) return true;
+    return false;
+  }
+
+  /** 到了路口要轉去哪一條車道：照路線走；不在路線上（被撞到別條車道）就從這裡重新找路 */
+  _choose(lane, rand, avoidRight, big) {
+    const base = this.game.roads;
+    if (this.state === 'off' || !this.route) return base.chooseNext(lane, rand, avoidRight, big);
+    let i = this.route.indexOf(lane.siblings, this._step);
+    if (i < 0) {
+      if (!this._planFrom(lane, 0)) return base.chooseNext(lane, rand, avoidRight, big);
+      i = 0;
+      this._reroute = true;
+    }
+    this._step = i;
+    const route = this.route;
+    if (i === route.length - 1) return { turn: 'stop', lane }; // 最後一段：開到目的地旁邊停下來
+    const next = route[i + 1];
+    // 從這條車道轉過去都會撞到房子（只有隔壁的車道轉得過去）：這個路口照 NPC 的選法走，下一段再重新找路
+    if (lane.walled && next.every((exit) => lane.walled.has(exit.index))) return base.chooseNext(lane, rand, avoidRight, big);
+    const turn = turnOf(lane, next[0]);
+    const force = this._forceLane;
+    this._forceLane = null;
+    if (force && force.siblings === next && !lane.walled?.has(force.index)) return { turn, lane: force }; // 原本要轉進的車道被擋住了
+    const after = i + 2 < route.length ? turnOf(next[0], route[i + 2][0]) : null;
+    return { turn, lane: pickLane(lane, next, turn, after) };
+  }
+
+  /** 超跑：沒發動就先發動、換成自動換檔；回傳現在能不能開 */
+  _prepareEngine(car) {
+    const game = this.game;
+    const dtr = car.drivetrain;
+    if (!dtr) return true;
+    if (dtr.manual) dtr.manual = false; // 自動駕駛不會用撥片換檔
+    if (game.p1Car?.car === car) {
+      if (!dtr.ready && !this._cranked && !(game.p1Car.startTimer >= 0)) {
+        this._cranked = true;
+        game.p1Car._power?.(true);
+      }
+      return Boolean(dtr.ready);
+    }
+    if (game.playerCar?.car === car) {
+      if ((dtr.state === 'off' || dtr.state === 'stopping') && !game.playerCar.pending && !this._cranked) {
+        this._cranked = true;
+        game.playerCar._press?.('start');
+      }
+      return Boolean(dtr.running);
+    }
+    return true;
+  }
+
+  /** 停著不動（放開油門、自動煞車） */
+  _hold() {
+    Object.assign(this.car.controls, { throttle: 0, brake: 0, steer: 0, handbrake: false, autoBrake: true });
+  }
+
+  _waitEngine(dt) {
+    this._hold();
+    const car = this.car;
+    this._timer += dt;
+    if (this._prepareEngine(car)) {
+      this.state = 'merge';
+      this._timer = 0;
+    } else if (this._timer > START_TIMEOUT) this.stop('自動駕駛：引擎沒有發動，換你開');
+  }
+
+  /** 併進車道：往車道前方的一點開過去；夠近、方向也對了就交給 NPC 司機 */
+  _merge(dt) {
+    const car = this.car;
+    const lane = this._lane;
+    const p = car.position;
+    const hit = projectLine(lane.line, p.x, p.z);
+    const align = car.fx * hit.tx + car.fz * hit.tz;
+    if (hit.d < HANDOVER_OFFSET && align > HANDOVER_ALIGN && hit.s > 0.3) {
+      this._handover(lane, hit);
+      return;
+    }
+    if (lane.length - hit.s < 5) {
+      // 車道快到盡頭（前面是路口）還沒完全併好：差不多了就交給 NPC 司機，不然重新找一條
+      if (hit.d < 2.5 && align > 0.8) this._handover(lane, hit);
+      else this._lose();
+      return;
+    }
+    this._timer += dt;
+    if (this._timer > MERGE_TIMEOUT) {
+      this.stop('自動駕駛：沒辦法併進車道，換你開');
+      return;
+    }
+    if (this._backing > 0) {
+      this._back(dt);
+      return;
+    }
+    // 往車道前方的一點開過去（離得越遠瞄得越前面，併得比較平順）；純追蹤：前輪轉角 = atan(2L·sinα / 距離)
+    const look = clamp(4 + hit.d * 2.2, 5, 16);
+    const aim = lane.line.at(Math.min(lane.length, Math.max(0, hit.s) + look));
+    const dx = aim.x - p.x;
+    const dz = aim.z - p.z;
+    const distance = Math.hypot(dx, dz) || 1;
+    const alpha = Math.atan2(car.fx * dz - car.fz * dx, car.fx * dx + car.fz * dz); // 目標在右邊為正
+    const v = car.forwardSpeed;
+    const cfg = this.game.config.vehicle;
+    const spec = car.spec;
+    const limit = (spec.maxSteer ?? cfg.maxSteer) / (1 + Math.abs(v) / (spec.steerFalloff ?? cfg.steerFalloff));
+    const wheel = Math.atan2(2 * (spec.wheelbase ?? 2.6) * Math.sin(alpha), distance);
+    car.controls.steer = clamp(-wheel / limit, -1, 1); // 方向盤往左為正
+    let target = align > 0.85 ? Math.max(MERGE_SPEED, Math.min(v, 9)) : MERGE_SPEED * clamp(1.2 - Math.abs(alpha), 0.4, 1);
+    const blocked = this._pilot._carNear(car, 0.3, 3 + Math.max(0, v) * 1.2);
+    if (blocked || this._personAhead(car, 4 + Math.max(0, v))) target = 0;
+    this._pilot._applySpeed(car, v, target, 0.4);
+    // 前面的 NPC 車也在等我（例如斜斜地停在旁邊車道的卡車）：互相等會卡死，先倒車讓一下
+    this._mergeWait = blocked && Math.abs(v) < 0.3 ? this._mergeWait + dt : 0;
+    if (this._mergeWait > MERGE_DEADLOCK && this._backs < BACK_TRIES && this._waitingForMe()) {
+      this._mergeWait = 0;
+      this._backs++;
+      this._backing = BACK_TIME;
+      this._backSteer = 0;
+      return;
+    }
+    // 踩油門卻開不動：卡在路樹、燈桿或路緣，方向盤打反邊倒車一下再往前（三點迴轉）
+    this._wedged = car.controls.throttle > 0.2 && Math.abs(v) < 0.3 ? this._wedged + dt : 0;
+    if (this._wedged > WEDGE_TIME && this._backs < BACK_TRIES) {
+      this._wedged = 0;
+      this._backs++;
+      this._backing = BACK_TIME;
+      this._backSteer = -Math.sign(car.controls.steer || 1);
+    }
+  }
+
+  /**
+   * 和前面（或並排、車身疊到一點）的 NPC 車互相等：它在等我讓開、我也在等它（例如鑽到車旁邊停著的機車），
+   * 兩邊都不會動。NPC 司機倒車一下（後面有車就不倒），讓對方先走。有處理回傳 true
+   */
+  _checkMutual(ai, dt, ob) {
+    const car = this.car;
+    const other = ob.car;
+    if (Math.abs(car.forwardSpeed) > 2) this._mutualBacks = 0;
+    const stuck = other && ob.gap < 2 && other.ai?.blockedBy === car && other.speed < 0.3 && Math.abs(car.forwardSpeed) < 0.3;
+    this._mutual = stuck ? this._mutual + dt : 0;
+    if (this._mutual < MUTUAL_WAIT || ai.unstick > 0 || this._mutualBacks >= BACK_TRIES) return false;
+    this._mutual = 0;
+    this._mutualBacks++;
+    ai.unstick = MUTUAL_BACK; // NPC 司機的倒車（確認後面沒車才倒）
+    return true;
+  }
+
+  /** 附近有停住的 NPC 車在等我讓開嗎 */
+  _waitingForMe() {
+    const car = this.car;
+    const p = car.position;
+    return this.game.vehicles.cars.some((other) => other !== car && other.ai?.blockedBy === car && other.speed < 0.3 && Math.hypot(other.position.x - p.x, other.position.z - p.z) < 12);
+  }
+
+  /** 倒車一下（方向盤打反邊，車頭會轉向要去的車道）；後面有車或有人就停 */
+  _back(dt) {
+    const car = this.car;
+    const c = car.controls;
+    this._backing -= dt;
+    c.throttle = 0;
+    c.handbrake = false;
+    c.steer = this._backSteer;
+    if (!this._pilot._clearBehind(car, 2.5, this.game._trafficContext)) {
+      this._backing = 0; // 後面有車或有人：不倒了
+      c.brake = 0;
+      c.autoBrake = true;
+      return;
+    }
+    c.autoBrake = false;
+    c.brake = car.forwardSpeed > -1.5 ? 0.6 : 0; // 停下後繼續踩煞車 = 倒車
+    if (this._backing <= 0) {
+      c.brake = 0;
+      c.autoBrake = true;
+    }
+  }
+
+  /** 交給 NPC 司機：從車子在車道上的位置開始排路徑 */
+  _handover(lane, hit) {
+    const car = this.car;
+    const pilot = this._pilot;
+    const ai = pilot._initDriver(car);
+    ai.mode = 'grid';
+    ai.loop = null;
+    ai.cruise = this._cruise;
+    ai.pause = 0;
+    ai.stuck = 0;
+    ai.blocked = 0;
+    car.lost = false;
+    car.driven = true;
+    this._step = 0;
+    this._stopLane = undefined;
+    // 起點用車子在車道上的投影點（從車子的位置開始的話，第一段路線可能斜得很厲害，NPC 司機會以為車頭歪掉了）
+    pilot._plan(ai, lane, hit.x, hit.z, Math.max(2, car.forwardSpeed));
+    this.state = 'drive';
+    this._lostTime = 0;
+  }
+
+  /** NPC 司機在開：快到目的地時慢慢減速停好；被撞歪了先停下來再接回車道 */
+  _drive(dt) {
+    const car = this.car;
+    const pilot = this._pilot;
+    const ai = car.ai;
+    if (!ai) {
+      this._recover(dt);
+      return;
+    }
+    if (ai.lane !== this._stopLane || ai.next !== this._stopNext) this._findStop(ai);
+    let limit = Infinity;
+    const stop = this._stop;
+    if (stop) {
+      const remain = stop.pathS - ai.s;
+      if (remain < ARRIVE_GAP && Math.abs(car.forwardSpeed) < 0.6) {
+        this._arrive();
+        return;
+      }
+      limit = Math.sqrt(2 * STOP_DECEL * Math.max(0, remain - 0.4));
+    }
+    // NPC 司機的目標速度 = cruise × 這條路的速度倍率 × 天氣（下雨開慢一點）
+    ai.cruise = Math.min(this._cruise, limit / Math.max(0.05, ai.speedScale * pilot.speedFactor));
+    pilot._drive(car, ai, dt, this.game._trafficContext);
+    if (!car.ai) {
+      this._lose(); // 被撞歪或偏離車道：NPC 司機放棄了
+      return;
+    }
+    const ob = this._pilot._probe(car, ai, Math.max(0, car.forwardSpeed), this.game._trafficContext);
+    if (this._checkMutual(ai, dt, ob)) return;
+    if (ai.unstick <= 0 && this._checkBlocked(ai, dt, ob)) return;
+    if (this._checkJam(ai, dt)) return;
+    if (ai.unsticks >= 3 && ai.stuck > SCRAPE_LIMIT) {
+      // NPC 司機倒車重試三次還是轉不過去（卡在路樹、燈桿、路緣）：自己倒車、重新接回車道；一直這樣就換回玩家開
+      if (this._clock - this._scrapeClock > 60) this._scrapes = 0;
+      this._scrapeClock = this._clock;
+      if (++this._scrapes > SCRAPE_TRIES) this.stop('自動駕駛：轉不過去（卡到路邊的東西），換你開', { hold: true });
+      else this._lose();
+    } else if (ai.stuck > STUCK_LIMIT) this.stop('自動駕駛：前面好像過不去，換你開');
+  }
+
+  // ---------- 被不會動的車擋住 ----------
+
+  _clearBlock() {
+    this._blockTime = 0;
+    this._blocker = null;
+    this._tries = 0;
+    this._forceLane = null;
+    this._still = 0;
+    this._jams = 0;
+    this._jamAt = null;
+    this._slowAt = null;
+  }
+
+  /** 離目的地夠近了嗎（被擋住、塞住時用）：直線很近，或沿著路離要停的地方不遠（打工要停得準） */
+  _nearGoal(ai) {
+    const p = this.car.position;
+    if (!this._job && Math.hypot(this.goal.x - p.x, this.goal.z - p.z) < BLOCK_NEAR_GOAL) return true;
+    const stop = this._stop;
+    return !!stop && stop.pathS - ai.s < (this._job ? JOB_NEAR : NEAR_STOP);
+  }
+
+  /** 塞車（前面的車都停著不動、不是在等紅燈）：等一陣子就試試看改走別條路；塞太久就換回玩家開 */
+  _checkJam(ai, dt) {
+    const p = this.car.position;
+    const v = Math.abs(this.car.forwardSpeed);
+    if (!this._slowAt || Math.hypot(p.x - this._slowAt.x, p.z - this._slowAt.z) > SLOW_DISTANCE) {
+      this._slowAt = { x: p.x, z: p.z, time: this._clock };
+    } else if (this._clock - this._slowAt.time > SLOW_GIVEUP) {
+      this.stop('自動駕駛：塞車塞太久了，換你開', { hold: true });
+      return true;
+    }
+    // 開起來了，或是塞車時慢慢往前挪了一段：重新算
+    if (v > 1 || !this._jamAt || Math.hypot(p.x - this._jamAt.x, p.z - this._jamAt.z) > JAM_PROGRESS) {
+      this._still = 0;
+      this._jams = 0;
+      this._jamAt = { x: p.x, z: p.z };
+      return false;
+    }
+    if (v > 0.3 || ai.stopping || ai.yielding) return false; // 等紅燈、在路口讓車不算
+    this._still += dt;
+    if (this._still > JAM_ARRIVE && this._nearGoal(ai)) {
+      this._arrive(); // 目的地就在前面（前面的車停在目的地前、死巷底有車）：停在這裡就好
+      return true;
+    }
+    if (this._still > JAM_GIVEUP) {
+      this.stop('自動駕駛：塞車塞太久了，換你開', { hold: true });
+      return true;
+    }
+    if (this._still > JAM_REROUTE * 2 ** this._jams) {
+      this._jams++;
+      if (!ai.committed && this._detour(ai, JAM_DETOUR_MAX)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * 前面被不會動的車擋住（撞壞沒人開的 NPC 車、路邊停的車、玩家丟下的車）：NPC 司機只會停下來一直等，
+   * 這裡換到旁邊的車道繞過去，或是改走別條路；都不行就換回玩家開。有處理（改了路線或結束了）回傳 true。
+   */
+  _checkBlocked(ai, dt, ob) {
+    const car = this.car;
+    const blocker = ob.car;
+    const ahead = blocker?.ai;
+    const still = blocker && blocker.speed < 0.4;
+    const parked = still && this._parked(blocker);
+    // 停很久的 NPC 車（不是在等紅燈：在路口等行人、等路口淨空、一直讓車）：可能等一下就開走，只試著換車道，不放棄
+    const waiting = still && !parked && !ahead.stopping && (ahead.still ?? 0) > BLOCK_STILL;
+    if (!(parked || waiting) || ob.gap > BLOCK_SEE) {
+      this._blockTime = 0;
+      return false;
+    }
+    const at = ob.s; // 擋在路徑上的哪裡（ob 是共用的，先記下來）
+    this._blockTime += dt;
+    if (blocker !== this._blocker) {
+      this._blocker = blocker;
+      this._tries = 0;
+    }
+    const v = Math.abs(car.forwardSpeed);
+    if (this._tries < BLOCK_TRIES && this._blockTime >= BLOCK_DELAY + this._tries * BLOCK_RETRY) {
+      this._tries++;
+      // 擋在這條車道上：換到旁邊的車道；擋在路口另一邊：轉進別條車道或改走別條路
+      // （已經決定開過路口、但離停止線還夠遠，來得及停下來或轉彎，也可以改）
+      const beforeLine = ai.stopS - (ai.s + car.halfLength);
+      const canTurn = !ai.committed || beforeLine > 1 + (v * v) / 8;
+      const handled = at < ai.turnStartS - 1 ? this._passLane(ai) : parked && canTurn && this._detour(ai);
+      if (handled) {
+        this._blockTime = 0;
+        return true;
+      }
+    }
+    if (v < 0.6 && this._nearGoal(ai)) {
+      this._arrive(); // 目的地就在擋路的車前面：停在這裡就好
+      return true;
+    }
+    if (parked && this._blockTime > BLOCK_GIVEUP && v < 0.5) {
+      this.stop('自動駕駛：前面的路被停著的車擋住了，換你開', { hold: true });
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * 不會動的車：沒人開的車（撞壞的 NPC 車、路邊停的車、玩家丟下的車）、想開卻開不動的 NPC 車（卡在路樹、燈桿、路緣上），
+   * 或是排在這種車後面的 NPC 車。在路口等行人、等前面淨空、等紅燈的車不算（等一下就會開走）
+   */
+  _parked(other, depth = 0) {
+    if (other.speed > 0.4) return false;
+    const ai = other.ai;
+    if (!ai) return true;
+    if (ai.unsticks >= 3 || (ai.jammed ?? 0) > BLOCK_JAMMED) return true;
+    const next = ai.blockedBy;
+    return depth < BLOCK_CHAIN && !!next && next !== this.car && next !== other && this._parked(next, depth + 1);
+  }
+
+  /** 換到同一條路、同方向旁邊的車道（前後都沒有車才換）：讓 NPC 司機從旁邊那條車道重新開 */
+  _passLane(ai) {
+    const car = this.car;
+    const lane = ai.lane;
+    const group = lane.siblings;
+    if (!group || group.length < 2) return false;
+    const p = car.position;
+    let best = null;
+    for (const other of group) {
+      if (other === lane || other.blocked) continue;
+      const hit = projectLine(other.line, p.x, p.z);
+      // 只換到隔壁的車道（離太遠 NPC 司機會以為偏離車道而放棄），前面也要夠長
+      if (hit.d > 4.2 || other.length - hit.s < 12) continue;
+      if (!this._laneClear(other, hit.s - 10, hit.s + 30)) continue;
+      if (!best || Math.abs(other.k - lane.k) < Math.abs(best.lane.k - lane.k)) best = { lane: other, hit };
+    }
+    if (!best) return false;
+    this._stopLane = undefined;
+    this._pilot._plan(ai, best.lane, best.hit.x, best.hit.z, Math.max(3, car.forwardSpeed));
+    return true;
+  }
+
+  /** 擋在路口另一邊（下一條車道）：同一條路還有別的車道就轉進那一條，不然這條路先不走，改走別條 */
+  _detour(ai, maxExtra = Infinity) {
+    const next = ai.next;
+    if (!next || ai.turn === 'stop') return false;
+    const group = next.siblings ?? [next];
+    let best = null;
+    for (const lane of group) {
+      if (lane === next || lane.blocked || !this._laneClear(lane, 0, 25)) continue;
+      if (!best || Math.abs(lane.k - next.k) < Math.abs(best.k - next.k)) best = lane;
+    }
+    if (best) {
+      this._forceLane = best;
+      this._replanHere(ai);
+      return ai.next === best;
+    }
+    const id = this._graph?.index.get(group);
+    if (id === undefined) return false;
+    const car = this.car;
+    const hit = projectLine(ai.lane.line, car.position.x, car.position.z);
+    const route = this.route;
+    const step = this._step;
+    // 原本的路要開多久（塞車時用來比較：繞太遠就不繞了）
+    const base = maxExtra < Infinity && this._planFrom(ai.lane, hit.s) ? this._routeCost : Infinity;
+    this._avoid.set(id, this._clock + AVOID_TIME);
+    const restore = () => {
+      this._avoid.delete(id);
+      this.route = route;
+      this._step = step;
+      this._stopLane = undefined;
+      return false;
+    };
+    if (!this._planFrom(ai.lane, hit.s)) return maxExtra < Infinity ? restore() : false;
+    if (this.route[1] === group) return false; // 沒有別條路可以走
+    if (this._routeCost - base > maxExtra) return restore(); // 繞路比在這裡等還久：繼續等
+    this._replanHere(ai);
+    this._reroute = true;
+    return true;
+  }
+
+  /** 從車子現在的位置重排 NPC 司機的路徑（下一個路口照現在的路線轉） */
+  _replanHere(ai) {
+    const car = this.car;
+    const hit = projectLine(ai.lane.line, car.position.x, car.position.z);
+    this._stopLane = undefined;
+    if (ai.boxNode === ai.node) ai.boxNode = null; // 路線換了：等一下開進路口時重新登記（別的車照新的路線讓車）
+    this._pilot._plan(ai, ai.lane, hit.x, hit.z, Math.max(2, car.forwardSpeed));
+  }
+
+  /** 車道 lane 上 s0 到 s1 這一段有沒有車（車身寬度再多留一點） */
+  _laneClear(lane, s0, s1) {
+    const me = this.car;
+    const cars = this.game.vehicles.cars;
+    const half = me.halfWidth + 0.4;
+    const from = clamp(s0, 0, lane.length);
+    const to = clamp(s1, 0, lane.length);
+    for (let s = from; s <= to + 0.01; s += 1.5) {
+      const q = lane.line.at(s);
+      for (const other of cars) {
+        if (other === me) continue;
+        const dx = other.position.x - q.x;
+        const dz = other.position.z - q.z;
+        if (dx * dx + dz * dz > 49) continue;
+        if (distanceToObb(other, q.x, q.z) < half) return false;
+      }
+    }
+    return true;
+  }
+
+  /** NPC 司機放棄了：先停下來，等一下再接回車道 */
+  _lose() {
+    const car = this.car;
+    // 一直接不回車道（剛接上又放棄）：換回玩家開，不要原地一直重試
+    this._loses = this._clock - this._loseClock < LOSE_WINDOW ? this._loses + 1 : 1;
+    this._loseClock = this._clock;
+    if (this._loses > LOSE_LIMIT) {
+      this.stop('自動駕駛：車子接不回車道，換你開', { hold: true });
+      return;
+    }
+    if (car.ai) car.ai = null;
+    car.driven = true;
+    car.lost = false;
+    this.state = 'drive';
+    this._lane = null;
+    this._lostTime = 0;
+    this._retry = 0;
+  }
+
+  _recover(dt) {
+    const car = this.car;
+    this._hold();
+    this._lostTime += dt;
+    this._retry -= dt;
+    if (this._retry <= 0 && this._lostTime > 0.5 && Math.hypot(car.vx, car.vz) < 1.5) {
+      this._retry = LOST_RETRY;
+      const pick = this._findLane(car);
+      if (pick && this._planFrom(pick.lane, pick.s)) {
+        this._lane = pick.lane;
+        this._timer = 0;
+        this._resetMerge();
+        this.state = 'merge';
+        this._reroute = true;
+        return;
+      }
+    }
+    if (this._lostTime > LOST_LIMIT) this.stop('自動駕駛：車子偏離車道了，換你開');
+  }
+
+  /** 到了：停好，換回玩家開；打工的目的地就停著等下一站 */
+  _arrive() {
+    const game = this.game;
+    const nav = game.navigation;
+    const name = this.goal?.name ?? '目的地';
+    const car = this.car;
+    if (nav.target?.job) {
+      // 打工自己判斷有沒有到（乘客上下車、公車靠站）；換了下一站（_syncGoal）就繼續開，打工結束就換回玩家開
+      car.ai = null;
+      car.driven = true;
+      this.state = 'wait';
+      this.route = null;
+      this._stop = null;
+      this._stopLane = undefined;
+      this._clearBlock();
+      this._hold();
+      game.hud.showToast(`自動駕駛：到了${name}，等下一站（要自己開就踩油門）`, 2600);
+      nav.reroute?.();
+      return;
+    }
+    if (nav.target) nav.clear(); // 導航還沒說「已抵達」的話也一起結束
+    if (!this._navDone) game.audio?.chime('success'); // 導航已經響過「已抵達」了就不再響
+    this.stop(`自動駕駛：已抵達${name}，換你開`, { hold: true });
+  }
+
+  /** 停著等下一站的時候，打工換了目的地：從這裡接回車道開過去 */
+  _resume() {
+    const pick = this._findLane(this.car);
+    if (!pick || !this._planFrom(pick.lane, pick.s)) {
+      this.stop('自動駕駛：找不到開得到下一站的路線，換你開', { hold: true });
+      return false;
+    }
+    this._lane = pick.lane;
+    this._timer = 0;
+    this._resetMerge();
+    this.state = 'merge';
+    this._reroute = true;
+    return true;
+  }
+
+  _resetMerge() {
+    this._mergeWait = 0;
+    this._wedged = 0;
+    this._backing = 0;
+    this._backs = 0;
+  }
+
+  /** 終點在現在這條或下一條車道上：算出 NPC 司機的路徑上要停在哪裡 */
+  _findStop(ai) {
+    this._stopLane = ai.lane;
+    this._stopNext = ai.next;
+    this._stop = null;
+    const route = this.route;
+    if (!route) return;
+    const last = route.length - 1;
+    const here = route[this._step] === ai.lane.siblings ? this._step : this._step - 1; // 開進路口時路線可能已經從下一條車道算起
+    let lane = null;
+    if (here === last) lane = ai.lane;
+    else if (here + 1 === last && ai.next?.siblings === route[last]) lane = ai.next;
+    if (!lane) return;
+    const goal = this._goalOn(lane);
+    const path = ai.path;
+    let best = Infinity;
+    let bestS = 0;
+    for (let i = 0; i < path.count; i++) {
+      const d = (path.x[i] - goal.x) ** 2 + (path.z[i] - goal.z) ** 2;
+      if (d < best) {
+        best = d;
+        bestS = path.s[i];
+      }
+    }
+    if (best > 2.5 * 2.5) return; // 停車的地方還不在路徑上（下一條車道只排了開頭一段）：轉過彎再算
+    this._stop = { pathS: bestS, x: goal.x, z: goal.z };
+  }
+
+  /** 這條車道上離目的地最近、可以停車的位置（不停在路口裡）：沿線距離 */
+  _goalS(lane) {
+    const hit = projectLine(lane.line, this.goal.x, this.goal.z);
+    return clamp(hit.s, Math.min(6, lane.length * 0.3), lane.length - 2);
+  }
+
+  _goalOn(lane) {
+    return lane.line.at(this._goalS(lane));
+  }
+
+  _personAhead(car, range) {
+    const people = this.game._trafficContext?.pedestrians ?? [];
+    const p = car.position;
+    for (const person of people) {
+      const dx = person.position.x - p.x;
+      const dz = person.position.z - p.z;
+      const along = dx * car.fx + dz * car.fz;
+      if (along < 0 || along > car.halfLength + range) continue;
+      if (Math.abs(dx * car.rx + dz * car.rz) < car.halfWidth + (person.radius ?? 0.4) + 0.6) return true;
+    }
+    return false;
+  }
+
+  // ---------- 目的地與路線 ----------
+
+  /** 導航的目的地換了（在地圖上選了別的地方、打工換了下一站）：改開去那裡；導航被取消了就結束 */
+  _syncGoal() {
+    const target = this.game.navigation.target;
+    const car = this.car;
+    if (!target) {
+      if (this.state === 'wait') {
+        this.stop('打工的目的地沒了：自動駕駛結束，換你開', { hold: true }); // 打工結束或收班了
+        return false;
+      }
+      // 導航已經說「已抵達」了：繼續開到停好；離目的地還很遠，就是玩家取消了導航
+      if (Math.hypot(this.goal.x - car.position.x, this.goal.z - car.position.z) > 80) {
+        this.stop('導航取消了：自動駕駛結束');
+        return false;
+      }
+      this._navDone = true;
+      return true;
+    }
+    if (Math.hypot(target.x - this.goal.x, target.z - this.goal.z) < GOAL_MOVE) return true;
+    this.goal = { x: target.x, z: target.z, name: target.name };
+    this._job = Boolean(target.job);
+    this._ends = null;
+    this._navDone = false;
+    if (this.state === 'wait') return this._resume(); // 打工換了下一站：開過去
+    if (this.state === 'drive' && !car.ai) return true; // 正在接回車道：接回去時會照新的目的地找路
+    const from = this._anchor();
+    if (!from || !this._planFrom(from.lane, from.s)) {
+      this.stop('自動駕駛：找不到開得到那裡的路線');
+      return false;
+    }
+    this._replanTurn();
+    this._reroute = true;
+    return true;
+  }
+
+  /** 重新找路要從哪裡算起：已經開進路口的話，下一條車道已經決定了 */
+  _anchor() {
+    const car = this.car;
+    const p = car.position;
+    const ai = car.ai;
+    if (this.state === 'drive' && ai) {
+      if (ai.committed || ai.s >= ai.turnStartS - 1) return { lane: ai.next, s: 0 };
+      return { lane: ai.lane, s: projectLine(ai.lane.line, p.x, p.z).s };
+    }
+    if (this._lane) return { lane: this._lane, s: Math.max(0, projectLine(this._lane.line, p.x, p.z).s) };
+    return null;
+  }
+
+  /** 路線改了、還沒開進路口：重排 NPC 司機的路徑，路口照新的路線轉 */
+  _replanTurn() {
+    const car = this.car;
+    const ai = car.ai;
+    if (this.state !== 'drive' || !ai || ai.committed || this.route[0] !== ai.lane.siblings) return;
+    const want = this.route[1] ?? null;
+    if (want ? ai.next?.siblings === want && ai.turn !== 'stop' : ai.turn === 'stop') return; // 一樣，不用重排
+    this._step = 0;
+    this._replanHere(ai);
+  }
+
+  /** 車子附近、方向差不多、接得上的車道：{ lane, s }；找不到回傳 null */
+  _findLane(car) {
+    const p = car.position;
+    let best = null;
+    let bestScore = Infinity;
+    for (const lane of this.game.roads.lanes) {
+      if (p.x < lane.minX - ADOPT_AHEAD || p.x > lane.maxX + ADOPT_AHEAD || p.z < lane.minZ - ADOPT_AHEAD || p.z > lane.maxZ + ADOPT_AHEAD) continue;
+      if (!lane.ai && (lane.edge?.road?.noCars || lane.edge?.throughBuilding)) continue; // 不能開車、會撞牆的路
+      const hit = projectLine(lane.line, p.x, p.z);
+      // 太遠，或已經開過車道盡頭（在路口裡）；停在停止線（等紅燈）的車道還可以接。
+      // 車子在大路口中間（例如公車轉彎轉到一半）：前面路口另一邊的車道遠一點也可以接
+      if (hit.d > (hit.s <= 0.01 ? ADOPT_AHEAD : ADOPT_RANGE) || lane.length - hit.s < 1.5) continue;
+      const align = car.fx * hit.tx + car.fz * hit.tz;
+      if (align < ADOPT_ALIGN) continue;
+      // 車道快到盡頭（停在停止線）：來不及換車道，車子要已經在這條車道上才接得上
+      if (lane.length - hit.s < 6 && (hit.d > 2.5 || align < 0.8)) continue;
+      if (hit.s <= 0.01) {
+        // 車子在路口裡、車道在前面：車道的起點要在車頭前方
+        const dx = lane.x0 - p.x;
+        const dz = lane.z0 - p.z;
+        const d = Math.hypot(dx, dz);
+        if (d > 1 && (car.fx * dx + car.fz * dz) / d < (d > ADOPT_RANGE ? 0.3 : 0.6)) continue;
+      }
+      const score = hit.d + (1 - align) * 8 + (lane.ai ? 0 : 6) + (lane.core ? 0 : 3) + (lane.blocked ? 5 : 0) + (lane.length - hit.s < 6 ? 4 : 0);
+      if (score < bestScore) {
+        bestScore = score;
+        best = { lane, s: Math.max(0, hit.s) };
+      }
+    }
+    return best;
+  }
+
+  /**
+   * 從 lane 上距離 s 的地方找路到目的地（Dijkstra，算的是開過去要幾秒）：照單行道、不在同一條路上迴轉，
+   * 只走 NPC 會開的路；轉彎、紅綠燈、死巷、被路邊停車擋住的路多算一點時間。找到就更新 this.route。
+   */
+  _planFrom(lane, s) {
+    const graph = this._graph ?? (this._graph = buildGraph(this.game.roads));
+    const start = graph.index.get(lane.siblings);
+    if (start === undefined) return false;
+    const ends = this._goalEnds(graph);
+    if (ends.size === 0) return false;
+    const big = this.car && (this.car.spec.kind === 'bus' || this.car.spec.kind === 'truck');
+    const n = graph.groups.length;
+    const cost = graph.cost;
+    const prev = graph.prev;
+    cost.fill(Infinity);
+    prev.fill(-1);
+    const heap = graph.heap;
+    heap.clear();
+    const avoid = this._avoid;
+    const speed = (g) => this._cruise * (graph.groups[g][0].speed ?? 1);
+    const travel = (g, length) => (length / speed(g)) * (graph.core[g] ? 1 : NONCORE_FACTOR) * (graph.minor[g] ? MINOR_FACTOR : 1);
+    cost[start] = travel(start, Math.max(0, lane.length - s));
+    heap.push(cost[start], start);
+    let best = null;
+    const here = ends.get(start);
+    if (here && here.s > s + 10) best = { cost: travel(start, here.s - s) + here.d * SIDE_COST, id: start, via: -1 };
+    while (heap.size > 0) {
+      const g = heap.pop();
+      const c = heap.lastKey;
+      if (c > cost[g]) continue;
+      if (best && c >= best.cost) break;
+      for (const link of graph.out[g]) {
+        const h = link.to;
+        const turnCost = big && link.turn === 'sharp' ? BIG_SHARP_COST : TURN_COST[link.turn];
+        let enter = c + JUNCTION_COST + turnCost + (link.signal ? SIGNAL_COST : 0);
+        if (graph.blocked[h]) enter += BLOCKED_COST;
+        if (big && graph.narrow[h]) enter += NARROW_COST;
+        if (big && graph.minor[h]) enter += BIG_MINOR_COST;
+        if (avoid.size > 0 && (avoid.get(h) ?? -1) > this._clock) enter += AVOID_COST; // 剛剛被擋住的路
+        const end = ends.get(h);
+        if (end) {
+          // 停在這一段：目的地在死巷裡也沒關係（不用從那裡再開出去），不多算死巷的時間
+          const total = enter + (end.s / speed(h)) * (graph.minor[h] ? MINOR_FACTOR : 1) + end.d * SIDE_COST;
+          if (!best || total < best.cost) best = { cost: total, id: h, via: g };
+        }
+        if (!graph.core[h]) enter += NONCORE_COST;
+        const exit = enter + travel(h, graph.groups[h][0].length);
+        if (exit < cost[h]) {
+          cost[h] = exit;
+          prev[h] = g;
+          heap.push(exit, h);
+        }
+      }
+    }
+    if (!best) return false;
+    const ids = [best.id];
+    for (let g = best.via; g >= 0 && ids.length <= n; g = prev[g]) ids.push(g);
+    ids.reverse();
+    this.route = ids.map((id) => graph.groups[id]);
+    this._routeCost = best.cost;
+    this._step = 0;
+    this._stopLane = undefined;
+    return true;
+  }
+
+  /** 目的地附近可以停的車道組：Map(組的編號 → { s 停在哪裡, d 離目的地多遠 }) */
+  _goalEnds(graph) {
+    if (this._ends) return this._ends;
+    const { x, z } = this.goal;
+    const hits = [];
+    let nearest = Infinity;
+    for (const lane of this.game.roads.lanes) {
+      if (!lane.ai || lane.length < 10) continue;
+      if (x < lane.minX - GOAL_MAX || x > lane.maxX + GOAL_MAX || z < lane.minZ - GOAL_MAX || z > lane.maxZ + GOAL_MAX) continue;
+      const hit = projectLine(lane.line, x, z);
+      if (hit.d > GOAL_MAX) continue;
+      hits.push({ lane, s: hit.s, d: hit.d });
+      if (hit.d < nearest) nearest = hit.d;
+    }
+    const ends = new Map();
+    const slack = this._job ? JOB_SLACK : GOAL_SLACK; // 打工：乘客、公車站在路邊，要停在那一側
+    for (const { lane, s, d } of hits) {
+      if (d > nearest + slack) continue;
+      const id = graph.index.get(lane.siblings);
+      const old = ends.get(id);
+      if (old && old.d <= d) continue;
+      ends.set(id, { s: clamp(s, Math.min(6, lane.length * 0.3), lane.length - 2), d });
+    }
+    this._ends = ends;
+    return ends;
+  }
+
+  /**
+   * 給導航畫的路線（Navigation.planner）：自動駕駛中、而且是開去自動駕駛的目的地時，回傳車子要開的路 [[x, z], …]；
+   * 不然回傳 null，導航照原本的方法規劃（例如在地圖上預覽別的地方）。
+   */
+  _navPath(x, z) {
+    if (this.state === 'off' || !this.route || !this.goal) return null;
+    if (Math.hypot(x - this.goal.x, z - this.goal.z) > GOAL_MOVE) return null;
+    const car = this.car;
+    const p = car.position;
+    const route = this.route;
+    const pts = [[p.x, p.z]];
+    const add = (lane, s0, s1) => {
+      const line = lane.line;
+      const a = line.at(s0);
+      pts.push([a.x, a.z]);
+      for (let i = 1; i < line.count - 1; i++) if (line.s[i] > s0 + 0.5 && line.s[i] < s1 - 0.5) pts.push([line.x[i], line.z[i]]);
+      const b = line.at(s1);
+      pts.push([b.x, b.z]);
+    };
+    // 現在這條車道（如果在路線上）：從車子的位置開始
+    const ai = car.ai;
+    const current = this.state === 'drive' && ai ? ai.lane : this._lane;
+    let i = this._step;
+    if (current && route[i] === current.siblings) {
+      const s0 = Math.max(0, projectLine(current.line, p.x, p.z).s);
+      add(current, s0, i === route.length - 1 ? Math.max(s0, this._goalS(current)) : current.length);
+      i++;
+    }
+    for (; i < route.length; i++) {
+      const group = route[i];
+      const lane = group[Math.min(group.length - 1, Math.floor(group.length / 2))];
+      add(lane, 0, i === route.length - 1 ? this._goalS(lane) : lane.length);
+    }
+    pts.push([this.goal.x, this.goal.z]);
+    // 去掉重複的點
+    const clean = [pts[0]];
+    for (let k = 1; k < pts.length; k++) {
+      const last = clean[clean.length - 1];
+      if (Math.abs(pts[k][0] - last[0]) + Math.abs(pts[k][1] - last[1]) > 0.3) clean.push(pts[k]);
+    }
+    return clean.length >= 2 ? clean : null;
+  }
+
+  // ---------- 畫面 ----------
+
+  /** 導航提示（小地圖上方）裡多一行「自動駕駛中」和「停止」按鈕 */
+  _showBadge(on) {
+    if (on && !this._badge) {
+      const text = document.querySelector('.nav-panel .nav-panel-text');
+      if (!text) return;
+      const row = document.createElement('div');
+      row.className = 'autopilot-row';
+      const label = document.createElement('span');
+      label.className = 'autopilot-label';
+      const stop = document.createElement('button');
+      stop.type = 'button';
+      stop.className = 'autopilot-stop';
+      stop.textContent = '停止';
+      stop.title = '停止自動駕駛（P）';
+      stop.addEventListener('pointerdown', (event) => event.stopPropagation()); // 觸控：不要變成轉視角
+      stop.addEventListener('click', (event) => {
+        event.stopPropagation();
+        this.stop('自動駕駛結束，換你開');
+      });
+      row.append(label, stop);
+      text.append(row);
+      this._badge = { row, label };
+    }
+    if (!this._badge) return;
+    this._badge.row.hidden = !on;
+    if (on) this._updateBadge(true);
+  }
+
+  _updateBadge(force = false) {
+    if (!this._badge) return;
+    const touch = document.getElementById('app')?.classList.contains('is-touch');
+    const hint = touch ? '碰搖桿就換回自己開' : '踩油門、煞車或轉方向就換回自己開';
+    const text =
+      this.state === 'start'
+        ? '自動駕駛：發動引擎…'
+        : this.state === 'merge'
+          ? '自動駕駛：併入車道…'
+          : this.state === 'wait'
+            ? `自動駕駛：等下一站…・${hint}`
+            : `自動駕駛中・${hint}`;
+    if (!force && text === this._badgeText) return;
+    this._badgeText = text;
+    this._badge.label.textContent = text;
+  }
+}
+
+// ---------------------------------------------------------------------------
+
+/** 從車道 a 開到車道 b 要怎麼轉：'straight'｜'right'｜'left'（髮夾彎也算左轉或右轉） */
+function turnOf(a, b) {
+  const angle = Math.atan2(a.tx1 * b.tz0 - a.tz1 * b.tx0, a.tx1 * b.tx0 + a.tz1 * b.tz0); // 往右為正（x 往東、z 往南）
+  if (Math.abs(angle) < STRAIGHT) return 'straight';
+  return angle > 0 ? 'right' : 'left';
+}
+
+/**
+ * 下一組車道要開進哪一條：右轉進最右邊、左轉進最左邊；直走時，下一個路口要右轉就先開到最右邊，
+ * 要左轉就開到最左邊，不然照原本的位置（和 NPC 一樣）。被路邊停車擋住就換到最近的另一條。
+ */
+function pickLane(from, group, turn, after) {
+  const n = group.length;
+  let k;
+  if (turn === 'right') k = n - 1;
+  else if (turn === 'left') k = 0;
+  else if (after === 'right') k = n - 1;
+  else if (after === 'left') k = 0;
+  else k = from.count > 1 ? Math.round((from.k * (n - 1)) / (from.count - 1)) : Math.floor(n / 2);
+  k = clamp(k, 0, n - 1);
+  // 被路邊停車擋住、或轉過去會撞到房子（lane.walled）的車道：換到最近的另一條；兩種都避不開時，先避開房子
+  const walled = (l) => from.walled?.has(l.index) ?? false;
+  const bad = (l) => l.blocked || walled(l);
+  if (bad(group[k])) {
+    for (const avoid of [bad, walled]) {
+      let found = -1;
+      for (let d = 1; d < n && found < 0; d++) {
+        if (k - d >= 0 && !avoid(group[k - d])) found = k - d;
+        else if (k + d < n && !avoid(group[k + d])) found = k + d;
+      }
+      if (found >= 0) {
+        k = found;
+        break;
+      }
+    }
+  }
+  return group[k];
+}
+
+/**
+ * 車道組的路網：同一段路、同一個方向的幾條車道算一組（lane.siblings），
+ * 組和組之間在路口相連（不在同一條路上掉頭、只接 NPC 會開的路）。
+ */
+function buildGraph(network) {
+  const groups = [];
+  const index = new Map();
+  for (const lane of network.lanes) {
+    const group = lane.siblings;
+    if (group && !index.has(group)) {
+      index.set(group, groups.length);
+      groups.push(group);
+    }
+  }
+  const out = groups.map((group) => {
+    const first = group[0];
+    const node = first.to;
+    const list = [];
+    for (const next of node.exitGroups ?? []) {
+      const lane = next[0];
+      if (lane.edge === first.edge || !lane.ai) continue;
+      const to = index.get(next);
+      if (to === undefined) continue;
+      // 穿過路口會撞到房子的路線（車流標的 lane.walled，NPC 也不走）：每條車道開過去都會撞到就不接
+      if (group.every((from) => next.every((exit) => from.walled?.has(exit.index)))) continue;
+      const angle = Math.atan2(first.tx1 * lane.tz0 - first.tz1 * lane.tx0, first.tx1 * lane.tx0 + first.tz1 * lane.tz0);
+      const turn = Math.abs(angle) > UTURN ? 'sharp' : Math.abs(angle) < STRAIGHT ? 'straight' : angle > 0 ? 'right' : 'left';
+      list.push({ to, turn, signal: Boolean(node.signalized) });
+    }
+    return list;
+  });
+  const n = groups.length;
+  return {
+    groups,
+    index,
+    out,
+    core: groups.map((group) => Boolean(group[0].core)),
+    blocked: groups.map((group) => group.every((lane) => lane.blocked)),
+    narrow: groups.map((group) => group[0].rank <= 1 || group[0].width < 3),
+    minor: groups.map((group) => (group[0].rank ?? 3) <= 2),
+    cost: new Float64Array(n),
+    prev: new Int32Array(n),
+    heap: new MinHeap(),
+  };
+}
+
+/** 點 (px, pz) 投影到折線上：{ s 沿線距離, x, z, tx, tz 方向, d 距離 } */
+function projectLine(line, px, pz) {
+  const { x, z, s, count } = line;
+  const out = { s: 0, x: x[0], z: z[0], tx: 1, tz: 0, d: Infinity };
+  let best = Infinity;
+  for (let i = 0; i < count - 1; i++) {
+    const ax = x[i];
+    const az = z[i];
+    const dx = x[i + 1] - ax;
+    const dz = z[i + 1] - az;
+    const l2 = dx * dx + dz * dz;
+    if (l2 < 1e-9) continue;
+    const t = clamp(((px - ax) * dx + (pz - az) * dz) / l2, 0, 1);
+    const qx = ax + dx * t;
+    const qz = az + dz * t;
+    const d2 = (px - qx) * (px - qx) + (pz - qz) * (pz - qz);
+    if (d2 < best) {
+      best = d2;
+      const l = Math.sqrt(l2);
+      out.s = s[i] + l * t;
+      out.x = qx;
+      out.z = qz;
+      out.tx = dx / l;
+      out.tz = dz / l;
+    }
+  }
+  out.d = Math.sqrt(best);
+  return out;
+}
+
+/** 最小堆積（Dijkstra 用）：pop() 回傳值，lastKey 是它的距離 */
+class MinHeap {
+  constructor() {
+    this.keys = [];
+    this.values = [];
+    this.lastKey = 0;
+  }
+
+  get size() {
+    return this.keys.length;
+  }
+
+  clear() {
+    this.keys.length = 0;
+    this.values.length = 0;
+  }
+
+  push(key, value) {
+    const keys = this.keys;
+    const values = this.values;
+    let i = keys.length;
+    keys.push(key);
+    values.push(value);
+    while (i > 0) {
+      const parent = (i - 1) >> 1;
+      if (keys[parent] <= key) break;
+      keys[i] = keys[parent];
+      values[i] = values[parent];
+      i = parent;
+    }
+    keys[i] = key;
+    values[i] = value;
+  }
+
+  pop() {
+    const keys = this.keys;
+    const values = this.values;
+    const topKey = keys[0];
+    const topValue = values[0];
+    const lastKey = keys.pop();
+    const lastValue = values.pop();
+    const n = keys.length;
+    if (n > 0) {
+      let i = 0;
+      for (;;) {
+        let child = 2 * i + 1;
+        if (child >= n) break;
+        if (child + 1 < n && keys[child + 1] < keys[child]) child++;
+        if (keys[child] >= lastKey) break;
+        keys[i] = keys[child];
+        values[i] = values[child];
+        i = child;
+      }
+      keys[i] = lastKey;
+      values[i] = lastValue;
+    }
+    this.lastKey = topKey;
+    return topValue;
+  }
+}

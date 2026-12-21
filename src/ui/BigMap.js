@@ -173,7 +173,8 @@ export class BigMap {
     const actions = div('bigmap-popup-actions');
     const go = button('導航到這裡', 'bigmap-btn bigmap-btn-primary', () => this._navigate());
     const stop = button('取消導航', 'bigmap-btn bigmap-btn-cancel', () => this._cancelNav());
-    actions.append(go, stop);
+    const auto = button('自動駕駛到這裡', 'bigmap-btn bigmap-btn-auto', () => this._autopilot(), '車子照路上 NPC 的開法自己開過去（P）'); // [自動駕駛]
+    actions.append(go, auto, stop);
     popup.append(head, popupInfo, actions);
 
     const tip = div('bigmap-tip');
@@ -182,7 +183,7 @@ export class BigMap {
     credit.hidden = true;
     root.append(canvas, bar, legend, popup, tip, credit);
     (document.getElementById('app') ?? document.body).appendChild(root);
-    this.el = { root, canvas, help, nav, navText, legend, popup, popupDot, popupTitle, popupType, popupInfo, go, stop, tip, credit };
+    this.el = { root, canvas, help, nav, navText, legend, popup, popupDot, popupTitle, popupType, popupInfo, go, stop, auto, tip, credit }; // [自動駕駛] auto
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this._touches = new Map(); // [手機觸控] 正在碰地圖的手指（兩指縮放用）
@@ -611,11 +612,17 @@ export class BigMap {
       lines.push(div('bigmap-popup-note', `虛線是預覽的${how}`));
       if (preview.path.ignoresOneway) lines.push(div('bigmap-popup-note', '照單行道開不到這裡，這條路線沒有照單行道'));
     }
+    // [自動駕駛] 開車時可以讓車子自己開過去（信義區才有）；走路時提示上車後可以用
+    const autopilot = game.autopilot;
+    const driving = game.mode === 'driving';
+    if (autopilot?.available && !driving && preview && !this._isTarget(item)) lines.push(div('bigmap-popup-note', '上車後可以按「自動駕駛到這裡」，車子會自己開過去'));
     el.popupInfo.replaceChildren(...lines);
     const isTarget = this._isTarget(item);
     el.go.hidden = isTarget;
     el.go.disabled = !preview;
     el.stop.hidden = !isTarget;
+    el.auto.hidden = !autopilot?.available || !driving || (isTarget && autopilot.active); // [自動駕駛]
+    el.auto.disabled = !preview;
   }
 
   _placePopup() {
@@ -669,6 +676,27 @@ export class BigMap {
     if (ok) this.close();
   }
 
+  /** [自動駕駛] 「自動駕駛到這裡」：開始導航（還沒導航到這裡的話）、關掉地圖，車子照 NPC 的開法自己開過去 */
+  _autopilot() {
+    const popup = this._popup;
+    if (!popup || !popup.preview) return;
+    const { item } = popup;
+    if (!this._isTarget(item)) {
+      const ok = this.game.navigation.setTarget({
+        x: item.tx ?? item.x,
+        z: item.tz ?? item.z,
+        name: item.name,
+        key: item.key,
+        color: item.color,
+        icon: item.icon,
+        follow: item.follow ?? null,
+      });
+      if (!ok) return;
+    }
+    this.close();
+    this.game.autopilot?.start();
+  }
+
   _cancelNav() {
     this.game.navigation?.clear('已取消導航');
     this._updateNav();
@@ -680,7 +708,7 @@ export class BigMap {
     const nav = this.game.navigation;
     const active = !!nav?.target;
     this.el.nav.hidden = !active;
-    if (active) this.el.navText.textContent = `導航中：${nav.target.name}・剩 ${formatDistance(nav.remaining)}`;
+    if (active) this.el.navText.textContent = `${this.game.autopilot?.active ? '自動駕駛中' : '導航中'}：${nav.target.name}・剩 ${formatDistance(nav.remaining)}`; // [自動駕駛]
   }
 
   /** 真實地圖要標示資料來源：照抄 HUD 上的那一行 */

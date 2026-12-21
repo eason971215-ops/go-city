@@ -1,0 +1,68 @@
+/* [自動駕駛] 導航提示（小地圖上方）裡的「自動駕駛中」那一行，和全螢幕地圖卡片上的「自動駕駛到這裡」按鈕 */
+
+.autopilot-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(56, 182, 255, 0.25);
+  font-size: 12px;
+  font-weight: 700;
+  color: #7fd1ff;
+}
+
+.autopilot-row[hidden] {
+  display: none;
+}
+
+.autopilot-label {
+  min-width: 0;
+}
+
+.autopilot-label::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: #38b6ff;
+  box-shadow: 0 0 6px #38b6ff;
+  vertical-align: 1px;
+  animation: autopilot-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes autopilot-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.autopilot-stop {
+  flex: none;
+  margin-left: auto;
+  padding: 3px 11px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text, #fff);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  pointer-events: auto; /* 導航提示本身不接滑鼠，只有這顆按鈕可以按（觸控時很好用） */
+}
+
+.autopilot-stop:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+/* 全螢幕地圖卡片上的「自動駕駛到這裡」 */
+.bigmap-btn-auto {
+  border-color: rgba(56, 182, 255, 0.6);
+  color: #9bdcff;
+}
+
+.bigmap-btn-auto:hover:not(:disabled) {
+  background: rgba(56, 182, 255, 0.18);
+}

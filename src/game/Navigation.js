@@ -55,6 +55,7 @@ export class Navigation {
     const graph = game.world.graph;
     this._router = graph ? new GraphRouter(graph) : new GridRouter(game.world.layout);
     this._panel = buildPanel();
+    this.planner = null; // [自動駕駛] 自動駕駛中：路線改用車子要開的路（Autopilot.js 設定；回傳 null 就照原本的方法規劃）
   }
 
   get active() {
@@ -115,6 +116,11 @@ export class Navigation {
     minimap.navTarget = null;
     this._panel.root.hidden = true;
     if (message) this.game.hud.showToast(message, 2600);
+  }
+
+  /** [自動駕駛] 照現在的位置重新規劃路線（不顯示提示、不響提示音）：自動駕駛開始、結束、換路線時用 */
+  reroute() {
+    if (this.target) this._replan(this.game._worldPosition(), this.game.mode === 'driving');
   }
 
   /** 每格畫面呼叫 */
@@ -178,6 +184,8 @@ export class Navigation {
 
   /** 從玩家現在的位置規劃到 (x, z)；開車時照單行道、優先往車頭方向 */
   _planFromPlayer(x, z) {
+    const custom = this.planner?.(x, z); // [自動駕駛] 自動駕駛中：照車子要開的路線
+    if (custom) return custom;
     const game = this.game;
     const p = game._worldPosition();
     const driving = game.mode === 'driving';

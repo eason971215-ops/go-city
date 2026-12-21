@@ -25,6 +25,7 @@ import { Weather } from '../world/Weather.js';
 import { Minimap } from '../ui/Minimap.js';
 import { BigMap } from '../ui/BigMap.js'; // [地圖導航] 按 M 打開的全螢幕地圖
 import { Navigation } from '../game/Navigation.js'; // [地圖導航] 沿著道路的導航（GPS）
+import { Autopilot } from '../game/Autopilot.js'; // [自動駕駛] 地圖選好目的地後，車子照 NPC 的開法自己開過去
 import { TouchControls, wantsTouch } from '../ui/TouchControls.js'; // [手機觸控] 手機、平板的搖桿與按鈕
 import { RedeemPanel } from '../ui/RedeemPanel.js'; // [兌換碼] 開始／暫停畫面的「兌換碼」：輸入兌換碼領獎勵
 import { SettingsPanel } from '../ui/SettingsPanel.js'; // [設定] 開始／暫停畫面的「設定」：音量、畫質、FPS 上限、視野、靈敏度、兌換碼
@@ -418,6 +419,7 @@ export class Game {
     // [地圖導航] 全螢幕地圖（M）與導航；地圖關掉後繼續遊戲
     this.navigation = new Navigation(this);
     this.bigMap = new BigMap(this);
+    this.autopilot = new Autopilot(this); // [自動駕駛] 地圖上按「自動駕駛到這裡」或導航中按 P
     this.bigMap.onClose = () => this._closeMap();
 
     await step(0.9, '放置玩家…');
@@ -560,6 +562,7 @@ export class Game {
         }
         if (input.wasPressed('KeyY')) this._toggleLiveSync(); // [即時天氣] Y：時間和天氣跟著台北現在（開／關）
         if (input.wasPressed('KeyM')) this._openMap(); // [地圖導航] M：全螢幕地圖
+        if (input.wasPressed('KeyP')) this.autopilot?.toggle(); // [自動駕駛] P：自動駕駛開／關（要先在地圖選好目的地）
         if (input.wasPressed('KeyJ')) this._onJobKey(); // [打工] J：打工選單
         if (input.wasPressed('KeyK')) this.phone.open(); // [手機] K：拿出手機
         if (input.wasPressed('KeyN')) {
@@ -745,6 +748,7 @@ export class Game {
       controls.handbrake = down('Space');
       controls.autoBrake = this._exitPending;
     }
+    this.autopilot?.update(dt); // [自動駕駛] 自動駕駛中：NPC 司機的程式接手油門、煞車、方向盤（玩家自己操作就換回來）
     this.vehicles.update(dt);
     // 開車撞得太用力會受傷（騎機車更危險）
     if (car.impact > CRASH_SAFE_IMPACT) {
@@ -814,6 +818,7 @@ export class Game {
 
   /** 離開車子（玩家要站到哪裡由呼叫的人決定） */
   _leaveVehicle() {
+    this.autopilot?.stop(); // [自動駕駛] 下車就結束自動駕駛（不然 NPC 司機會把車開走）
     const car = this.vehicle;
     car.driven = false;
     Object.assign(car.controls, { throttle: 0, brake: 0, steer: 0, handbrake: false, autoBrake: false });
