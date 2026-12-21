@@ -11,6 +11,7 @@ import { TaxiJob } from './TaxiJob.js';
 import { DeliveryJob } from './DeliveryJob.js';
 import { BusJob } from './BusJob.js';
 import { findBusStops } from './BusStops.js';
+import { BusCabin } from './BusCabin.js';
 
 /**
  * [打工] 信義區的打工（按 J 打開打工選單）：
@@ -48,6 +49,8 @@ export class JobSystem {
     this.router = null;
     this.passenger = new Passenger(game.scene); // 等車、上車的乘客
     this.walker = new Passenger(game.scene); // 下車走開的乘客（同時下一位乘客可能已經在招手）
+    this._crowd = []; // 公車站等車、下車的人（crowd(n) 用到才建立）
+    this._busCabin = null; // 公車司機開的公車：看得到車廂和乘客（BusCabin，用到才建立）
     this.status = { x: 0, y: 0, z: 0, driving: false, speed: 0, car: null, type: null, kind: null, onFoot: true, inside: false, door: null, impact: 0 };
     this._ready = false;
     this._start = null;
@@ -61,6 +64,18 @@ export class JobSystem {
     this._heightAt = (x, z) => this.spots.walkHeight(x, z);
     this._busStops = null;
     this.minimap.jobs = this._markers;
+  }
+
+  /** 公車站等車、下車的人：至少 n 位（Passenger），第一次用到才建立，之後重複使用 */
+  crowd(n) {
+    while (this._crowd.length < n) this._crowd.push(new Passenger(this.game.scene));
+    return this._crowd;
+  }
+
+  /** 公車司機那台公車的車廂和乘客（BusCabin） */
+  get busCabin() {
+    if (!this._busCabin) this._busCabin = new BusCabin(this.game);
+    return this._busCabin;
   }
 
   /** 公車站（公車司機的站牌）：第一次用到時才算（BusStops.js，和地圖上的站牌同一套規則） */
@@ -117,6 +132,7 @@ export class JobSystem {
     if (!this.missions) Beacon.tick(dt);
     this.passenger.update(running ? dt : 0, this._heightAt);
     this.walker.update(running ? dt : 0, this._heightAt);
+    for (const person of this._crowd) person.update(running ? dt : 0, this._heightAt);
 
     // 上了車：計程車、公車第一次坐上去時提示可以打工
     const vehicle = p.driving ? p.car : null;
@@ -248,13 +264,13 @@ export class JobSystem {
     });
     // 公車
     if (p.type === 'bus') {
-      items.push({ label: '公車司機：開始跑 G1 市區循環', detail: '沿路有 5 個公車站，每一站靠邊停下來讓乘客上下車', note: '每站約 $100', action: () => this.start('bus') });
+      items.push({ label: '公車司機：開始跑 G1 市區循環', detail: '一班 6 站，每一站靠邊停下來讓乘客上下車（車上看得到乘客），跑完自動發下一班', note: '每位乘客 $15', action: () => this.start('bus') });
     } else {
       const bus = near('bus');
       items.push({
         label: '公車司機',
         detail: bus ? '公車總站會派一台公車停到你附近的大馬路邊，上車就開始跑 G1 市區循環' : '現在城市裡沒有可以派的公車',
-        note: '每站約 $100',
+        note: '每位乘客 $15',
         disabled: !bus || !this.busStops.length,
         action: () => this.start('bus'),
       });

@@ -63,9 +63,10 @@ export class Passenger {
     this.model.setColors(this.colors);
   }
 
-  /** 站在 (x, y, z)、面向 yaw，舉手招車 */
-  wait(x, y, z, yaw) {
+  /** 站在 (x, y, z)、面向 yaw，舉手招車（wave = false：只是站著等） */
+  wait(x, y, z, yaw, wave = true) {
     this.state = 'wait';
+    this.wave = wave;
     this._walk = null;
     this.x = x;
     this.y = y;
@@ -102,6 +103,7 @@ export class Passenger {
     const model = this.model;
     if (this.state === 'wait') {
       model.idle(dt);
+      if (!this.wave) return;
       // 舉起右手往外伸、手掌左右揮（叫計程車）
       const wave = Math.sin(this._time * 7);
       model.rightArm.shoulder.rotation.set(-0.35, 0, 2.35 + 0.22 * wave);
