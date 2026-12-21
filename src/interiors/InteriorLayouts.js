@@ -3,6 +3,7 @@ import { createRandom } from '../utils/random.js';
 import { clamp } from '../utils/math.js';
 import { MOVIES, isChurch } from '../game/Shops.js';
 import { PAINTS } from '../game/Garage.js';
+import { metroStation, metroTrain } from '../transit/MetroInteriors.js'; // [交通] 捷運站、列車車廂
 
 /**
  * 各種室內的擺設：依照建築的用途（銀行、超商、餐廳、警察局、百貨公司、車行、你的家…）
@@ -856,6 +857,7 @@ export function planInterior(door, { isHome = false, night = 0, variant = null }
   const rand = createRandom(door.id * 13 + 7);
   RoomBuilder.night = night;
   if (variant === 'observatory') return LAYOUTS.observatory(door, rand);
+  if (door.mrt) return variant === 'train' ? metroTrain(door, rand) : metroStation(door, rand, variant === 'arrive'); // [交通] 捷運
   if (isHome) return LAYOUTS.home(door, rand, { night });
   const use = door.use;
   if (use === 'home') return LAYOUTS.lobby(door, rand);

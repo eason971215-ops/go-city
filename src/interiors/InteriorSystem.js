@@ -157,6 +157,7 @@ export class InteriorSystem {
     this.stations = room.stations.filter((station) => station.action === 'exit' || this.canUse(station, door));
     this.nearest = null;
     if (wake && room.wakeSpot) return { y: 0, ...room.wakeSpot }; // 在床邊醒來
+    if (room.startSpot) return { y: 0, ...room.startSpot }; // [交通] 捷運：上車後站在車廂裡、下車後站在月台上
     return { x: 0, y: 0, z: -2.1, yaw: 0 }; // 離門口 2 公尺：第三人稱鏡頭才不會貼在背後
   }
 

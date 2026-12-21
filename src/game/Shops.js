@@ -189,6 +189,7 @@ const VERBS = {
   books: '買書',
   electronics: '買 3C',
   store: '買東西',
+  station: '搭捷運', // [交通]
 };
 
 /** 地圖資料裡「宗教場所」也包含教會：教會不拜拜、不求籤，改成禱告和奉獻 */
@@ -204,7 +205,7 @@ export const isChurch = (place) =>
  * hooks：day() 遊戲裡第幾天、advanceHours(h) 時間往前跳幾小時、sleepUntil(hour) 睡到幾點；
  * 自己的家用：saveNow() 立刻存檔、clock() 現在幾點、news() 新聞、wear(id) 換衣服、summonCar() 把車叫到家門口；
  * 消費用：restyle() 換了髮型或配件之後更新角色、garage() 買的車（Garage.js）、moveHome(door) 買了房子搬家、
- * enterRoom(door, variant) 走進同一棟建築的其他房間（101 觀景台）。沒有接上的 hook，對應的櫃台就不會出現。
+ * enterRoom(door, variant) 走進同一棟建築的其他房間（101 觀景台）；[交通] transit() 捷運（TransitSystem）。沒有接上的 hook，對應的櫃台就不會出現。
  */
 export class Shops {
   constructor({ life, menu, hud, audio = null, seed = 1, hooks = {} }) {
@@ -238,6 +239,7 @@ export class Shops {
 
   /** 門口按 E 的提示文字（純文字，呼叫的人要自己處理 HTML 跳脫） */
   promptFor(place) {
+    if (place.busStop && this.hooks.transit) return this.hooks.transit().stopPrompt(place); // [交通] 公車站牌
     if (this.isHome(place)) return `回家（${place.address || '我的家'}）`;
     let verb = isChurch(place) ? '禱告' : VERBS[place.use];
     if (place.use === 'mall' && (place.name ?? '').includes('101')) verb = '逛街、89 樓觀景台';
@@ -275,6 +277,7 @@ export class Shops {
   describe(place, variant = null) {
     if (variant === 'observatory') this.hud.showToast('台北 101 觀景台（89 樓・382 公尺）｜走到窗邊看看台北，望遠鏡可以看四個方向', 5200);
     else if (this.isHome(place)) this.hud.showToast(['我的家', place.address].filter(Boolean).join('｜'), 3200);
+    else if (place.mrt && this.hooks.transit) this.hud.showToast(this.hooks.transit().describe(place, variant), 4600); // [交通]
     else this._describe(place);
   }
 
@@ -408,6 +411,9 @@ export class Shops {
         return this.hooks.wear ? () => this._wardrobeItems() : null;
       case 'garage':
         return this.hooks.summonCar ? () => this._garageItems() : null;
+      // [交通] 捷運：加值機（票價）、月台（選目的地上車）、車廂（快轉）
+      case 'mrt':
+        return this.hooks.transit ? () => this.hooks.transit().items(door, data) : null;
       default:
         return null;
     }

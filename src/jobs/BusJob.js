@@ -528,7 +528,7 @@ export class BusJob extends Job {
 }
 
 /** 隨機的一位乘客（衣服顏色，和 Passenger.restyle 同一組顏色） */
-function randomLook(rand) {
+export function randomLook(rand) {
   return {
     jacket: rand.pick(JACKETS),
     pants: rand.pick(PANTS),
@@ -546,7 +546,7 @@ const HAIRS = ['#1a1410', '#2b1d14', '#3b2a1e', '#6b4a2e', '#9a9a9a', '#151515']
 const BAGS = ['#2e4b5a', '#5a2e2e', '#333333', '#7a6248'];
 
 /** 公車停在站牌前面的哪裡：路緣往馬路 1.7 公尺（車道中間） */
-function stopPoint(jobs, stop) {
+export function stopPoint(jobs, stop) {
   const x = stop.x - stop.ox * CURB_GAP;
   const z = stop.z - stop.oz * CURB_GAP;
   return { x, z, y: jobs.spots.groundAt(x, z) };
@@ -559,7 +559,7 @@ const LANDMARKS = new Set(['school', 'hospital', 'police', 'fire', 'government',
  * 站名（像台北的公車站）：旁邊 45 公尺內有地標就叫「地標站」（例如某某國小站）；
  * 不然用最近的路口叫「某某路口」；都沒有才用「路名站」。
  */
-function stopName(jobs, stop) {
+export function stopName(jobs, stop) {
   let best = null;
   for (const door of jobs.world.doors ?? []) {
     if (!LANDMARKS.has(door.use) || !door.name) continue;

@@ -1,0 +1,29 @@
+/* [交通] 坐捷運時畫面上方的列車資訊（下一站、下車站） */
+.transit-board {
+  position: absolute;
+  top: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 300px;
+  max-width: min(560px, 92vw);
+  border-radius: 10px;
+  overflow: hidden;
+  background: rgba(12, 16, 22, 0.86);
+  color: #fff;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+  text-align: center;
+  font-size: 15px;
+}
+
+.transit-board-head {
+  padding: 5px 14px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.transit-board-body {
+  padding: 8px 14px 9px;
+  font-size: 17px;
+  color: #ffe9a8;
+}

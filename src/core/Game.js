@@ -34,6 +34,7 @@ import { planOsmParking } from '../world/xinyi/OsmParking.js';
 import { drawXinyiMinimap } from '../world/xinyi/OsmMinimap.js';
 import { CURB, ROAD_SURFACE_Y } from '../world/xinyi/OsmRoads.js';
 import { MissionSystem } from '../missions/MissionSystem.js';
+import { TransitSystem } from '../transit/TransitSystem.js'; // [交通] 搭捷運：路上的出入口按 E 進站，選目的地坐車
 import { JobSystem } from '../jobs/JobSystem.js'; // [打工] 信義區的打工（J）：計程車、外送、快遞、公車，和沿真實道路的送貨／競速任務
 import { AudioSystem } from '../audio/AudioSystem.js';
 import { FirstPersonRig } from '../camera/FirstPersonRig.js';
@@ -184,6 +185,7 @@ export class Game {
         garage: () => this.garage,
         moveHome: (door) => this._moveHome(door),
         enterRoom: (door, variant) => this._enterRoom(door, variant),
+        transit: () => this.transit, // [交通] 捷運站裡的加值機、月台、車廂
       },
     });
 
@@ -399,6 +401,7 @@ export class Game {
     if (this._home) this.minimap.home = { x: this._home.ax, z: this._home.az, color: '#ffb02e', label: '家' };
     this.jobs = xinyi ? new JobSystem(this) : null; // [打工] 信義區：打工（J）＋沿真實道路的送貨、街頭競速任務
     hud.setJobsAvailable(Boolean(this.jobs)); // [打工] 有打工的地圖才顯示 J 鍵說明
+    this.transit = xinyi ? new TransitSystem(this) : null; // [交通] 信義區：捷運出入口、站、列車
     this.missions = this.jobs ?? new MissionSystem({ // [打工] 信義區的任務由 JobSystem 管
       scene: this.scene,
       layout: world.layout,
@@ -591,6 +594,7 @@ export class Game {
     this._updateTimeOfDay(dt);
     this.navigation.update(dt); // [地圖導航] 剪掉走過的路線、偏離時重新規劃、抵達提示（要在小地圖更新之前）
     this._updateMissions(dt);
+    this.transit?.update(dt); // [交通] 坐捷運：列車開動、到站、窗外的隧道
     this._updateAudio(dt);
     this._updateShadowFocus();
     this.environment.update(dt, this._shadowFocus);
@@ -645,6 +649,8 @@ export class Game {
     }
     this._nearbyVehicle = this.vehicles.findEnterable(p.x, p.z, this.config.vehicle.enterDistance, p.y);
     this._nearbyDoor = this.world.doorIndex ? this.world.doorIndex.nearest(p.x, p.z, DOOR_REACH, p.y) : null;
+    const metro = this.transit?.nearestEntrance(p.x, p.z, p.y); // [交通] 捷運出入口也是一扇門（按 E 進站）
+    if (metro) this._nearbyDoor = metro; // [交通]
   }
 
   /** 走路時被開過來的車撞到：撞擊速度越快扣越多血，人會被撞飛一小段 */
@@ -771,6 +777,7 @@ export class Game {
       this._exitPending = false;
       return;
     }
+    if (this.transit?.busRide?.requestStop()) return; // [交通] 坐公車時按 F：按下車鈴，下一站下車
     if (Math.abs(this.vehicle.forwardSpeed) < this.config.vehicle.exitSpeed) this._exitVehicle();
     else this._exitPending = true;
   }
@@ -832,6 +839,7 @@ export class Game {
     }
     const door = this._nearbyDoor;
     if (!door) return;
+    if (door.busStop) return this.transit.waitBus(door); // [交通] 公車站牌：選目的地、等公車
     v.x = 0;
     v.z = 0;
     this._startTransition(() => this._enterInterior(door));

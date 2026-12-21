@@ -41,6 +41,7 @@ export class BusCabin {
     this.glass = null;
     this.seats = []; // [{ x, y, z, model, colors }]
     this.driver = null;
+    this.driverColors = null; // [交通] 搭公車時 NPC 司機的衣服（null：司機是玩家）
   }
 
   get riders() {
@@ -151,8 +152,9 @@ export class BusCabin {
     this.kit.group.visible = !cockpitView;
     this.glass.visible = !cockpitView;
     const driving = game.mode === 'driving' && game.vehicle === bus;
-    const show = driving && !cockpitView;
-    if (show && !this.driver.visible) this.driver.setColors(lookColors(game.life.data)); // 司機穿玩家現在的衣服
+    const npc = this.driverColors; // [交通] 搭公車：司機是 NPC，玩家坐在後面
+    const show = (driving || Boolean(npc)) && !cockpitView;
+    if (show && !this.driver.visible) this.driver.setColors(npc ?? lookColors(game.life.data)); // 司機穿玩家現在的衣服
     this.driver.visible = show;
     // 方向盤跟著前輪轉
     const wheel = this.kit.wheel;
