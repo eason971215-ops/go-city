@@ -1521,7 +1521,7 @@ export class Game {
       this.cockpit.mirrorsOn = this.config.camera.vehicle.mirrors !== false && this.quality.level.shadows;
     }
     info.passenger = this.passenger; // [座位] 乘客：方向盤上沒有玩家的手
-    info.handsOff = this.autopilot?.tickHands(dt) ?? 0; // [自動駕駛] 自動駕駛中：手離開方向盤（第三人稱的姿勢也用這個）
+    info.handsOff = this.autopilot?.tickHands?.(dt) ?? 0; // [自動駕駛] 自動駕駛中：手離開方向盤（第三人稱的姿勢也用這個）
     this.cockpit.update(dt, this.vehicle, active, info);
   }
 
