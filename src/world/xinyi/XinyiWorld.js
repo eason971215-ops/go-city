@@ -96,6 +96,9 @@ export async function buildXinyiWorld(world, report) {
     const taipei101 = buildTaipei101(tower, { textures: world.textures, heightAt });
     world.windowMaterials.push(...taipei101.windowMaterials);
     world.root.add(taipei101.group);
+    // 塔身的碰撞（自訂模型取代了地圖的部件，部件的碰撞也跟著拿掉，這裡補回塔身這一塊）
+    const ground = heightAt(tower.cx, tower.cz);
+    world.collision.addOrientedBox(tower.cx, tower.cz, tower.half * 0.98, tower.half * 0.98, tower.angle, ground - 1, ground + 508, 'building');
   }
   world.landmark = tower;
 

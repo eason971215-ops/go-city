@@ -92,9 +92,12 @@ export function buildOsmBuildings(map, { textures, heightAt, collision, seed, ex
     b._lowest = lowest;
     b._top = y1;
     b._kinds = kinds;
-    // 碰撞：外框（或沒有外框的部件）、離地不高的才需要
-    if (b.part !== 1 && b.minH < 3) addWallColliders(collision, ring, lowest - SINK, y1, false, kinds);
-    for (const hole of b.holes) if (b.part !== 1 && b.minH < 3) addWallColliders(collision, hole, lowest - SINK, y1, true);
+    // 碰撞：看得到的牆才擋人（一般建築、建築部件），離地不高的才需要。
+    // 「外框」本身不畫，它常常比部件大（廣場、車道、架高的部件底下），以前用外框當碰撞會變成空氣牆，所以外框不加碰撞。
+    if (!b.outline && b.minH < 3) {
+      addWallColliders(collision, ring, lowest - SINK, y1, false, kinds);
+      for (const hole of b.holes) addWallColliders(collision, hole, lowest - SINK, y1, true);
+    }
     if (b.outline) continue; // 有「建築部件」的外框不畫（由部件畫出真正的造型）
 
     const style = facadeStyle(b);
