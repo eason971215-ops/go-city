@@ -303,6 +303,48 @@ const LAYOUTS = {
     return room;
   },
 
+  /** [監獄] 拘留室：前面是警察的走道，後面三間牢房，玩家關在中間那間（走不出去，沒有出口站點） */
+  jail(door, rand) {
+    const W = 10;
+    const D = 9.6;
+    const room = new RoomBuilder({ width: W, depth: D, height: 3.2, seed: door.id, floor: 'tile', floorColor: '#a9adaf', wallColor: '#c3c9c6', lightColor: '#f2f6ff' });
+    room.stations = []; // 門在鐵欄杆外面，走不到
+    const front = -4; // 鐵欄杆的位置
+    const half = 2.2; // 中間牢房寬度的一半
+    const steel = '#5a6066';
+    for (let x = -W / 2 + 0.06; x < W / 2; x += 0.16) room.box(x, 0, front - 0.025, x + 0.045, 3.2, front + 0.025, steel, { mat: 'gloss' });
+    for (const y of [0.05, 1.1, 2.15]) room.box(-W / 2, y, front - 0.04, W / 2, y + 0.07, front + 0.04, steel, { mat: 'gloss' });
+    for (const x of [-0.55, 0.55]) room.box(x - 0.05, 0, front - 0.06, x + 0.05, 2.2, front + 0.06, '#3f454a', { mat: 'gloss' }); // 牢門的框
+    room.box(0.32, 0.95, front - 0.09, 0.5, 1.25, front + 0.09, '#2b2f33', { mat: 'gloss' }); // 門鎖
+    room.block(-W / 2, front - 0.08, W / 2, front + 0.08, 3.2);
+    for (const x of [-half, half]) room.box(x - 0.08, 0, -D, x + 0.08, 3.2, front, '#b4bbb8', { solid: true });
+    // 每間牢房：床、馬桶、洗手台、後牆的小窗
+    for (const cx of [-3.6, 0, 3.6]) {
+      const side = cx === 0 ? half : 1.3;
+      const bx = cx + side - 0.55;
+      room.box(bx - 0.42, 0, -D + 0.15, bx + 0.42, 0.42, -D + 2.15, '#7d858a', { solid: true });
+      room.box(bx - 0.4, 0.42, -D + 0.17, bx + 0.4, 0.54, -D + 2.13, '#5f7488');
+      room.box(bx - 0.3, 0.54, -D + 0.25, bx + 0.3, 0.63, -D + 0.6, '#e4e6e4');
+      const tx = cx - side + 0.4;
+      room.box(tx - 0.2, 0, -D + 0.05, tx + 0.2, 0.8, -D + 0.25, '#eef0ee');
+      room.box(tx - 0.2, 0, -D + 0.25, tx + 0.2, 0.42, -D + 0.75, '#f7f8f6', { solid: true });
+      room.box(tx - 0.24, 0.75, -D + 1.15, tx + 0.1, 0.88, -D + 1.6, '#eef0ee', { solid: true });
+      room.window(cx, 2.4, -D + 0.03, 0.9, 0.5, '+z');
+      for (let k = 0; k < 6; k++) room.box(cx - 0.42 + k * 0.16, 2.1, -D + 0.05, cx - 0.39 + k * 0.16, 2.7, -D + 0.09, steel, { mat: 'gloss' });
+    }
+    const inmate = { top: 'shirt', jacket: '#d9782d', pants: '#d9782d', collar: '#b8601f', backpack: null };
+    room.person(-3.5, -6.2, '+z', staff(rand, inmate));
+    room.person(4.15, -D + 1.5, '-x', staff(rand, inmate), 'sit');
+    // 走道：值班警察和桌子
+    room.counter(-3.2, -1.7, 2, 0.7, '-z', { color: '#2d4a7a', top: '#dddddd', front: '#3a5f9a' });
+    room.person(-3.2, -0.9, '-z', staff(rand, UNIFORMS.police));
+    room.person(1.7, -2.4, '-z', staff(rand, UNIFORMS.police));
+    room.sign([door.name, '拘留室'], 3, 2.4, -0.1, 2.4, 0.8, '-z', { bg: '#0d2f7a' });
+    room.addStation({ x: 0, z: -6.4, radius: 4, label: '付假釋金出獄', action: 'jail' }); // 牢房裡站哪裡都按得到
+    room.startSpot = { x: 0, z: -6.4, yaw: Math.PI };
+    return room;
+  },
+
   hospital(door, rand, { small = false } = {}) {
     const { width, depth } = small ? roomSize(door, 9, 11, 9, 11, rand) : roomSize(door, 15, 18, 13, 15, rand);
     const room = new RoomBuilder({ width, depth, height: 3.5, seed: door.id, floor: 'tile', floorColor: '#e8f0ee', wallColor: '#eef6f3', lightColor: '#f4fbff' });
@@ -894,6 +936,7 @@ const LAYOUTS = {
 export function planInterior(door, { isHome = false, night = 0, variant = null, items = null } = {}) {
   const rand = createRandom(door.id * 13 + 7);
   RoomBuilder.night = night;
+  if (variant === 'jail') return LAYOUTS.jail(door, rand); // [監獄] 警察局的拘留室
   if (variant === 'observatory') return LAYOUTS.observatory(door, rand);
   if (door.flight) return airplaneCabin(door, rand); // [交通] 觀光飛行
   if (door.mrt) return variant === 'train' ? metroTrain(door, rand) : metroStation(door, rand, variant === 'arrive'); // [交通] 捷運

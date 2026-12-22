@@ -2,6 +2,7 @@ import { formatMoney } from '../game/Shops.js';
 import { CRIME, MAX_STARS } from './crimes.js';
 import { Messages } from './Messages.js';
 import { PoliceCars } from './PoliceCars.js';
+import { Jail, clockText } from './Jail.js'; // [監獄]
 import './police.css';
 
 /**
@@ -13,7 +14,7 @@ import './police.css';
  *   之後每拖 3 分鐘再多 1 星。
  * - 警車：星星越多，出動的警車越多、開越快（PoliceCars.js）。小地圖上是紅藍色的點。
  * - 甩掉警察：警車看不到你一段時間（星星閃爍），通緝就撤銷。躲在建築裡不算，警察在外面等。
- * - 被逮捕：停下來被警車包圍幾秒 → 帶到最近的警察局，付清罰單和保釋金（每顆星 $500），人質放走。
+ * - 被逮捕：停下來被警車包圍幾秒 → 關進最近警察局的拘留室（Jail.js：刑期、假釋金看犯了什麼罪），人質放走。
  * - 昏倒送醫也會撤銷通緝。
  */
 
@@ -30,7 +31,6 @@ const WITNESS = 6; // 犯罪後這麼久（秒）警察都知道你在哪（有�
 const ARREST_SPEED = 2.5; // 玩家慢於這個（公尺/秒）
 const ARREST_REACH = 3.4; // 警車車身外這麼近
 const ARREST_TIME = 2.6; // 被包圍這麼久就被逮捕
-const BAIL = 500; // 每顆星的保釋金
 const BUSTED_SWAP = 1.1; // 被逮捕：畫面變黑後幾秒換到警察局
 const BUSTED_END = 1.5;
 const KIDNAP_REACH = 5.5; // 路人離車子多近才拉得上車
@@ -48,6 +48,8 @@ export class PoliceSystem {
     this.arrest = 0;
     this.busted = null;
     this.hostage = null;
+    this.record = []; // [監獄] 這次通緝犯了哪些罪（crimes.js 的 id）
+    this.jail = new Jail(this); // [監獄]
     this._crash = 0;
     this._ram = 0;
     this._stolen = null; // 已經算過「偷警車」的那台
@@ -75,6 +77,7 @@ export class PoliceSystem {
     const crime = CRIME[id];
     if (!crime || !this.cars?.available) return;
     const before = this.stars;
+    this.record.push(id); // [監獄] 刑期用
     this.stars = Math.min(MAX_STARS, before > 0 ? Math.max(before + 1, crime.stars) : crime.stars);
     this.sinceCrime = 0;
     this.unseen = 0;
@@ -88,6 +91,7 @@ export class PoliceSystem {
 
   /** 昏倒送醫：撤銷通緝、人質放走 */
   onWasted() {
+    this.jail.cancel(); // [監獄]
     if (this.hostage) this.hostage = null;
     if (this.stars > 0) this._clear(`你被送醫了，${STATION}撤銷了對你的通緝。`);
   }
@@ -104,9 +108,10 @@ export class PoliceSystem {
     if (this.busted) {
       this._updateBusted(dt);
     } else if (!game._busy) {
-      if (game.input.wasPressed('KeyU')) this._onKidnapKey();
+      if (game.input.wasPressed('KeyU') && !this.jail.active) this._onKidnapKey();
     }
 
+    this.jail.update(dt); // [監獄] 刑期倒數、時間到放人
     this._updateFines(dt);
     // [飛機] 坐進停機坪的飛機（Game.mode 變成 'flying'）= 偷開飛機，3 星
     const flying = game.mode === 'flying';
@@ -289,24 +294,21 @@ export class PoliceSystem {
     if (game.mode === 'driving') Object.assign(game.vehicle.controls, { throttle: 0, brake: 1, steer: 0, handbrake: true, autoBrake: true });
     if (!b.swapped && b.t >= BUSTED_SWAP) {
       b.swapped = true;
-      const where = this._toStation();
       const life = game.life;
-      const fines = life.fines;
-      const bail = BAIL * this.stars;
-      const total = fines + bail;
-      const paid = Math.min(Math.max(0, life.spendable), total);
-      if (paid > 0) life.pay(paid);
+      const fines = life.fines; // 沒繳的罰單併到刑期裡：假釋時一起付，關滿就抵掉
       if (fines > 0) life.reduceFines(fines);
       this.data.fineAge = 0;
       this._lastFines = 0;
       const freed = this.hostage ? '，人質已經平安回家' : '';
       this.hostage = null;
-      const text = paid >= total ? `在${where}做完筆錄，付了罰單和保釋金 ${formatMoney(paid)}${freed}` : paid > 0 ? `在${where}做完筆錄，錢不夠，付了 ${formatMoney(paid)}（其餘免了）${freed}` : `在${where}做完筆錄，身上沒錢，這次罰款先免了${freed}`;
-      this._bustedText.textContent = this._carText ? `${text}。你的${this._carText}停在門口` : text;
+      const { where, time } = this._toStation(fines); // [監獄] 關進拘留室
+      const text = time ? `關進${where}的拘留室，刑期 ${clockText(time)}${freed}` : `被帶到${where}${freed}`;
+      this._bustedText.textContent = text;
       this.stars = 0;
+      this.record = [];
       this.unseen = 0;
       this.cars?.dismissAll();
-      this.messages.send(STATION, `你已經被逮捕並帶到${where}。${text.replace(/^在.+?做完筆錄，/, '')}。通緝已撤銷。${this._carText ? `你的${this._carText}停在警察局門口。` : ''}`);
+      this.messages.send(STATION, `你已經被逮捕，${text}。通緝已撤銷。${time ? `想早點出來，可以付假釋金 ${formatMoney(this.jail.price)}（在牢房裡按 E）。` : ''}`);
       game.hud.setFade(false);
     }
     if (b.t >= BUSTED_SWAP + BUSTED_END + 1.6) {
@@ -318,8 +320,8 @@ export class PoliceSystem {
     }
   }
 
-  /** 帶到最近的警察局門口；回傳地點名稱 */
-  _toStation() {
+  /** [監獄] 帶到最近的警察局、關進拘留室；回傳 { where 地點名稱, time 刑期（秒；0 = 沒有警察局可以關） } */
+  _toStation(fines) {
     const game = this.game;
     const p = game._worldPosition();
     const px = p.x;
@@ -337,12 +339,10 @@ export class PoliceSystem {
         best = door;
       }
     }
-    if (!best) return '警察局';
-    const spot = game._doorSpot(best);
-    game._placePlayer(spot);
+    if (!best) return { where: '警察局', time: 0 };
     game.player.velocity.set(0, 0, 0);
-    this._carText = this._parkAtStation(was, spot);
-    return best.name || '警察局';
+    const { time } = this.jail.start(best, this.record, fines, was); // 車子等出獄時再停到門口
+    return { where: best.name || '警察局', time };
   }
 
   /**
@@ -372,6 +372,7 @@ export class PoliceSystem {
 
   _clear(text) {
     this.stars = 0;
+    this.record = []; // [監獄]
     this.unseen = 0;
     this.arrest = 0;
     this.cars?.dismissAll();

@@ -260,7 +260,7 @@ export class Garage {
     const graph = this.game.world.graph;
     if (!graph) return null;
     const p = this._point;
-    for (const bay of graph.baysNear(x, z, CURB_RANGE).slice(0, 160)) if (!nearMine(this.game.vehicles, car, bay) && this._fits(bay, car)) return bay; // [路寬] 先找停車格
+    for (const bay of graph.baysNear(x, z, 45)) if (!nearMine(this.game.vehicles, car, bay) && this._fits(bay, car)) return bay; // [路寬] 先找停車格
     const candidates = [];
     const offsetFromEdge = 0.3 + car.spec.width / 2;
     for (const e of graph.edges) {

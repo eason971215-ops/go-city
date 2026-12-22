@@ -511,7 +511,7 @@ export class PlayerCar {
     if (!graph) return null;
     const spec = this.car.spec;
     const p = { x: 0, z: 0, tx: 1, tz: 0 };
-    for (const bay of graph.baysNear(x, z, 170).slice(0, 120)) if (!nearMine(this.game.vehicles, this.car, bay) && this._fits(bay)) return bay; // [路寬] 先找停車格
+    for (const bay of graph.baysNear(x, z, 45)) if (!nearMine(this.game.vehicles, this.car, bay) && this._fits(bay)) return bay; // [路寬] 先找停車格
     const candidates = [];
     const offsetFromEdge = 0.3 + spec.width / 2;
     for (const e of graph.edges) {

@@ -516,6 +516,7 @@ export class Game {
     this.police = new PoliceSystem(this); // [警察] 要在手機之前（手機的「簡訊」App 用 police.messages）
     this.messages = this.police.messages; // [警察] 手機簡訊
     this.phone = new Phone(this); // [手機] GO Phone（要在兌換碼、設定之後）
+    this.police.jail.resume(); // [監獄] 上次還沒關完：回到牢房
 
     this.timer = new Timer();
     this.timer.connect(document); // 切換分頁回來時不會累積一大段時間
@@ -583,11 +584,15 @@ export class Game {
           this.hud.showToast(wasLive ? `天氣：${label}（按 Y 換回台北現在的天氣）` : `天氣：${label}`, wasLive ? 2400 : 1600);
         }
         if (input.wasPressed('KeyY')) this._toggleLiveSync(); // [即時天氣] Y：時間和天氣跟著台北現在（開／關）
+        const jailed = this.police.jail.active; // [監獄] 東西被警察保管：不能用手機、地圖、打工、換衣服
+        if (jailed && ['KeyM', 'KeyP', 'KeyB', 'KeyJ', 'KeyK'].some((code) => input.wasPressed(code))) this.hud.showToast('你的東西被警察保管，出獄後才能用', 2000);
+        else {
         if (input.wasPressed('KeyM')) this._openMap(); // [地圖導航] M：全螢幕地圖
         if (input.wasPressed('KeyP')) this.autopilot?.toggle(); // [自動駕駛] P：自動駕駛開／關（要先在地圖選好目的地）
         if (input.wasPressed('KeyB') && this.mode === 'onFoot') this.belongings?.open(); // [我的東西] B：穿戴、使用買的東西
         if (input.wasPressed('KeyJ')) this._onJobKey(); // [打工] J：打工選單
         if (input.wasPressed('KeyK')) this.phone.open(); // [手機] K：拿出手機
+        }
         if (input.wasPressed('KeyN')) {
           // [地圖導航] 聲音開關改用 N（M 給地圖用）
           const muted = this.audio.toggleMute();
@@ -1377,7 +1382,7 @@ export class Game {
 
   /** [消費] 角色的樣子：衣服＋配件（鞋子、包包）＋髮型（Outfits.js 的 lookColors；都是預設值時用原本的樣子） */
   _applyLook() {
-    this.character.setColors(lookColors(this.life.data));
+    this.character.setColors(this.police?.jail.look ?? lookColors(this.life.data)); // [監獄] 服刑中穿囚服
   }
 
   /** [消費] 買了房子：新家變成小地圖上的「家」、昏倒醒來和下次打開遊戲的地方，然後直接走進新家 */

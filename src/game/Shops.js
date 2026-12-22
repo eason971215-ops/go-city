@@ -275,6 +275,7 @@ export class Shops {
 
   /** 顯示地點的名稱、種類和地址（走進建築時） */
   describe(place, variant = null) {
+    if (variant === 'jail') return; // [監獄] 被關進來：畫面上已經有刑期
     if (variant === 'flight') this.hud.showToast('GO 航空 觀光飛行｜從窗戶看出去：起飛、飛過台北 101、再降落｜按 E 可以快轉', 5200); // [交通]
     else if (variant === 'observatory') this.hud.showToast('台北 101 觀景台（89 樓・382 公尺）｜走到窗邊看看台北，望遠鏡可以看四個方向', 5200);
     else if (this.isHome(place)) this.hud.showToast(['我的家', place.address].filter(Boolean).join('｜'), 3200);
@@ -359,6 +360,8 @@ export class Shops {
   _stationServices(station, door) {
     const { action, data } = station;
     switch (action) {
+      case 'jail': // [監獄] 牢房的鐵門：付假釋金
+        return () => this.hooks.police?.()?.jail.items() ?? [];
       case 'shop':
         if (data === 'convenience' || data === 'supermarket') return () => this._shopItems(data, false);
         if (data === 'pharmacy') return () => MEDICINE.map((medicine) => this._foodItem(medicine, '吃了'));
