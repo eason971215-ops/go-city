@@ -578,7 +578,8 @@ export class Game {
         this.trafficLights.update(this.clock);
         this.traffic.update(dt, this._getTrafficContext()); // AI 司機先決定油門方向盤，再一起跑車輛物理
       }
-      if (this.mode === 'driving') this._updateDriving(dt, mouse);
+      if (this.mode === 'flying') this.transit.pilot.update(dt, mouse); // [飛機] 自己開飛機
+      else if (this.mode === 'driving') this._updateDriving(dt, mouse);
       else this._updateOnFoot(dt, mouse);
       if (!inside) this.pedestrians.update(dt, this._getPedestrianContext()); // 車子動完之後，行人才知道有沒有被撞到
       this.life.update(dt); // 很久沒受傷會慢慢回血
@@ -776,6 +777,7 @@ export class Game {
   /** F 鍵：走路時上車（路上停著的車也搶得到）；開車時下車（車速太快會先自動煞車，再按一次 F 取消） */
   _onUseKey() {
     if (this.interiors.active) return; // 室內沒有車
+    if (this.transit?.pilot?.onUse()) return; // [飛機] 停機坪上的飛機：上飛機／停好後下飛機
     if (this.mode === 'onFoot') {
       const p = this.player.position;
       const car = this.vehicles.findEnterable(p.x, p.z, this.config.vehicle.enterDistance, p.y);
@@ -1268,6 +1270,7 @@ export class Game {
   }
 
   _updateCamera(dt) {
+    if (this.mode === 'flying') return this.transit.pilot.updateCamera(dt); // [飛機]
     if (this.mode === 'driving') this.vehicleRig.update(dt, this.vehicle, this.view);
     else if (this.view === 'first') this.firstPersonRig.update(dt, this.player);
     else this.thirdPersonRig.update(dt, this.player);
@@ -1385,14 +1388,16 @@ export class Game {
     const position = this._worldPosition();
     const speed = driving ? this.vehicle.forwardSpeed : 0;
     const status = this._missionStatus;
-    status.x = position.x;
-    status.z = position.z;
+    const flying = this.mode === 'flying'; // [飛機] 開飛機時不會碰到任務光柱
+    status.x = flying ? 1e7 : position.x;
+    status.z = flying ? 1e7 : position.z;
     status.driving = driving;
     status.speed = speed;
     this.missions.update(dt, status, this.playing);
 
     let facing = this.player.yaw;
     if (driving) facing = this.vehicle.yaw;
+    else if (this.mode === 'flying') facing = this.transit.pilot.yaw; // [飛機]
     else if (this.view === 'third') facing = this.character.root.rotation.y;
     this.minimap.update(dt, { x: position.x, z: position.z, heading: this._worldYaw(this.camera.rotation.y), facing: this._worldYaw(facing), speed, driving });
   }
@@ -1473,6 +1478,7 @@ export class Game {
         prompt = station ? `station:${this.interiors.door.id}:${this.interiors.stations.indexOf(station)}` : null;
       } else if (door) prompt = `door:${door.id}:${this._nearbyVehicle ? 1 : 0}`; // 店家門口（旁邊剛好有車時兩個提示一起顯示）
       else if (this._nearbyVehicle) prompt = 'enter';
+      else if (this.mode === 'onFoot' && this.transit?.pilot?.nearby) prompt = 'plane'; // [飛機]
     }
     if (prompt !== this._prompt) {
       this._prompt = prompt;
@@ -1482,6 +1488,8 @@ export class Game {
         this.hud.setPrompt('door', parts.join('　'));
       } else if (prompt?.startsWith('station:')) {
         this.hud.setPrompt('door', `<kbd>E</kbd> ${escapeHtml(this.interiors.nearest.label)}`);
+      } else if (prompt === 'plane') {
+        this.hud.setPrompt('door', '<kbd>F</kbd> 開飛機'); // [飛機]
       } else this.hud.setPrompt(prompt);
     }
     if (this.mode === 'driving') this.hud.setSpeed(this.vehicle.forwardSpeed * 3.6);

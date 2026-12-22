@@ -27,3 +27,26 @@
   font-size: 17px;
   color: #ffe9a8;
 }
+
+/* [飛機] 自己開飛機的儀表（右下角） */
+.plane-panel {
+  position: absolute;
+  right: 18px;
+  bottom: 70px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 210px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(10, 20, 36, 0.78);
+  color: #eaf2ff;
+  font: 600 15px/1.35 "Microsoft JhengHei", "Noto Sans TC", sans-serif;
+  pointer-events: none;
+  border: 1px solid rgba(120, 170, 255, 0.35);
+}
+.plane-panel b { color: #e8c66a; font-size: 14px; }
+.plane-panel em { font-style: normal; color: #9fe0a8; }
+.plane-panel small { color: #a9b6c9; font-size: 11px; font-weight: 500; max-width: 230px; }
+.plane-panel.warn { border-color: #ff5a4a; }
+.plane-panel.warn em { color: #ff7a6a; }

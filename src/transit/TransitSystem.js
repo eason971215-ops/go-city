@@ -2,6 +2,7 @@ import { BoxGeometry, CanvasTexture, DoubleSide, Group, InstancedMesh, Mesh, Mes
 import { findMetroStations, metroFare, METRO_LINES, stationLines } from './MetroLines.js';
 import { BusRide } from './BusRide.js';
 import { Airport } from './Airport.js';
+import { PlanePilot } from './PlanePilot.js';
 import './transit.css';
 
 /**
@@ -33,6 +34,7 @@ export class TransitSystem {
     this.ride = null;
     this.busRide = game.jobs ? new BusRide(game) : null; // 搭公車（站牌按 E）
     this.airport = game.world?.map?.aeroways ? new Airport(game) : null; // 松山機場（跑道、停機坪、飛機起降）
+    this.pilot = this.airport?.available ? new PlanePilot(game, this.airport) : null; // [飛機] 停機坪上的飛機可以自己開
     this._stopDoors = null;
     this._offset = 0;
     this._speed = 0;
@@ -219,6 +221,7 @@ export class TransitSystem {
     }
     this.busRide?.update(dt);
     this.airport?.update(dt);
+    this.pilot?.scan();
     this._setBoard(inTrain && this.ride ? this._boardFor(this.ride) : this.airport?.boardText || '');
   }
 

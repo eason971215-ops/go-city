@@ -1,0 +1,324 @@
+import { Euler, Quaternion, Vector3 } from 'three';
+
+/**
+ * [飛機] 自己開飛機：走到停機坪上的飛機旁邊按 F 坐進駕駛艙（Game 的 mode = 'flying'）。
+ *
+ * 操作（鍵盤）：W／S 油門加減｜A／D 機身左右傾斜（傾斜就會轉彎；在地上是轉前輪）｜
+ *              滑鼠往上／↑ 抬頭、滑鼠往下／↓ 壓機頭｜空白鍵 煞車（地上）｜V 換駕駛艙／機外視角｜F 停下來後下飛機
+ * 手機：左邊搖桿（上下 = 油門、左右 = 傾斜），畫面滑動上下 = 機頭。
+ *
+ * 飛行是簡化過的街機式物理：速度 = 推力 − 阻力 − 爬升時的重力分量；速度到 65 m/s 才飛得起來，
+ * 太慢會失速掉下去；傾斜轉彎的轉彎率 = g × tan(傾斜角) ÷ 速度。
+ * 撞到地面（下降太快、機身太斜、機頭朝下）或撞到建築：墜毀，玩家受重傷。
+ * 飛機是 Airport 停在停機位上的那幾架（偷開走以後，停機位的碰撞拿掉；下飛機的地方重新加碰撞）。
+ */
+
+const G = 9.8;
+const THRUST = 4.2; // 油門全開的加速度（m/s²，客機大約這樣）
+const DRAG = 0.00036; // 空氣阻力係數（平飛最高速約 108 m/s，時速 390 公里）
+const ROLL_FRICTION = 0.35; // 地上的滾動阻力（m/s²）
+const BRAKE = 4.5; // 煞車（m/s²）
+const LIFTOFF = 65; // 抬頭起飛的速度（m/s）
+const STALL = 55; // 低於這個速度在空中會失速
+const MAX_ROLL = 1.05; // 最大傾斜角（60 度）
+const MAX_PITCH = 0.6;
+const ENTER_DISTANCE = 16; // 離機身中心多近可以按 F
+const SAFE_SINK = 7; // 落地時最多可以下降多快（m/s）
+const CEILING = 1500; // 最高飛到幾公尺
+const GEAR_HEIGHT = 0; // 飛機模型的原點就在輪子底下
+
+const _forward = new Vector3();
+const _q = new Quaternion();
+const _euler = new Euler(0, 0, 0, 'YXZ');
+const _offset = new Vector3();
+const _target = new Vector3();
+
+export class PlanePilot {
+  constructor(game, airport) {
+    this.game = game;
+    this.airport = airport;
+    this.plane = null; // 開著的飛機 { object, slot }
+    this.nearby = null;
+    this.speed = 0;
+    this.throttle = 0;
+    this.yaw = 0;
+    this.pitch = 0;
+    this.roll = 0;
+    this.sink = 0; // 失速時往下掉的速度
+    this.airborne = false;
+    this._camPos = new Vector3();
+    this._camReady = false;
+    this._prev = { yaw: 0 };
+    this.panel = document.createElement('div');
+    this.panel.className = 'plane-panel';
+    this.panel.hidden = true;
+    (document.getElementById('hud') ?? document.body).appendChild(this.panel);
+    this._panelTimer = 0;
+  }
+
+  get active() {
+    return Boolean(this.plane);
+  }
+
+  /** 走路時：旁邊有沒有可以開的飛機（給 Game 顯示「F 開飛機」） */
+  scan() {
+    const game = this.game;
+    this.nearby = null;
+    if (this.plane || game.mode !== 'onFoot' || game.interiors.active) return null;
+    const p = game.player.position;
+    let best = ENTER_DISTANCE;
+    for (const slot of this.airport.slots) {
+      if (!slot.object.visible) continue;
+      const o = slot.object.position;
+      const d = Math.hypot(o.x - p.x, o.z - p.z);
+      if (d < best && Math.abs(o.y - p.y) < 6) {
+        best = d;
+        this.nearby = slot;
+      }
+    }
+    return this.nearby;
+  }
+
+  /** F：上飛機／下飛機。回傳 true = 這個按鍵處理掉了 */
+  onUse() {
+    const game = this.game;
+    if (this.plane) {
+      if (this.airborne || this.speed > 3) {
+        game.hud.showToast(this.airborne ? '飛行中不能下飛機，先降落停好' : '先停下來（空白鍵煞車）再下飛機', 2000);
+        return true;
+      }
+      this._exit();
+      return true;
+    }
+    if (game.mode !== 'onFoot' || game.interiors.active) return false;
+    const slot = this.scan();
+    if (!slot) return false;
+    this._enter(slot);
+    return true;
+  }
+
+  _enter(slot) {
+    const game = this.game;
+    this.plane = slot;
+    this.airport.takeSlot(slot); // 停機位的碰撞拿掉
+    const o = slot.object;
+    this.yaw = o.rotation.y;
+    this.pitch = 0;
+    this.roll = 0;
+    this.speed = 0;
+    this.throttle = 0;
+    this.sink = 0;
+    this.airborne = false;
+    this._camReady = false;
+    game.mode = 'flying';
+    game.player.velocity.set(0, 0, 0);
+    game._nearbyVehicle = null;
+    game._nearbyDoor = null;
+    game.hud.setMode({ driving: true, crosshair: false, speed: false });
+    game.hud.setPrompt(null);
+    game._prompt = null;
+    game.audio?.door();
+    game.hud.showToast('W／S 油門｜A／D 傾斜轉彎｜滑鼠上下 機頭｜時速 230 公里以上拉機頭起飛｜V 換視角', 6000);
+    this.panel.hidden = false;
+    this._syncPlayer();
+  }
+
+  _exit() {
+    const game = this.game;
+    const o = this.plane.object;
+    this.airport.parkSlot(this.plane); // 停在這裡（重新加碰撞）
+    this.plane = null;
+    this.panel.hidden = true;
+    game.mode = 'onFoot';
+    // 從左邊機門下來
+    const side = { x: Math.cos(this.yaw), z: -Math.sin(this.yaw) };
+    const x = o.position.x - side.x * 6;
+    const z = o.position.z - side.z * 6;
+    const y = game.world.groundHeightAt(x, z);
+    game.player.teleport({ x, y, z, yaw: this.yaw, pitch: game.view === 'third' ? -0.25 : 0 });
+    game.character?.setFacing?.(this.yaw);
+    game._applyView();
+    game.audio?.door();
+  }
+
+  /** 墜毀：飛機不見、玩家受重傷，掉在旁邊 */
+  _crash(reason) {
+    const game = this.game;
+    const o = this.plane.object;
+    this.airport.wreckSlot(this.plane);
+    this.plane = null;
+    this.panel.hidden = true;
+    game.mode = 'onFoot';
+    const x = o.position.x;
+    const z = o.position.z;
+    const ground = game.world.groundHeightAt(x, z);
+    let spot = { x, z };
+    for (let r = 4; r < 60; r += 4) {
+      const a = r * 0.7;
+      const tx = x + Math.cos(a) * r;
+      const tz = z + Math.sin(a) * r;
+      if (!game.world.footprints?.blocked(tx, tz, 0.6)) {
+        spot = { x: tx, z: tz };
+        break;
+      }
+    }
+    game.player.teleport({ x: spot.x, y: game.world.groundHeightAt(spot.x, spot.z) || ground, z: spot.z, yaw: this.yaw, pitch: -0.25 });
+    game._applyView();
+    game.audio?.chime?.('fail');
+    game.hud.showToast(`飛機墜毀了！（${reason}）`, 4000);
+    game.life.hurt(85, 0);
+  }
+
+  update(dt, mouse) {
+    const game = this.game;
+    const o = this.plane.object;
+    const input = game.input;
+    const key = (code) => input.isDown?.(code) ?? input.keys?.has?.(code) ?? false;
+    // ---- 操作 ----
+    if (key('KeyW')) this.throttle = Math.min(1, this.throttle + dt * 0.6);
+    if (key('KeyS')) this.throttle = Math.max(0, this.throttle - dt * 0.8);
+    const rollIn = (key('KeyD') || key('ArrowRight') ? 1 : 0) - (key('KeyA') || key('ArrowLeft') ? 1 : 0);
+    const pitchKeys = (key('ArrowUp') ? 1 : 0) - (key('ArrowDown') ? 1 : 0); // ↑ 抬頭、↓ 壓機頭（跟滑鼠一樣：往上看 = 往上飛）
+    const pitchIn = Math.max(-1, Math.min(1, pitchKeys - (mouse?.y ?? 0) * 0.02));
+    const brake = key('Space');
+    if (brake && !this.airborne) this.throttle = Math.max(0, this.throttle - dt * 2); // 地上踩煞車：油門一起收掉
+
+    // ---- 速度 ----
+    let accel = THRUST * this.throttle - DRAG * this.speed * this.speed - G * Math.sin(this.pitch);
+    if (!this.airborne) accel -= ROLL_FRICTION + (brake ? BRAKE : 0);
+    this.speed = Math.max(0, this.speed + accel * dt);
+
+    // ---- 姿態 ----
+    if (!this.airborne) {
+      // 地上：前輪轉向（速度越快轉越少），速度夠了才能抬頭
+      const steer = rollIn * Math.min(0.6, 6 / Math.max(this.speed, 6)) * Math.min(1, this.speed / 2);
+      this.yaw -= steer * dt;
+      this.roll += (0 - this.roll) * Math.min(1, dt * 4);
+      const want = this.speed > LIFTOFF ? Math.max(0, pitchIn) * 0.25 : 0;
+      this.pitch += (want - this.pitch) * Math.min(1, dt * 2);
+      if (this.speed > LIFTOFF && this.pitch > 0.05) this.airborne = true;
+    } else {
+      this.roll += (rollIn * MAX_ROLL - this.roll) * Math.min(1, dt * 1.6);
+      const authority = Math.min(1, this.speed / LIFTOFF);
+      this.pitch += pitchIn * 0.55 * authority * dt;
+      if (Math.abs(pitchIn) < 0.05) this.pitch -= this.pitch * 0.25 * dt; // 放開就慢慢回到水平（比較好開）
+      // 失速：機頭往下掉、開始下沉
+      if (this.speed < STALL) {
+        this.pitch -= (STALL - this.speed) * 0.01 * dt;
+        this.sink = Math.min(30, this.sink + (G * (1 - this.speed / STALL)) * dt);
+      } else this.sink = Math.max(0, this.sink - 6 * dt);
+      this.pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, this.pitch));
+      // 傾斜轉彎（往右傾 = 往右轉）
+      this.yaw -= (G * Math.tan(this.roll) / Math.max(this.speed, 30)) * dt;
+    }
+
+    // ---- 位置 ----
+    _euler.set(this.pitch, this.yaw, 0, 'YXZ');
+    _q.setFromEuler(_euler);
+    _forward.set(0, 0, -1).applyQuaternion(_q);
+    const pos = o.position;
+    pos.addScaledVector(_forward, this.speed * dt);
+    pos.y -= this.sink * dt;
+    if (pos.y > CEILING) {
+      pos.y = CEILING;
+      this.pitch = Math.min(this.pitch, 0);
+    }
+    this._keepInside(pos, dt);
+
+    const world = game.world;
+    const ground = world.groundHeightAt(pos.x, pos.z);
+    const vertical = _forward.y * this.speed - this.sink; // 往上是正的
+    if (this.airborne) {
+      if (pos.y <= ground + GEAR_HEIGHT) {
+        // 碰到地面：慢慢降落就是落地，太快、太斜就是墜毀
+        if (-vertical > SAFE_SINK) return this._crash('下降太快');
+        if (Math.abs(this.roll) > 0.35) return this._crash('機身太斜');
+        if (this.pitch < -0.12) return this._crash('機頭朝下');
+        pos.y = ground + GEAR_HEIGHT;
+        this.airborne = false;
+        this.pitch = Math.max(0, this.pitch);
+        this.sink = 0;
+        game.hud.showToast('落地了！空白鍵煞車，停下來按 F 下飛機', 2600);
+      }
+    } else {
+      pos.y = ground + GEAR_HEIGHT;
+    }
+    // 撞到建築（機身中心那一點在建築裡面、又比屋頂低）
+    const building = world.footprints?.buildingAt(pos.x, pos.z);
+    if (building && pos.y < ground + (building.h ?? 10) && !building.aero && (this.airborne || this.speed > 8)) return this._crash('撞到大樓');
+    if (!this.airborne && this.speed > 5 && building && !building.aero) return this._crash('撞到建築');
+
+    // ---- 模型 ----
+    _euler.set(this.pitch, this.yaw, -this.roll, 'YXZ');
+    o.quaternion.setFromEuler(_euler);
+    this._syncPlayer();
+    this._updatePanel(dt, pos.y - ground);
+  }
+
+  /** 飛出地圖太遠：機頭慢慢轉回來 */
+  _keepInside(pos, dt) {
+    const b = this.game.world.playBounds;
+    if (!b) return;
+    const margin = 1200;
+    const out = pos.x < b.minX - margin || pos.x > b.maxX + margin || pos.z < b.minZ - margin || pos.z > b.maxZ + margin;
+    if (!out || !this.airborne) return;
+    const cx = (b.minX + b.maxX) / 2;
+    const cz = (b.minZ + b.maxZ) / 2;
+    const want = Math.atan2(-(cx - pos.x), -(cz - pos.z));
+    let diff = want - this.yaw;
+    diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+    this.yaw += Math.sign(diff) * Math.min(Math.abs(diff), 0.3 * dt);
+    if (!this._warned || performance.now() - this._warned > 8000) {
+      this._warned = performance.now();
+      this.game.hud.showToast('飛出地圖範圍了，自動轉回來', 2400);
+    }
+  }
+
+  /** 玩家（看不見）跟著飛機走：小地圖、聲音、車流、存檔都用玩家的位置 */
+  _syncPlayer() {
+    const p = this.game.player.position;
+    const o = this.plane.object.position;
+    p.set(o.x, o.y, o.z);
+    this.game.player.velocity.set(0, 0, 0);
+  }
+
+  updateCamera(dt) {
+    const game = this.game;
+    const cam = game.camera;
+    const o = this.plane.object;
+    if (game.view === 'first') {
+      // 駕駛艙視角：鏡頭放在機頭最前面（再後面會看到模型的駕駛艙窗戶從裡面擋住）
+      _offset.set(0, 4.2, -19.9).applyQuaternion(o.quaternion).add(o.position);
+      cam.position.copy(_offset);
+      _target.set(0, 3.6, -70).applyQuaternion(o.quaternion).add(o.position);
+      cam.up.set(0, 1, 0).applyQuaternion(o.quaternion);
+      cam.lookAt(_target);
+      cam.up.set(0, 1, 0);
+      this._camReady = false;
+      return;
+    }
+    // 機外：在後上方跟著（只跟著方向，不跟著傾斜，比較不會暈）
+    _euler.set(0, this.yaw, 0, 'YXZ');
+    _q.setFromEuler(_euler);
+    _offset.set(0, 13 + Math.max(0, this.pitch) * 10, 52).applyQuaternion(_q).add(o.position);
+    const groundAt = game.world.groundHeightAt(_offset.x, _offset.z) + 2;
+    if (_offset.y < groundAt) _offset.y = groundAt;
+    if (!this._camReady) {
+      this._camPos.copy(_offset);
+      this._camReady = true;
+    } else this._camPos.lerp(_offset, Math.min(1, dt * 4));
+    cam.position.copy(this._camPos);
+    _target.set(0, 5, -30).applyQuaternion(_q).add(o.position);
+    cam.lookAt(_target);
+  }
+
+  _updatePanel(dt, height) {
+    this._panelTimer -= dt;
+    if (this._panelTimer > 0) return;
+    this._panelTimer = 0.1;
+    const kmh = Math.round(this.speed * 3.6);
+    const state = !this.airborne ? (this.speed > LIFTOFF ? '可以起飛了：滑鼠往上（或按 ↑）抬頭' : '地面滑行') : this.speed < STALL ? '⚠ 失速！加油門、壓機頭' : '飛行中';
+    this.panel.innerHTML = `<b>GO 航空 客機</b><span>時速 ${kmh} 公里</span><span>高度 ${Math.max(0, Math.round(height))} 公尺</span><span>油門 ${Math.round(this.throttle * 100)}%</span><em>${state}</em><small>W/S 油門・A/D 轉彎・滑鼠上下 機頭・空白鍵 煞車・V 視角・F 下飛機</small>`;
+    this.panel.classList.toggle('warn', this.airborne && this.speed < STALL);
+  }
+}

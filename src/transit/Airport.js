@@ -47,6 +47,7 @@ export class Airport {
     this.group = new Group();
     this.group.name = 'Airport';
     this.parked = [];
+    this.slots = []; // [飛機] 可以開的飛機 { object, boxes }（PlanePilot）
     this.runway = null;
     this.time = 0;
     this.flight = null;
@@ -187,11 +188,52 @@ export class Airport {
       plane.rotation.y = yaw;
       this.group.add(plane);
       this.parked.push(plane);
-      // 碰撞：機身、機翼
-      const angle = Math.atan2(-dz, -dx); // addOrientedBox 的角度：沿著 +x 轉（機身方向）
-      world.collision.addOrientedBox(x - dx * 2, z - dz * 2, 19, 2.2, angle, h(x, z), h(x, z) + 6, 'building');
-      world.collision.addOrientedBox(x + dx * 1, z + dz * 1, 2.5, 15, angle, h(x, z) + 1.6, h(x, z) + 3.2, 'building');
+      const slot = { object: plane, boxes: [], homePos: plane.position.clone(), homeYaw: plane.rotation.y };
+      this.slots.push(slot);
+      this.parkSlot(slot);
     }
+  }
+
+  // ---------- [飛機] 可以開的飛機：停好（加碰撞）、開走（拿掉碰撞）、墜毀 ----------
+
+  /** 照飛機現在的位置和方向加上碰撞（機身、機翼） */
+  parkSlot(slot) {
+    const world = this.game.world;
+    this.takeSlot(slot);
+    const o = slot.object;
+    const yaw = o.rotation.y;
+    o.rotation.set(0, yaw, 0);
+    const dx = -Math.sin(yaw); // 機頭方向（模型的機頭朝 −Z）
+    const dz = -Math.cos(yaw);
+    const x = o.position.x;
+    const z = o.position.z;
+    const y = world.groundHeightAt(x, z);
+    o.position.y = y;
+    const angle = Math.atan2(dz, dx); // addOrientedBox 的角度：沿著 +x 轉（機身方向）
+    slot.boxes.push(world.collision.addOrientedBox(x + dx * 2, z + dz * 2, 19, 2.2, angle, y, y + 6, 'building'));
+    slot.boxes.push(world.collision.addOrientedBox(x - dx * 1, z - dz * 1, 2.5, 15, angle, y + 1.6, y + 3.2, 'building'));
+  }
+
+  /** 開走：碰撞拿掉（CollisionWorld 沒有刪除，把方塊壓到地底下就不會撞到） */
+  takeSlot(slot) {
+    for (const box of slot.boxes) {
+      box.minY = -10000;
+      box.maxY = -9999;
+    }
+    slot.boxes.length = 0;
+  }
+
+  /** 墜毀：飛機不見（過一陣子停機位會補一架新的回來） */
+  wreckSlot(slot) {
+    this.takeSlot(slot);
+    slot.object.visible = false;
+    setTimeout(() => {
+      if (!slot.homePos) return;
+      slot.object.position.copy(slot.homePos);
+      slot.object.rotation.set(0, slot.homeYaw, 0);
+      slot.object.visible = true;
+      this.parkSlot(slot);
+    }, 120000);
   }
 
   // ---------- 起飛、降落 ----------
