@@ -1,0 +1,564 @@
+import { formatMoney } from '../game/Shops.js';
+import { CRIME, MAX_STARS } from './crimes.js';
+import { Messages } from './Messages.js';
+import { PoliceCars } from './PoliceCars.js';
+import './police.css';
+
+/**
+ * [警察] 警察系統：打擊犯罪。
+ *
+ * - 通緝星等（右上角的星星，0～5 顆）：犯罪的評分標準在 crimes.js（罰單逾期、撞警車 1 星；搶商店、搶銀行、偷警車 2 星；
+ *   綁架路人、偷開飛機 3 星；被通緝時又犯罪再多 1 星）。
+ * - 罰單：撞車、撞到行人會開罰單，警察局用手機簡訊通知，3 分鐘內沒繳（警察局、郵局、便利商店）就被通緝 1 星，
+ *   之後每拖 3 分鐘再多 1 星。
+ * - 警車：星星越多，出動的警車越多、開越快（PoliceCars.js）。小地圖上是紅藍色的點。
+ * - 甩掉警察：警車看不到你一段時間（星星閃爍），通緝就撤銷。躲在建築裡不算，警察在外面等。
+ * - 被逮捕：停下來被警車包圍幾秒 → 帶到最近的警察局，付清罰單和保釋金（每顆星 $500），人質放走。
+ * - 昏倒送醫也會撤銷通緝。
+ */
+
+const FINE_DUE = 180; // 罰單幾秒內要繳（遊戲進行中的秒數）
+const FINE_REMIND = 120; // 開罰單後多久提醒一次
+const CRASH_FINE = 400; // 開車撞到別的車的罰單
+const CRASH_IMPACT = 5; // 撞擊速度超過這個（公尺/秒）才算車禍
+const CRASH_COOLDOWN = 8; // 幾秒內只開一張車禍罰單
+const RAM_COOLDOWN = 4;
+const SIGHT = [0, 70, 85, 100, 115, 130]; // 警車看得到你的距離（公尺；星星越多找得越認真）
+const EVADE = [0, 14, 20, 26, 32, 40]; // 警車看不到你這麼久（秒）就撤銷通緝
+const WANT = [0, 1, 2, 3, 4, 4]; // 出動幾台警車
+const WITNESS = 6; // 犯罪後這麼久（秒）警察都知道你在哪（有人報案）
+const ARREST_SPEED = 2.5; // 玩家慢於這個（公尺/秒）
+const ARREST_REACH = 3.4; // 警車車身外這麼近
+const ARREST_TIME = 2.6; // 被包圍這麼久就被逮捕
+const BAIL = 500; // 每顆星的保釋金
+const BUSTED_SWAP = 1.1; // 被逮捕：畫面變黑後幾秒換到警察局
+const BUSTED_END = 1.5;
+const KIDNAP_REACH = 5.5; // 路人離車子多近才拉得上車
+const STATION = '信義分局';
+
+export class PoliceSystem {
+  constructor(game) {
+    this.game = game;
+    this.messages = new Messages(game);
+    this.cars = game.world.graph ? new PoliceCars(game) : null;
+    this.stars = 0;
+    this.unseen = 0; // 警車多久沒看到你了（秒）
+    this.lastKnown = null; // 警察最後知道你在哪
+    this.sinceCrime = Infinity;
+    this.arrest = 0;
+    this.busted = null;
+    this.hostage = null;
+    this._crash = 0;
+    this._ram = 0;
+    this._stolen = null; // 已經算過「偷警車」的那台
+    this._markers = [];
+    this._lastFines = game.life.fines;
+    this._buildHud();
+    this._renderHud(true);
+  }
+
+  get data() {
+    return this.messages.data;
+  }
+
+  /** 被逮捕的畫面中：角色不能動（Game._busy） */
+  get busy() {
+    return this.busted !== null;
+  }
+
+  get wanted() {
+    return this.stars > 0;
+  }
+
+  /** 犯罪：依照評分標準加星，通知警察出動 */
+  report(id, { where = null } = {}) {
+    const crime = CRIME[id];
+    if (!crime || !this.cars?.available) return;
+    const before = this.stars;
+    this.stars = Math.min(MAX_STARS, before > 0 ? Math.max(before + 1, crime.stars) : crime.stars);
+    this.sinceCrime = 0;
+    this.unseen = 0;
+    const p = this.game._worldPosition();
+    this.lastKnown = { x: p.x, z: p.z };
+    const star = '★'.repeat(this.stars);
+    const place = where ? `（${where}）` : '';
+    this.messages.send(STATION, before > 0 ? `你又犯了「${crime.name}」${place}，通緝升到 ${star}。警車增援中，立刻停車投降！` : `你因為「${crime.name}」${place}被列為通緝（${star}）。警車已經出動，請立刻停車投降。`);
+    this._renderHud(true);
+  }
+
+  /** 昏倒送醫：撤銷通緝、人質放走 */
+  onWasted() {
+    if (this.hostage) this.hostage = null;
+    if (this.stars > 0) this._clear(`你被送醫了，${STATION}撤銷了對你的通緝。`);
+  }
+
+  /** 每格畫面（Game._frame，遊戲進行中） */
+  update(dt) {
+    const game = this.game;
+    const inside = game.interiors.active;
+    const p = game._worldPosition();
+    this.sinceCrime += dt;
+    this._ram = Math.max(0, this._ram - dt);
+    this._crash = Math.max(0, this._crash - dt);
+
+    if (this.busted) {
+      this._updateBusted(dt);
+    } else if (!game._busy) {
+      if (game.input.wasPressed('KeyU')) this._onKidnapKey();
+    }
+
+    this._updateFines(dt);
+    // [飛機] 坐進停機坪的飛機（Game.mode 變成 'flying'）= 偷開飛機，3 星
+    const flying = game.mode === 'flying';
+    if (flying && !this._wasFlying) this.report('plane', { where: '松山機場' });
+    this._wasFlying = flying;
+    if (!inside && !this.busted) this._checkCrash();
+    this._checkStolenCop();
+    this._kidnapTimer = (this._kidnapTimer ?? 0) - dt;
+    if (this._kidnapTimer <= 0) {
+      // 觸控的「綁架／放人」按鈕要不要出現（每 0.3 秒看一次）
+      this._kidnapTimer = 0.3;
+      const car = game.mode === 'driving' ? game.vehicle : null;
+      this.kidnapReady = Boolean(this.hostage) || Boolean(car && !inside && this.cars?.available && car.spec.kind !== 'scooter' && Math.abs(car.forwardSpeed) < 2 && this._nearestPed(car));
+    }
+
+    // 警察看不看得到你
+    if (this.stars > 0) {
+      let seen = this.sinceCrime < WITNESS;
+      if (!inside && this.cars) {
+        const sight = SIGHT[this.stars];
+        for (const cop of this.cars.active) {
+          if (Math.hypot(cop.car.position.x - p.x, cop.car.position.z - p.z) < sight) seen = true;
+        }
+      }
+      if (seen && !inside) {
+        this.unseen = 0;
+        this.lastKnown = { x: p.x, z: p.z };
+      } else if (!inside && !this.hostage) {
+        // 躲在建築裡、車上有人質：不會撤銷
+        this.unseen += dt;
+        if (this.unseen >= EVADE[this.stars]) this._clear('已經找不到你了，暫時撤銷通緝。下次別再犯了。');
+      }
+      if (!inside && !this.busted && !flying) this._checkArrest(dt, p); // 開飛機時抓不到（降落、下飛機才會被抓）
+      else if (flying) this.arrest = 0;
+    } else this.arrest = 0;
+
+    const chasing = this.stars > 0 && !this.busted;
+    this.cars?.update(dt, {
+      want: chasing ? WANT[this.stars] : 0,
+      target: chasing ? (this.unseen > 0 ? this.lastKnown : { x: p.x, z: p.z }) : null,
+      stars: this.stars,
+      playerPos: p,
+      inside,
+    });
+    if (game.minimap) game.minimap.police = this.cars ? this.cars.markers(this._markers) : [];
+    this._renderHud();
+    // 記下這一格玩家車子的速度（下一格判斷撞車是不是玩家撞過去的）
+    const car = game.mode === 'driving' ? game.vehicle : null;
+    if (car) this._pv = { x: car.vx, z: car.vz };
+    else this._pv = null;
+  }
+
+  /** 手機「簡訊」App 上面的一行狀態 */
+  statusText() {
+    const parts = [];
+    if (this.stars > 0) parts.push(`通緝中 ${'★'.repeat(this.stars)}`);
+    else parts.push('沒有被通緝');
+    const fines = this.game.life.fines;
+    if (fines > 0) parts.push(`罰單 ${formatMoney(fines)}（${this._fineLeftText()} 內要繳）`);
+    if (this.hostage) parts.push('車上有人質（U 放人）');
+    return parts.join('・');
+  }
+
+  // ---------- 罰單 ----------
+
+  _updateFines(dt) {
+    const game = this.game;
+    const data = this.data;
+    const fines = game.life.fines;
+    if (!Number.isFinite(data.fineAge)) data.fineAge = 0;
+    if (fines > this._lastFines) {
+      // 新的罰單：簡訊通知期限
+      const add = fines - this._lastFines;
+      if (this._lastFines <= 0) data.fineAge = 0;
+      data.reminded = false;
+      this.messages.send(STATION, `罰單通知：你有一張 ${formatMoney(add)} 的罰單（一共 ${formatMoney(fines)}）。請在 ${this._fineLeftText()} 內繳清（手機「簡訊」可以直接繳，也可以到警察局、郵局或便利商店），逾期不繳會被通緝。`);
+      game.save.markDirty();
+    } else if (fines <= 0 && this._lastFines > 0) {
+      data.fineAge = 0;
+      data.reminded = false;
+      this.messages.send(STATION, '罰單已經繳清，謝謝你的配合。');
+    }
+    this._lastFines = fines;
+    if (fines <= 0 || this.busted) return;
+    data.fineAge += dt;
+    if (!data.reminded && data.fineAge >= FINE_REMIND) {
+      data.reminded = true;
+      this.messages.send(STATION, `提醒：罰單 ${formatMoney(fines)} 還沒繳，剩 ${this._fineLeftText()}。打開手機「簡訊」就能繳，逾期會被通緝！`);
+    }
+    if (data.fineAge >= FINE_DUE) {
+      data.fineAge = 0;
+      data.reminded = false;
+      this.report('fine');
+    }
+  }
+
+  _fineLeftText() {
+    const left = Math.max(0, Math.ceil(FINE_DUE - (this.data.fineAge ?? 0)));
+    return `${Math.floor(left / 60)} 分 ${String(left % 60).padStart(2, '0')} 秒`;
+  }
+
+  /** 開車撞到別的車：車禍罰單；撞到警車：通緝 */
+  _checkCrash() {
+    const game = this.game;
+    const car = game.mode === 'driving' ? game.vehicle : null;
+    if (!car || car.impact < CRASH_IMPACT) return;
+    if (game.passenger && car.ai) return; // [座位] 坐 NPC 開的車：撞車不是你的錯
+    let other = null;
+    for (const c of game.vehicles.query(car.position.x - 8, car.position.z - 8, car.position.x + 8, car.position.z + 8, this._near ?? (this._near = []))) {
+      if (c === car || c.impact < CRASH_IMPACT * 0.6) continue;
+      if (Math.hypot(c.position.x - car.position.x, c.position.z - car.position.z) > c.radius + car.radius + 0.8) continue;
+      other = c;
+      break;
+    }
+    if (!other) return;
+    // 是不是玩家撞過去的：玩家的車朝對方開過去的速度夠快（停著被撞、被警車追撞不算）
+    const dx = other.position.x - car.position.x;
+    const dz = other.position.z - car.position.z;
+    const d = Math.hypot(dx, dz) || 1;
+    const pv = this._pv ?? { x: car.vx, z: car.vz }; // 撞之前那一格的速度
+    if ((pv.x * dx + pv.z * dz) / d < CRASH_IMPACT * 0.7) return;
+    if (this.cars?.isCop(other)) {
+      if (this._ram > 0) return;
+      this._ram = RAM_COOLDOWN;
+      if (this.stars === 0 || this.sinceCrime > RAM_COOLDOWN) this.report('ramCop');
+      return;
+    }
+    if (this._crash > 0 || !game.world.doorIndex) return;
+    this._crash = CRASH_COOLDOWN;
+    game.life.addFine(CRASH_FINE);
+    game.hud.showToast(`撞車了！交通事故罰單 ${formatMoney(CRASH_FINE)}（警察局會傳簡訊給你）`, 3000);
+  }
+
+  /** 開走警車：偷警車 */
+  _checkStolenCop() {
+    const car = this.game.mode === 'driving' ? this.game.vehicle : null;
+    if (!car || !this.cars?.isCop(car)) return;
+    if (this._stolen === car) return;
+    this._stolen = car;
+    this.report('copCar');
+  }
+
+  // ---------- 逮捕 ----------
+
+  _checkArrest(dt, p) {
+    const game = this.game;
+    const speed = game.mode === 'driving' ? Math.abs(game.vehicle.forwardSpeed) : Math.hypot(game.player.velocity.x, game.player.velocity.z);
+    let close = false;
+    if (speed < ARREST_SPEED && this.cars) {
+      for (const cop of this.cars.active) {
+        const car = cop.car;
+        if (car.speed > 5) continue;
+        if (Math.hypot(car.position.x - p.x, car.position.z - p.z) < car.radius + ARREST_REACH) close = true;
+      }
+    }
+    if (close) {
+      this.arrest += dt;
+      if (this.arrest >= ARREST_TIME) this._startBusted();
+    } else this.arrest = Math.max(0, this.arrest - dt * 1.5);
+  }
+
+  _startBusted() {
+    const game = this.game;
+    this.busted = { t: 0, swapped: false };
+    this.arrest = 0;
+    game.menu?.close();
+    game.phone?.close({ resume: false });
+    game.autopilot?.stop();
+    game.hud.setFade(true);
+    this._bustedEl.hidden = false;
+    this._bustedEl.classList.add('is-visible');
+    this._bustedText.textContent = '';
+    game.audio?.chime('fail');
+  }
+
+  _updateBusted(dt) {
+    const game = this.game;
+    const b = this.busted;
+    b.t += dt;
+    if (game.mode === 'driving') Object.assign(game.vehicle.controls, { throttle: 0, brake: 1, steer: 0, handbrake: true, autoBrake: true });
+    if (!b.swapped && b.t >= BUSTED_SWAP) {
+      b.swapped = true;
+      const where = this._toStation();
+      const life = game.life;
+      const fines = life.fines;
+      const bail = BAIL * this.stars;
+      const total = fines + bail;
+      const paid = Math.min(Math.max(0, life.spendable), total);
+      if (paid > 0) life.pay(paid);
+      if (fines > 0) life.reduceFines(fines);
+      this.data.fineAge = 0;
+      this._lastFines = 0;
+      const freed = this.hostage ? '，人質已經平安回家' : '';
+      this.hostage = null;
+      const text = paid >= total ? `在${where}做完筆錄，付了罰單和保釋金 ${formatMoney(paid)}${freed}` : paid > 0 ? `在${where}做完筆錄，錢不夠，付了 ${formatMoney(paid)}（其餘免了）${freed}` : `在${where}做完筆錄，身上沒錢，這次罰款先免了${freed}`;
+      this._bustedText.textContent = this._carText ? `${text}。你的${this._carText}停在門口` : text;
+      this.stars = 0;
+      this.unseen = 0;
+      this.cars?.dismissAll();
+      this.messages.send(STATION, `你已經被逮捕並帶到${where}。${text.replace(/^在.+?做完筆錄，/, '')}。通緝已撤銷。${this._carText ? `你的${this._carText}停在警察局門口。` : ''}`);
+      game.hud.setFade(false);
+    }
+    if (b.t >= BUSTED_SWAP + BUSTED_END + 1.6) {
+      this.busted = null;
+      this._bustedEl.classList.remove('is-visible');
+      setTimeout(() => {
+        if (!this.busted) this._bustedEl.hidden = true;
+      }, 600);
+    }
+  }
+
+  /** 帶到最近的警察局門口；回傳地點名稱 */
+  _toStation() {
+    const game = this.game;
+    const p = game._worldPosition();
+    const px = p.x;
+    const pz = p.z;
+    const was = game.mode === 'driving' ? game.vehicle : null; // 被抓時開的車（自己的車就把那台開到警察局門口）
+    if (game.mode === 'driving') game._leaveVehicle();
+    game._leaveInterior();
+    let best = null;
+    let bestD = Infinity;
+    for (const door of game.world.doors ?? []) {
+      if (door.use !== 'police') continue;
+      const d = Math.hypot(door.ax - px, door.az - pz);
+      if (d < bestD) {
+        bestD = d;
+        best = door;
+      }
+    }
+    if (!best) return '警察局';
+    const spot = game._doorSpot(best);
+    game._placePlayer(spot);
+    game.player.velocity.set(0, 0, 0);
+    this._carText = this._parkAtStation(was, spot);
+    return best.name || '警察局';
+  }
+
+  /**
+   * 放出警察局時，把玩家的一台車停在門口附近的路邊：被抓時開的是自己的車就停那台
+   * （V12 超跑、V8 油電超跑、車行買的車），不是的話（偷來的車、警車、走路）停 V12 超跑。回傳說明文字
+   */
+  _parkAtStation(was, spot) {
+    const game = this.game;
+    const near = (car) => car && Math.hypot(car.position.x - spot.x, car.position.z - spot.z) < 80;
+    const p1 = game.p1Car?.car;
+    if (was && was === p1) {
+      game.p1Car.respawnNear(spot.x, spot.z, false);
+      if (near(p1)) return 'V8 油電超跑';
+    }
+    const garage = game.garage;
+    if (was && garage?.owns?.(was)) {
+      const entry = garage.entries.find((e) => garage.carFor(e) === was);
+      if (entry && garage.summon(entry, spot.x, spot.z)) return entry.name;
+    }
+    const svj = game.playerCar?.car;
+    if (svj) {
+      game.playerCar.respawnNear(spot.x, spot.z);
+      if (near(svj)) return 'V12 超跑';
+    }
+    return '';
+  }
+
+  _clear(text) {
+    this.stars = 0;
+    this.unseen = 0;
+    this.arrest = 0;
+    this.cars?.dismissAll();
+    this.messages.send(STATION, text);
+    this.game.audio?.chime('success');
+    this._renderHud(true);
+  }
+
+  // ---------- 搶劫 ----------
+
+  /** Shops 的選單多一個「搶劫」（銀行、郵局、商店、餐廳的櫃台）；不能搶的地方回傳 [] */
+  robItems(place, station = null) {
+    const kind = this._robKind(place, station);
+    if (!kind || !this.cars?.available) return [];
+    const game = this.game;
+    const data = this.data;
+    if (!data.robbed || typeof data.robbed !== 'object') data.robbed = {};
+    const key = String(place.id ?? place.name ?? `${place.ax},${place.az}`);
+    const today = game.day ?? 0;
+    const done = data.robbed[key] === today;
+    const bank = kind === 'bank';
+    return [
+      {
+        label: bank ? '搶銀行' : '搶劫',
+        detail: done ? '今天已經搶過了，錢都鎖起來了' : `搶走${bank ? '櫃台' : '收銀台'}的現金，會被通緝 ★★（警察馬上就到）`,
+        note: bank ? '約 $3,000～6,000' : '約 $300～900',
+        disabled: done,
+        action: () => {
+          const amount = bank ? 3000 + Math.round(Math.random() * 30) * 100 : 300 + Math.round(Math.random() * 60) * 10;
+          data.robbed[key] = today;
+          game.life.earn(amount);
+          this.report(bank ? 'robBank' : 'robStore', { where: place.name });
+          game.hud.showToast(`搶到 ${formatMoney(amount)}！店員按了警鈴，快逃！`, 3200);
+        },
+      },
+    ];
+  }
+
+  _robKind(place, station) {
+    if (!place || place.use === 'home' || this.game.shops?.isHome?.(place)) return null;
+    if (station) {
+      if (station.action === 'bank') return 'bank';
+      if (station.action === 'shop' || station.action === 'food') return 'store';
+      return null;
+    }
+    if (place.use === 'bank' || place.use === 'post') return 'bank';
+    if (place.use === 'convenience' || place.use === 'supermarket') return 'store';
+    return null;
+  }
+
+  // ---------- 綁架 ----------
+
+  _onKidnapKey() {
+    const game = this.game;
+    if (game.interiors.active) return;
+    const driving = game.mode === 'driving';
+    const car = game.vehicle;
+    if (this.hostage) {
+      if (driving && Math.abs(car.forwardSpeed) > 2) {
+        game.hud.showToast('先停車才能放人（U）', 2000);
+        return;
+      }
+      this._release(driving ? car.position : game.player.position);
+      return;
+    }
+    if (!driving) {
+      game.hud.showToast('綁架要開車：停在路人旁邊再按 U', 2400);
+      return;
+    }
+    if (car.spec.kind === 'scooter') {
+      game.hud.showToast('機車載不了人質', 2000);
+      return;
+    }
+    if (Math.abs(car.forwardSpeed) > 2) {
+      game.hud.showToast('先停車，才能把路人拉上車（U）', 2000);
+      return;
+    }
+    const ped = this._nearestPed(car);
+    if (!ped) {
+      game.hud.showToast('車子旁邊沒有路人', 1800);
+      return;
+    }
+    if (!this.cars?.available) return;
+    this.hostage = { look: ped.look };
+    ped.active = false; // 不見了（被拉上車）；行人系統等一下會在別的地方重新放一個人
+    game.audio?.thud?.();
+    this.report('kidnap', { where: game.navigation?.roadNameAt?.(car.position.x, car.position.z) || null });
+    game.hud.showToast('把路人拉上車了！警察正在追你（停車按 U 放人）', 3200);
+  }
+
+  _nearestPed(car) {
+    let best = null;
+    let bestD = KIDNAP_REACH + car.halfWidth;
+    for (const ped of this.game.pedestrians?.peds ?? []) {
+      if (!ped.active || ped.mode === 'down' || ped.mode === 'getup') continue;
+      const d = Math.hypot(ped.position.x - car.position.x, ped.position.z - car.position.z);
+      if (d < bestD) {
+        bestD = d;
+        best = ped;
+      }
+    }
+    return best;
+  }
+
+  /** 放人：人質出現在旁邊的人行道上，跑走 */
+  _release(at) {
+    const game = this.game;
+    const system = game.pedestrians;
+    const hostage = this.hostage;
+    this.hostage = null;
+    const peds = system?.peds ?? [];
+    // 用一個沒在用、或離玩家最遠的行人
+    let ped = peds.find((x) => !x.active) ?? null;
+    if (!ped) {
+      let far = -1;
+      for (const x of peds) {
+        const d = Math.hypot(x.position.x - at.x, x.position.z - at.z);
+        if (d > far) {
+          far = d;
+          ped = x;
+        }
+      }
+    }
+    const focus = { x: at.x, z: at.z };
+    if (ped && system._spawn && (system._spawn(ped, focus, 0, 9, false) || system._spawn(ped, focus, 0, 18, false))) {
+      if (hostage?.look) {
+        ped.look = hostage.look;
+        system.crowd?.setLook?.(ped.index, ped.look);
+      }
+      ped.flee = 6;
+    }
+    game.hud.showToast('人質下車跑走了', 2400);
+  }
+
+  // ---------- 畫面 ----------
+
+  _buildHud() {
+    const hud = document.getElementById('hud') ?? document.body;
+    const el = document.createElement('div');
+    el.className = 'police-hud';
+    el.innerHTML = '<div class="police-stars" aria-label="通緝星等"></div><div class="police-line"></div><div class="police-arrest" hidden><span>警察包圍你了！快開走或跑掉</span><i></i></div>';
+    hud.append(el);
+    this._starsEl = el.querySelector('.police-stars');
+    this._lineEl = el.querySelector('.police-line');
+    this._arrestEl = el.querySelector('.police-arrest');
+    this._arrestBar = el.querySelector('.police-arrest i');
+    const busted = document.createElement('div');
+    busted.className = 'police-busted';
+    busted.hidden = true;
+    busted.innerHTML = '<div class="police-busted-title">被逮捕了</div><div class="police-busted-text"></div>';
+    (document.getElementById('app') ?? document.body).append(busted);
+    this._bustedEl = busted;
+    this._bustedText = busted.querySelector('.police-busted-text');
+    this._hudTimer = 0;
+  }
+
+  _renderHud(force = false) {
+    this._hudTimer -= 1 / 60;
+    if (!force && this._hudTimer > 0) {
+      this._renderArrest();
+      return;
+    }
+    this._hudTimer = 0.2;
+    const stars = this.stars;
+    const html = stars > 0 ? `${'<b>★</b>'.repeat(stars)}${'<i>★</i>'.repeat(MAX_STARS - stars)}` : '';
+    if (this._starsHtml !== html) {
+      this._starsHtml = html;
+      this._starsEl.innerHTML = html;
+    }
+    this._starsEl.classList.toggle('is-fading', stars > 0 && this.unseen > 0);
+    const parts = [];
+    const fines = this.game.life.fines;
+    if (fines > 0) parts.push(`罰單 ${formatMoney(fines)}・${this._fineLeftText()} 內繳`);
+    if (this.hostage) parts.push('車上有人質（停車按 U 放人）');
+    if (stars > 0 && this.game.interiors.active) parts.push('警察在外面等你');
+    else if (stars > 0 && this.unseen > 0) parts.push(`甩開了！再躲 ${Math.ceil(EVADE[stars] - this.unseen)} 秒`);
+    const line = parts.join('　');
+    if (this._line !== line) {
+      this._line = line;
+      this._lineEl.textContent = line;
+    }
+    this._renderArrest();
+  }
+
+  _renderArrest() {
+    const show = this.arrest > 0.15 && !this.busted;
+    this._arrestEl.hidden = !show;
+    if (show) this._arrestBar.style.width = `${Math.min(100, (this.arrest / ARREST_TIME) * 100).toFixed(0)}%`;
+  }
+}

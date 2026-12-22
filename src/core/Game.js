@@ -50,6 +50,8 @@ import { InteriorSystem } from '../interiors/InteriorSystem.js';
 import { findHome, pickHome, isApartment, HOME_RULE } from '../game/Home.js';
 import { findOutfit, lookColors } from '../game/Outfits.js';
 import { Garage } from '../game/Garage.js'; // [消費] 車行、機車行買的車
+import { PoliceSystem } from '../police/PoliceSystem.js'; // [警察] 通緝星等、罰單簡訊、警車追捕、搶劫、綁架
+import { seatsFor, seatLabel, seatEye } from '../vehicles/Seats.js'; // [座位] 駕駛座、副駕駛座、後座
 
 const MAX_FRAME_TIME = 0.1; // 單格畫面最多模擬 0.1 秒，避免卡頓後角色瞬移
 const PAUSED_FRAME_INTERVAL = 1 / 30; // 暫停時降低繪製頻率，節省電力
@@ -101,6 +103,8 @@ function waitForPaint() {
  *
  * 每格畫面的順序：讀取輸入 → 紅綠燈與 AI 司機 → 更新玩家或車輛 → 行人 → 更新鏡頭與角色 → 更新環境 → 繪製
  */
+const _seatVec = new Vector3(); // [座位]
+
 export class Game {
   constructor({ container, hud, config = CONFIG }) {
     this.container = container;
@@ -121,6 +125,8 @@ export class Game {
     this._pedestrianContext = { focus: null, player: null, playerOnFoot: true, cars: null, camera: null };
     this._nearbyVehicle = null;
     this._exitPending = false;
+    this.seat = 'driver'; // [座位] 'driver' 駕駛座、'front' 副駕駛座、'rear' 後座（坐公車也是 'rear'）
+    this._seatEye = [0, 0, 0]; // [座位]
     this._prompt = null;
     this._shadowFocus = new Vector3();
     this._lightFocus = new Vector3();
@@ -187,6 +193,7 @@ export class Game {
         moveHome: (door) => this._moveHome(door),
         enterRoom: (door, variant) => this._enterRoom(door, variant),
         transit: () => this.transit, // [交通] 捷運站裡的加值機、月台、車廂
+        police: () => this.police, // [警察] 銀行、商店的櫃台可以「搶劫」
       },
     });
 
@@ -495,6 +502,8 @@ export class Game {
     if (this.touchMode) this.touch.enable();
     this.redeem = new RedeemPanel(this); // [兌換碼] 暫停畫面多一個「兌換碼」按鈕（兌換碼寫在 src/game/RedeemCodes.js）
     this.settings = new SettingsPanel(this); // [設定] 暫停畫面的「設定」按鈕（要在鏡頭、畫質、聲音、兌換碼都建好之後）
+    this.police = new PoliceSystem(this); // [警察] 要在手機之前（手機的「簡訊」App 用 police.messages）
+    this.messages = this.police.messages; // [警察] 手機簡訊
     this.phone = new Phone(this); // [手機] GO Phone（要在兌換碼、設定之後）
 
     this.timer = new Timer();
@@ -582,6 +591,7 @@ export class Game {
       else if (this.mode === 'driving') this._updateDriving(dt, mouse);
       else this._updateOnFoot(dt, mouse);
       if (!inside) this.pedestrians.update(dt, this._getPedestrianContext()); // 車子動完之後，行人才知道有沒有被撞到
+      this.police.update(dt); // [警察] 通緝、罰單期限、警車追捕（車子動完之後才知道有沒有撞車）
       this.life.update(dt); // 很久沒受傷會慢慢回血
       if (this._wasted) this._updateWasted(dt);
       if (this._transition) this._updateTransition(dt);
@@ -693,6 +703,7 @@ export class Game {
   /** 選單開著、昏倒送醫中、正在進出建築：角色不能動 */
   get _busy() {
     if (this.phone?.isOpen) return true; // [手機] 拿著手機：角色不動、按鍵不觸發
+    if (this.police?.busy) return true; // [警察] 被逮捕的畫面中
     return this.menu.isOpen || this._wasted !== null || this._transition !== null;
   }
 
@@ -718,7 +729,7 @@ export class Game {
   _getTrafficContext() {
     const ctx = this._trafficContext;
     ctx.focus = this.player.position;
-    ctx.playerCar = this.vehicle;
+    ctx.playerCar = this.passenger && this.vehicle?.ai ? null : this.vehicle; // [座位] 坐 NPC 的車：NPC 司機照常開
     ctx.camera = this.camera;
     const people = ctx.pedestrians;
     people.length = 0;
@@ -749,7 +760,9 @@ export class Game {
     this.vehicleRig.look(mouse.x, mouse.y);
 
     const controls = car.controls;
-    if (this._wasted || this.menu.isOpen || this.phone?.isOpen) { // [手機] 拿著手機也自動煞停
+    if (this.passenger) {
+      this._updatePassenger(car, controls); // [座位] 乘客：NPC 司機開、自動駕駛開，或是停著
+    } else if (this._wasted || this.menu.isOpen || this.phone?.isOpen) { // [手機] 拿著手機也自動煞停
       // 昏倒了（[打工] 或開著選單，例如 J 打工選單）：放開油門、車子自己煞停
       Object.assign(controls, { throttle: 0, brake: 0, steer: 0, handbrake: false, autoBrake: true });
     } else {
@@ -782,6 +795,7 @@ export class Game {
       const p = this.player.position;
       const car = this.vehicles.findEnterable(p.x, p.z, this.config.vehicle.enterDistance, p.y);
       if (!car) return;
+      if (this._chooseSeat(car)) return; // [座位] 先選座位（選單選好再上車）
       if (car.ai) {
         this.traffic.release(car);
         this.hud.showToast(this.jobs?.takeoverText(car) ?? '原本的司機嚇得下車跑走了', 2200); // [打工] 打工時是和司機換班
@@ -795,14 +809,19 @@ export class Game {
     }
     if (this.transit?.busRide?.requestStop()) return; // [交通] 坐公車時按 F：按下車鈴，下一站下車
     if (Math.abs(this.vehicle.forwardSpeed) < this.config.vehicle.exitSpeed) this._exitVehicle();
-    else this._exitPending = true;
+    else {
+      this._exitPending = true;
+      if (this.passenger && this.vehicle.ai) this.hud.showToast('請司機靠邊停車…（停好就下車，再按一次 F 取消）', 2400); // [座位]
+    }
   }
 
-  _enterVehicle(car) {
+  _enterVehicle(car, seat = 'driver') {
     this.vehicle = car;
+    this.seat = seat; // [座位]
+    this._npcDriven = Boolean(car.ai); // [座位] 上車時是不是 NPC 在開（NPC 不開了要提醒）
     car.driven = true;
     car.wake();
-    if (car.spec.kind === 'scooter') this.vehicles.setRiderColors(car, lookColors(this.life.data)?.jacket ?? PLAYER_RIDER.shirt, PLAYER_RIDER.helmet); // 騎士換成玩家（[消費] 穿現在的衣服）
+    if (car.spec.kind === 'scooter' && seat === 'driver') this.vehicles.setRiderColors(car, lookColors(this.life.data)?.jacket ?? PLAYER_RIDER.shirt, PLAYER_RIDER.helmet); // 騎士換成玩家（[消費] 穿現在的衣服）
     this.mode = 'driving';
     this._exitPending = false;
     this._nearbyVehicle = null;
@@ -816,7 +835,7 @@ export class Game {
     const car = this.vehicle;
     const { player } = this;
     this._exitPending = false;
-    const spot = this.vehicles.findExitSpot(car, this.motor, player.radius, player.height);
+    const spot = this.vehicles.findExitSpot(car, this.motor, player.radius, player.height, this.seat); // [座位] 乘客從右邊下車
     if (!spot) {
       this.hud.showToast('這裡沒有空間下車，換個地方再試試');
       return;
@@ -832,11 +851,148 @@ export class Game {
   _leaveVehicle() {
     this.autopilot?.stop(); // [自動駕駛] 下車就結束自動駕駛（不然 NPC 司機會把車開走）
     const car = this.vehicle;
-    car.driven = false;
-    Object.assign(car.controls, { throttle: 0, brake: 0, steer: 0, handbrake: false, autoBrake: false });
+    // [座位] 坐 NPC 開的車：NPC 司機留在車上繼續開走
+    if (!(this.passenger && car.ai)) {
+      car.driven = false;
+      Object.assign(car.controls, { throttle: 0, brake: 0, steer: 0, handbrake: false, autoBrake: false });
+    }
     this.vehicle = null;
     this.mode = 'onFoot';
     this._exitPending = false;
+    this._leaveSeat(); // [座位]
+  }
+
+  // ---------- [座位] 駕駛座、副駕駛座、後座 ----------
+
+  /** 是不是坐在乘客的位子（副駕駛座、後座） */
+  get passenger() {
+    return this.mode === 'driving' && this.seat !== 'driver';
+  }
+
+  /** F 上車：有兩個以上座位就打開「選座位」選單（回傳 true = 選單開了，選好再上車） */
+  _chooseSeat(car) {
+    if (this.jobs?.active) return false; // 打工要自己開車
+    const seats = seatsFor(car);
+    if (seats.length < 2) return false;
+    const npc = Boolean(car.ai);
+    const v = this.player.velocity;
+    v.x = 0;
+    v.z = 0;
+    const items = seats.map((seat) => ({
+      label: seatLabel(car, seat),
+      detail:
+        seat === 'driver'
+          ? npc
+            ? car.spec.kind === 'scooter'
+              ? '自己騎（原本的騎士會下車跑走）'
+              : '自己開（原本的司機會下車跑走）'
+            : '自己開車'
+          : npc
+            ? car.spec.kind === 'scooter'
+              ? '騎士照常騎，你坐後面'
+              : '司機照常開，你當乘客'
+            : '車上沒有司機：車子停著（導航中可以按 P 自動駕駛）',
+      action: () => {
+        if (this.mode !== 'onFoot' || this.interiors.active) return undefined;
+        const p = this.player.position;
+        // 選單開著的時候車子可能開走了
+        if (Math.hypot(car.position.x - p.x, car.position.z - p.z) > car.radius + this.config.vehicle.enterDistance + 2) {
+          this.hud.showToast('車子已經開走了', 1800);
+          return undefined;
+        }
+        this._boardSeat(car, seat);
+        return undefined;
+      },
+    }));
+    const name = car.spec.kind === 'scooter' ? '機車' : car.spec.kind === 'bus' ? '公車' : '車子';
+    this.menu.open({
+      title: `上${name}：選座位`,
+      subtitle: npc ? (car.spec.kind === 'scooter' ? '這台機車有人在騎' : '這台車有 NPC 司機') : '這台車沒有人',
+      items,
+      footer: '數字鍵直接選　再按 F 或 Enter：選目前這一項　Esc 取消',
+      confirmKey: 'KeyF',
+    });
+    return true;
+  }
+
+  /** 坐上選好的座位 */
+  _boardSeat(car, seat) {
+    if (seat === 'driver') {
+      if (car.ai) {
+        this.traffic.release(car);
+        this.hud.showToast(this.jobs?.takeoverText(car) ?? '原本的司機嚇得下車跑走了', 2200); // [打工] 打工時是和司機換班
+      }
+      this._enterVehicle(car);
+      return;
+    }
+    this._enterVehicle(car, seat);
+    const where = seatLabel(car, seat).replace(/（.*）/, '');
+    if (car.ai) this.hud.showToast(`你坐上${where}，${car.spec.kind === 'scooter' ? '騎士' : '司機'}照常開（按 F 下車，滑鼠看風景，V 換視角）`, 3200);
+    else this.hud.showToast(`你坐上${where}。車上沒有司機，車子停著（導航中按 P 可以自動駕駛；F 下車）`, 3600);
+  }
+
+  /** 乘客：不讀鍵盤。NPC 在開就讓 NPC 開；沒有人開就停著（自動駕駛等一下會接手） */
+  _updatePassenger(car, controls) {
+    if (car.ai) {
+      if (this._exitPending) Object.assign(controls, { throttle: 0, brake: 1, steer: controls.steer * 0.5, handbrake: false, autoBrake: true }); // 請司機停車
+      return;
+    }
+    if (this._npcDriven) {
+      this._npcDriven = false;
+      if (!this.autopilot?.active && !this.transit?.busRide?.riding) this.hud.showToast('司機把車停下來不開了（按 F 下車）', 2400);
+    }
+    if (this.transit?.busRide?.riding) return; // [交通] 坐公車：公車的位置由 BusRide 擺
+    Object.assign(controls, { throttle: 0, brake: 1, steer: 0, handbrake: true, autoBrake: true });
+  }
+
+  /** 每格畫面：乘客的眼睛、機車後座的自己、隱藏誰的騎士 */
+  _updateSeat() {
+    const car = this.mode === 'driving' ? this.vehicle : null;
+    const passenger = Boolean(car) && this.seat !== 'driver';
+    const first = this.view === 'first';
+    if (passenger) {
+      const ride = this.transit?.busRide;
+      const own = ride?.riding && ride.bus === car ? ride.seat : null; // [交通] 公車上自己的位子
+      if (own) {
+        this._seatEye[0] = own.x;
+        this._seatEye[1] = own.y + 1.22;
+        this._seatEye[2] = own.z - 0.05;
+        if (own.model) own.model.visible = !first; // 第一人稱時鏡頭就在自己的頭裡面
+      } else seatEye(car, this.seat, this._seatEye);
+    }
+    this.vehicleRig.seatEye = passenger ? this._seatEye : null;
+    // 機車：自己騎、第一人稱時不畫自己的騎士；坐後座而且沒有人騎（自己的車停著）也不畫騎士
+    const scooter = car?.spec.kind === 'scooter';
+    const nobody = passenger && !car.ai && !this.autopilot?.active;
+    this.vehicles.setHiddenRider(car && ((first && !passenger) || (scooter && nobody)) ? car : null);
+    // 機車後座：第三人稱看得到自己坐在騎士後面
+    const sitting = passenger && scooter && !first;
+    if (sitting) {
+      if (!this._seatPose) {
+        this._seatPose = true;
+        this.character.setPose('sit');
+      }
+      _seatVec.set(0, (car.model.cabin.eye[1] ?? 1.2) - 1.18, (car.model.cabin.eye[2] ?? 0) + 0.42).applyMatrix4(car.bodyMatrix);
+      this.character.root.position.copy(_seatVec);
+      this.character.root.rotation.set(0, car.yaw, 0);
+      this.character.idle(0.016);
+      this.character.visible = true;
+    } else if (this._seatPose) {
+      this._seatPose = false;
+      this.character.setPose('stand');
+      this.character.setFacing(car?.yaw ?? this.player.yaw ?? 0);
+    }
+  }
+
+  /** 下車：座位換回駕駛座 */
+  _leaveSeat() {
+    this.seat = 'driver';
+    this._npcDriven = false;
+    this.vehicleRig.seatEye = null;
+    if (this._seatPose) {
+      this._seatPose = false;
+      this.character.setPose('stand');
+    }
   }
 
   // ---------- 店家、生命值、罰單 ----------
@@ -1013,6 +1169,7 @@ export class Game {
       this.hud.setFade(false);
     }
     this._wasted = { timer: 0, respawned: false };
+    this.police?.onWasted(); // [警察] 昏倒送醫：撤銷通緝
     this.menu.close();
     this._exitPending = false;
     this.hud.setWasted(true, '');
@@ -1264,7 +1421,7 @@ export class Game {
     if (driving) this.vehicleRig.reset(this.vehicle);
     // 駕駛座視角看儀表板就好，畫面上的時速表收起來；第一人稱騎機車時不畫自己的騎士
     this.hud.setMode({ driving, crosshair: !driving && first, speed: driving && !first });
-    this.vehicles.setHiddenRider(driving && first ? this.vehicle : null);
+    this.vehicles.setHiddenRider(driving && first && this.seat === 'driver' ? this.vehicle : null); // [座位] 乘客由 _updateSeat 決定
     this._prompt = null;
     this.hud.setPrompt(null);
   }
@@ -1287,6 +1444,7 @@ export class Game {
       info.temperature = this._temperature();
       this.cockpit.mirrorsOn = this.config.camera.vehicle.mirrors !== false && this.quality.level.shadows;
     }
+    info.passenger = this.passenger; // [座位] 乘客：方向盤上沒有玩家的手
     this.cockpit.update(dt, this.vehicle, active, info);
   }
 
@@ -1294,6 +1452,7 @@ export class Game {
     const onFoot = this.mode === 'onFoot';
     this.character.visible = onFoot && this.view === 'third' && this.thirdPersonRig.currentDistance > HIDE_CHARACTER_DISTANCE;
     if (onFoot) this.character.update(dt, this.player);
+    this._updateSeat(); // [座位] 乘客的眼睛、機車後座的自己
   }
 
   /** [地圖導航] M：打開全螢幕地圖。遊戲暫停（不顯示暫停畫面），放開滑鼠讓你點地圖 */

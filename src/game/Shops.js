@@ -256,7 +256,7 @@ export class Shops {
 
   /** 在室內的站點按 E：打開對應的選單。回傳有沒有打開 */
   openStation(station, door) {
-    const build = this._stationServices(station, door);
+    const build = this._withCrime(this._stationServices(station, door), door, station); // [警察] 櫃台多一個「搶劫」
     if (!build) return false;
     if (station.action === 'telescope') {
       // 望遠鏡：直接說明那個方向看得到什麼（不用選單）
@@ -285,13 +285,20 @@ export class Shops {
 
   /** 打開這個地點的服務選單（建築進不去時在門口用）；沒有服務就顯示名稱與地址。回傳有沒有打開選單 */
   open(place) {
-    const build = this._services(place);
+    const build = this._withCrime(this._services(place), place, null); // [警察]
     if (!build) {
       this._describe(place);
       return false;
     }
     this._openMenu(place.name, place, build);
     return true;
+  }
+
+  /** [警察] 銀行、商店的選單最後多一個「搶劫」（PoliceSystem.robItems；不能搶的地方不變） */
+  _withCrime(build, place, station) {
+    const police = this.hooks.police?.();
+    if (!build || !police) return build;
+    return () => [...build(), ...police.robItems(place, station)];
   }
 
   _openMenu(title, place, build) {

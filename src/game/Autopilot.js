@@ -79,6 +79,7 @@ const BLOCK_NEAR_GOAL = 12; // 擋路的車就在目的地前面：停在這裡�
 const NEAR_STOP = 30; // 被擋住或塞住時，離要停的地方（沿著路）這麼近也算到了（公尺）
 const JOB_NEAR = 5; // 打工的上下車點要停得準（計程車、公車站）：離這麼近才算
 const JAM_ARRIVE = 6; // 目的地就在前面、塞住這麼久（秒）：停在這裡就算到了
+const WALK_HINT = 1.2; // 外送、快遞到了門口：停這麼久（秒）打工還沒在車上取貨／交貨，就提醒玩家下車走過去
 const BOX_PATIENCE = 6; // 在停止線讓路口裡的車這麼久（秒）：看看是不是在等卡在路口裡不會動的車
 const BOX_STILL = 8; // 路口裡的車停著不動這麼久（秒）：當成卡住了，車身沒擋到自己的路線就不等它
 const BLOCK_JAMMED = 3; // 前面的 NPC 車想開卻開不動這麼久（秒；卡在路樹、燈桿、路緣）：也算不會動的車
@@ -173,6 +174,10 @@ export class Autopilot {
     const car = game.mode === 'driving' && !game.interiors?.active ? game.vehicle : null;
     if (!car) {
       hud.showToast('上車後才能自動駕駛', 2000);
+      return false;
+    }
+    if (game.passenger && car.ai) {
+      hud.showToast('這台車是 NPC 司機在開，不能自動駕駛（坐駕駛座才能自己決定去哪）', 2800); // [座位]
       return false;
     }
     const target = game.navigation?.target;
@@ -273,7 +278,7 @@ export class Autopilot {
     if (!this._syncGoal()) return;
     if (this.state === 'start') this._waitEngine(dt);
     else if (this.state === 'merge') this._merge(dt);
-    else if (this.state === 'wait') this._hold();
+    else if (this.state === 'wait') this._waiting(dt);
     else this._drive(dt);
     if (this._reroute && this.state !== 'off') {
       this._reroute = false;
@@ -285,6 +290,7 @@ export class Autopilot {
   // ---------- 開車 ----------
 
   _manual() {
+    if (this.game.passenger) return false; // [座位] 坐副駕駛座、後座：按方向鍵不算接手
     const input = this.game.input;
     return MANUAL_KEYS.some((code) => input.isDown(code));
   }
@@ -377,6 +383,42 @@ export class Autopilot {
   /** 停著不動（放開油門、自動煞車） */
   _hold() {
     Object.assign(this.car.controls, { throttle: 0, brake: 0, steer: 0, handbrake: false, autoBrake: true });
+  }
+
+  /** 停著等打工的下一站；外送、快遞到了門口，打工沒有在車上取貨／交貨：提醒玩家下車走過去 */
+  _waiting(dt) {
+    this._hold();
+    this._waitTime += dt;
+    if (this._walkHint || this._waitTime < WALK_HINT) return;
+    const walk = this._walkGoal();
+    if (!walk) return;
+    this._walkHint = true;
+    const touch = this._touch();
+    const exit = touch ? '下車' : '下車（F）';
+    const name = this.goal?.name ?? '目的地';
+    const text =
+      walk === 'shop'
+        ? `到了${name}：${exit}走到店門口取貨，回到車上再按 ${touch ? '「自動」' : 'P'} 繼續自動駕駛`
+        : `到了${name}：${exit}把東西拿到門口`;
+    this.game.hud.showToast(text, 4000);
+  }
+
+  /** 導航的目的地是外送、快遞的門口（開汽車要下車走過去）：'shop' 取貨、'stop' 送貨，都不是就回傳 null */
+  _walkGoal() {
+    const key = this.game.navigation.target?.key ?? '';
+    return key === 'job:shop' ? 'shop' : key.startsWith('job:stop:') ? 'stop' : null;
+  }
+
+  /** 停著等的時候，導航提示那一行寫什麼 */
+  _waitText(hint) {
+    const walk = this._walkGoal();
+    if (walk === 'shop') return '自動駕駛：到了・下車走到店門口取貨';
+    if (walk === 'stop') return '自動駕駛：到了・下車把東西拿到門口';
+    return `自動駕駛：等下一站…・${hint}`;
+  }
+
+  _touch() {
+    return Boolean(document.getElementById('app')?.classList.contains('is-touch'));
   }
 
   _waitEngine(dt) {
@@ -817,7 +859,10 @@ export class Autopilot {
       this._stopLane = undefined;
       this._clearBlock();
       this._hold();
-      game.hud.showToast(`自動駕駛：到了${name}，等下一站（要自己開就踩油門）`, 2600);
+      this._waitTime = 0;
+      this._walkHint = false;
+      // 外送、快遞的門口：打工自己判斷能不能在車上取貨／交貨，不行的話過一下再提醒玩家下車（_waiting）
+      game.hud.showToast(this._walkGoal() ? `自動駕駛：到了${name}` : `自動駕駛：到了${name}，等下一站（要自己開就踩油門）`, 2600);
       nav.reroute?.();
       return;
     }
@@ -1166,7 +1211,7 @@ export class Autopilot {
         : this.state === 'merge'
           ? '自動駕駛：併入車道…'
           : this.state === 'wait'
-            ? `自動駕駛：等下一站…・${hint}`
+            ? this._waitText(hint)
             : `自動駕駛中・${hint}`;
     if (!force && text === this._badgeText) return;
     this._badgeText = text;

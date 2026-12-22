@@ -23,8 +23,45 @@ const HW_SPAWN_EXTRA = 40; // 高速公路上的車可以出現在比平常遠�
 const HW_SHARE = 0.3; // 玩家在高速公路附近時，大約幾成的車開在高速公路上
 const HW_THROTTLE = 0.8; // 高速公路上的司機油門踩得比較深
 const CONFLICT = 1.8; // 兩條穿過路口的路線靠這麼近就算會撞（真實地圖）
+const CONFLICT_MARGIN = 0.6; // [車流] 除了兩台車的半個車寬，路線之間還要多隔這麼多
+const OPPOSING_LEFT_MARGIN = 1; // [車流] 面對面的兩台左轉車再多隔這麼多（見 clearance）
 const YIELD_HORIZON = 4; // 幾秒內會開到路口的車要讓
 const YIELD_PATIENCE = 3.5; // 讓太久（大家互相讓）就先走
+const IMMINENT_SPEED = 2.5; // [車流] 讓太久也還是要讓的車：速度超過這個（公尺/秒）
+const IMMINENT_TIME = 2.2; // 而且這麼多秒內就會開到停止線
+const DEADLOCK_TIME = 4; // [車流] 兩台車互相等這麼久（秒）才算卡死
+const FIFO_PATIENCE = 15; // [車流] 等不耐煩的車還是會讓「在停止線等得比自己久」的車，直到自己等了這麼久（秒）
+const FIFO_LIMIT = 30; // 對方已經在停止線等這麼久（秒）：大概是被別的東西擋住了，不用再讓它
+const COURTESY_TIME = 8; // [車流] 沒有紅綠燈的路口：小路的車停在停止線等這麼久（秒）、要和自己併進同一條車道，排隊的車讓它先進來
+const COURTESY_LIMIT = 40; // 對方等超過這麼久還沒走：大概是被別的東西擋住，不用再讓
+const FEEDER_COURTESY = 4; // 小路和大路同一組燈的路口（node.feeder）：小路的車這次綠燈等了這麼久（秒），排隊的大路車讓它先進來
+const CLEAR_WAIT = 2; // [車流] 綠燈時在停止線等著左轉至少這麼久（秒）：變黃燈時可以趁對向停下來轉過去
+const RUSH_DECEL = 3; // 黃燈時趁機左轉：從很短的出口開過來的車，要用超過這個力道（公尺/秒²）才煞得住，就當成會衝進路口
+const COURTESY_HOLD = 6; // [車流] 有紅綠燈的路口、右轉讓對向左轉進同一條車道時，自己最多停下來讓這麼久（秒）
+const LONG_VEHICLE = 8; // [車流] 比這個長（公尺）的車（公車、卡車）：盡頭是紅綠燈的短出口上，前面的車還沒決定開過那個路口，就當成會停在那裡（見 _exitRoom）
+const BOX_PATIENCE = 6; // [車流] 在停止線等路口裡的車等了這麼久（秒）：路口裡停著不動的車，只看它車身附近
+const BOX_REACH = 3; // 只看到它車頭前方幾公尺
+const BOX_STALL = 8; // [車流] 路口裡的車停著不動這麼久（秒，卡在牆角、路緣或前面塞死）：只看它的車身有沒有擋到路
+const BOX_BODY_MARGIN = 0.6; // 車身離自己的路線（中心）至少半個車寬再多這麼多才算沒擋到
+const BOX_LINGER = 20; // [車流] 開進路口這麼久（秒）還沒開出去（停停走走、一直慢慢往前挪）也算停在路口裡（見 BOX_STALL）
+const BOX_SETTLE = 1.5; // [車流] 開進路口後停著不動這麼久（秒）才算停在路口裡（剛從停止線起步的車不算，見 _mustWait）
+const BACKOFF_TIME = 1.6; // [車流] 兩台車在路口裡面對面互相擋住：路權小的那台倒車幾秒
+const BACKOFF_CHECK = 2.6; // 倒車前車尾後方要空出幾公尺
+const TIE_TIME = 0.3; // [車流] 兩台車都沒有路權時，開到停止線的時間差這麼多（秒）以內算一樣快
+const EXIT_LOOK = 70; // [車流] 停在停止線前決定要不要開進路口時，往前看到路口出口多遠（出口塞住就不進去）
+const EXIT_ROOM_LOOK = 35; // [車流] 算路口出口後面還有沒有空位時，看到出口過去多遠的車（見 _exitRoom）
+const EXIT_SLACK = 0.5; // 停下來時車尾還壓在路口裡這麼多也可以（公尺）
+const WALL_SPEED = 4; // [車流] 估計多久開到短出口盡頭的紅綠燈時，車速至少當成這麼快（公尺/秒，見 _exitWall）
+const WALL_MARGIN = 2; // 綠燈至少要多剩這麼多秒才當成開得過去
+const SHORT_EXIT = 12; // [車流] 出口比這個還短（公尺，放不下兩台車）、盡頭有紅綠燈：前面的車還沒決定開過那個路口，就當成會停在盡頭的停止線（見 _exitRoom）
+const FREE_SPEED = 1; // 前面的車開得比這個快（公尺/秒）、又不用停紅燈或讓車：當成會一直開走
+const MERGE_LINK = 25; // [車流] 出口車道比這個短（公尺）：開上去的車停不下來讓盡頭的路口裡併線的車，要提早決定（見 _mergeAhead）
+const MERGE_WAIT = 2; // 併線的車在停止線等了這麼久（秒），短出口開過來的車就停下來讓它
+const MERGE_LIMIT = 15; // 已經等這麼久（秒）還沒走：大概是被別的東西擋住（行人、路口裡卡住的車），不用再停下來讓它
+const MERGE_GAP = 3; // 短出口開過來、這麼多秒內會開到停止線又不會停下來讓的車：在停止線等著併線的車要讓它先過
+const MERGE_FOLLOW = 3; // 路口裡和自己併進同一條車道、開得比這個快（公尺/秒）又在自己前面的車：跟在後面就好，不用等它開出路口
+const STILL_HIDDEN = 45; // [車流] 停著不動（不管原因）這麼久、玩家又看不到：移到別的地方（解開塞死的車陣）
+const STILL_FORCE = 120; // 停著不動這麼久：玩家看得到也移走（但不在玩家身邊）
 const CORNER_ACCEL = 2.4; // 過彎時最多承受多少側向加速度（和路口轉彎一樣）
 const CORNER_MIN_SPEED = 3.2; // 再急的彎也用這個速度慢慢轉過去
 const CORNER_WINDOW = 6; // 看彎道有多急：前後各看幾公尺
@@ -41,19 +78,82 @@ const STUCK_FORCE = 60; // 卡住（或沒人開擋在路上）這麼久，玩�
 const STUCK_FORCE_DISTANCE = 30;
 const READOPT_ALIGN = 0.55; // 車頭方向和車道方向的夾角餘弦至少這麼多（約 57 度以內）
 
-/** 兩條穿過路口的路線（[x0, z0, x1, z1, …]）會不會撞在一起 */
-function pathsConflict(a, b) {
-  const r2 = CONFLICT * CONFLICT;
+/**
+ * 兩條穿過路口的路線（[x0, z0, x1, z1, …]）會不會撞在一起（b 從第 start 個座標開始看）。
+ * clear：兩條路線至少要隔多遠（見 clearance）；end：b 看到第幾個座標為止
+ */
+function pathsConflict(a, b, start = 0, clear = CONFLICT, end = b.length) {
+  const r2 = clear * clear;
   for (let i = 0; i < a.length; i += 2) {
     const ax = a[i];
     const az = a[i + 1];
-    for (let k = 0; k < b.length; k += 2) {
+    for (let k = start; k < end; k += 2) {
       const dx = b[k] - ax;
       const dz = b[k + 1] - az;
       if (dx * dx + dz * dz < r2) return true;
     }
   }
   return false;
+}
+
+/**
+ * [車流] 已經在路口裡的車（other）還沒開過的那段路線，會不會撞到 mine：
+ * 從對方車尾所在的位置往後看（已經開過衝突點的車不用再等）。
+ * reach：只看到對方車頭前方幾公尺（對方停在路口裡不動時，只要它的車身沒擋到自己的路線就可以先走）
+ */
+function conflictAhead(mine, other, clear = CONFLICT, reach = Infinity) {
+  const theirs = other.ai.boxPts;
+  const rx = other.position.x - other.fx * other.halfLength;
+  const rz = other.position.z - other.fz * other.halfLength;
+  let start = 0;
+  let best = 9; // 車尾離路線超過 3 公尺（還沒開上這段路線）：整段都看
+  for (let k = 0; k < theirs.length; k += 2) {
+    const dx = theirs[k] - rx;
+    const dz = theirs[k + 1] - rz;
+    const d = dx * dx + dz * dz;
+    if (d < best) {
+      best = d;
+      start = k;
+    }
+  }
+  const end = reach === Infinity ? theirs.length : Math.min(theirs.length, start + 2 * Math.ceil((other.spec.length + reach) / STEP) + 2);
+  return pathsConflict(mine, theirs, start, clear, end);
+}
+
+/** [車流] other（離停止線 distance 公尺）會比 car 先開到停止線：時間差 TIE_TIME 秒以內算一樣快，看編號 */
+function arrivesFirst(other, distance, car, ai) {
+  const mine = Math.max(0, ai.stopS - (ai.s + car.halfLength)) / Math.max(car.forwardSpeed, 1);
+  const theirs = Math.max(0, distance) / Math.max(other.forwardSpeed, 1);
+  return theirs < mine - TIE_TIME || (Math.abs(theirs - mine) <= TIE_TIME && other.id < car.id);
+}
+
+/** [車流] 這台車（car）的車身離路線（[x0, z0, x1, z1, …]）上任何一點不到 r 公尺 */
+function bodyOnPath(car, pts, r) {
+  for (let i = 0; i < pts.length; i += 2) if (distanceToObb(car, pts[i], pts[i + 1]) < r) return true;
+  return false;
+}
+
+/**
+ * [車流] 兩台車穿過路口的路線至少要隔多遠才不會擦撞：兩台車的半個車寬加起來，再多留一點（轉彎時車子不會剛好照著路線開）。
+ * 以前固定 1.8 公尺，兩台轎車的路線隔 2 公尺就會被當成不會撞（例如窄巷口兩邊同時左轉）。
+ */
+function clearance(a, b, otherLane = null) {
+  const clear = Math.max(CONFLICT, a.halfWidth + b.halfWidth + CONFLICT_MARGIN);
+  // [車流] 面對面的兩台左轉車：兩條路線是斜斜地擦身而過，車頭車尾會甩出去、車子又會切進彎道內側，要多隔一點
+  // （松智路 32 巷 × 33 巷：兩條左轉路線隔 3.3 公尺，車子還是撞在一起）
+  const mine = a.ai?.lane;
+  if (otherLane && mine && a.ai.turn === 'left' && b.ai?.turn === 'left' && mine.tx1 * otherLane.tx1 + mine.tz1 * otherLane.tz1 < -0.5) return clear + OPPOSING_LEFT_MARGIN;
+  return clear;
+}
+
+/**
+ * [車流] 這台車在路口轉彎時跟得上的最小半徑（車身中心）：用轉彎速度（約 3.5 m/s）時前輪最大轉角算，
+ * 再多留一成。路口的轉彎路線比這個急，車子會轉不過去、甩到對向車道。
+ */
+function turnRadius(spec, cfg) {
+  const steer = (spec.maxSteer ?? cfg.maxSteer) / (1 + 3.5 / (spec.steerFalloff ?? cfg.steerFalloff));
+  const rear = spec.wheelbase / Math.tan(steer);
+  return Math.hypot(rear, spec.wheelbase * 0.5) * 1.1;
 }
 
 /** 一條折線路徑：沿著車道走、轉彎、再接下一條車道 */
@@ -187,6 +287,13 @@ function createDriver() {
     yielding: false, // 正在讓別的車
     yieldTime: 0,
     blockedBy: null, // 前面擋住自己的車
+    boxTime: 0, // [車流] 開進路口多久了
+    full: false, // [車流] 出口後面沒有空位、在停止線等
+    mergeStop: false, // [車流] 要在短出口盡頭的停止線停下來，讓那裡等著併線的車先走（見 _mergeAhead）
+    clearing: false, // [車流] 綠燈時等不到空檔的左轉車，黃燈、全紅時趁對向停下來轉過去
+    lineWait: 0, // [車流] 這次綠燈在停止線停了多久、還沒開進路口（等著左轉的車：見 CLEAR_WAIT、_mustWait 的拉鍊式）
+    openWait: 0, // [車流] 在停止線停著、出口有空位、還沒開進路口多久了（出口塞住時等的不算）
+    heldBy: null, // [車流] 最近一台停下來讓自己先進去的車（見 _mustWait 的拉鍊式）
   };
 }
 
@@ -232,6 +339,7 @@ export class TrafficSystem {
     this._recycleTimer = RECYCLE_INTERVAL;
     this._near = [];
     this._nearPeople = [];
+    this._nearMargins = []; // [車流] 每個行人要多留多少距離
     this._proj = { s: 0, index: 0, distance: 0, x: 0, z: 0, tx: 0, tz: 0 };
     this._frontProj = { s: 0, index: 0, distance: 0, x: 0, z: 0, tx: 0, tz: 0 };
     this._obstacle = { gap: Infinity, speed: 0, s: 0, car: null, pedestrian: null };
@@ -302,6 +410,7 @@ export class TrafficSystem {
     }
     // 車尾離開路口了：讓出路口
     if (ai.boxNode && ai.boxNode !== ai.node && ai.s > car.halfLength + 0.5) ai.boxNode = null;
+    if (ai.boxNode) ai.boxTime += dt; // [車流] 開進路口多久了
     // 被撞得偏離車道太多或車頭歪掉：不開了（之後玩家看不到時會被移走）
     if (ai.pause <= 0 && (proj.distance > 4.5 || car.fx * proj.tx + car.fz * proj.tz < 0.35)) {
       this.release(car, true);
@@ -358,7 +467,13 @@ export class TrafficSystem {
       if (beforeLine < -0.8) ai.committed = true;
       else if (ai.node.signalized) {
         const light = this.lights.state(ai.node, ai.group);
-        if (light === 'green') ai.stopping = false;
+        // [車流] 綠燈時一直在停止線等著左轉（對向一直有車、莊敬路 × 325巷的公車等了 3 分鐘）：黃燈和之後的全紅時對向的車停下來了，
+        // 趁這時候轉過去（路口裡還有車、出口塞住時一樣要等；橫向變綠燈之前沒轉成就停下來）
+        ai.clearing =
+          light !== 'green' && ai.turn === 'left' && !ai.stopping && (ai.clearing || (ai.lineWait > CLEAR_WAIT && beforeLine < 3)) &&
+          this.lights.clearing?.(ai.node, ai.group) === true;
+        if (ai.clearing) ai.stopping = false;
+        else if (light === 'green') ai.stopping = false;
         else if (light === 'red') ai.stopping = true;
         else if (!ai.stopping) {
           const needed = (v * v) / (2 * Math.max(beforeLine, 0.1));
@@ -373,11 +488,35 @@ export class TrafficSystem {
 
     // 前方的車與行人
     const obstacle = this._probe(car, ai, v, ctx);
-    if (obstacle.gap < Infinity) {
-      // 前面的路口塞住了：停在停止線等，不要卡在路口中間擋到別人
-      if (!ai.committed && obstacle.speed < 2 && obstacle.s < ai.turnEndS + car.spec.length + MIN_GAP && beforeLine > -0.8) {
-        stopAt = Math.min(stopAt, beforeLine);
+    ai.full = false;
+    // 前面的路口塞住了：停在停止線等，不要卡在路口中間擋到別人
+    if (!ai.committed && beforeLine > -0.8) {
+      let full = obstacle.gap < Infinity && obstacle.speed < 2 && obstacle.s < ai.turnEndS + car.spec.length + MIN_GAP;
+      // [車流] 真實地圖：前車還在慢慢開、等一下就要停（前面紅燈、讓車、排隊）也算：出口後面停不下這台車就不進去。
+      // 以前只看前車現在停了沒有，前車慢慢開時就跟進去，結果停在路口裡擋住橫向的車
+      // （信義路四段 × 光復南路473巷11弄：出口只有 8 公尺就到信義路 × 基隆路的停止線，11弄的車等了 2 分多鐘）。
+      // 出口很短、盡頭又是紅燈時，前面沒車也要算（公車、卡車停不進 8 公尺的出口）
+      if (
+        !full &&
+        this.osm &&
+        beforeLine < (v * v) / (2 * COMFORT_DECEL) + 12 &&
+        ((obstacle.car !== null && obstacle.s < ai.turnEndS + EXIT_ROOM_LOOK) || this._exitWall(car, ai) < Infinity)
+      ) {
+        full = this._exitRoom(car, ai) < -EXIT_SLACK;
       }
+      if (full) stopAt = Math.min(stopAt, beforeLine);
+      ai.full = full; // [車流] 出口塞住、在停止線等（後面的車用來估計這台會停在哪裡）
+    }
+    // [車流] 出口很短、盡頭的路口有車在停止線等著和自己併線：開到那裡的停止線停下來讓它先走（見 _mergeAhead）
+    ai.mergeStop = false;
+    if (this.osm && ai.next && ai.next.length <= MERGE_LINK && ai.turn !== 'stop' && ai.turnEndS < Infinity) {
+      const end = ai.path.length - 0.3 - front; // 車頭到出口盡頭的停止線還有多遠
+      if (end > 0 && end < 45 && (v * v) / (2 * COMFORT_DECEL) < end && this._mergeAhead(car, ai)) {
+        ai.mergeStop = true;
+        stopAt = Math.min(stopAt, end);
+      }
+    }
+    if (obstacle.gap < Infinity) {
       const minGap = obstacle.pedestrian ? PEDESTRIAN_GAP : MIN_GAP;
       const desired = minGap + Math.max(0, v) * HEADWAY;
       const follow = obstacle.speed + (obstacle.gap - desired) * 0.7;
@@ -405,7 +544,20 @@ export class TrafficSystem {
           if (decide && stopAt === Infinity && beforeLine < Math.max(1.5, (v * v) / (2 * HARD_DECEL) + 1)) ai.committed = true;
         }
       } else if (ai.committed) ai.yielding = false;
+      else if (ai.stopping) {
+        // [車流] 等紅燈不算讓車：綠燈亮了重新算等了多久（不然上一個綠燈等的時間留下來，一變綠燈就「等不耐煩」直接插隊）
+        ai.yielding = false;
+        ai.yieldTime = 0;
+      }
       if (ai.committed && ai.boxNode !== ai.node && ai.turn !== 'stop') this._enterBox(car, ai);
+      if (ai.committed || beforeLine > 3) {
+        ai.lineWait = 0;
+        ai.openWait = 0;
+        ai.clearing = false;
+      } else if (Math.abs(v) < 0.5) {
+        ai.lineWait = ai.stopping ? 0 : ai.lineWait + dt;
+        if (!ai.full) ai.openWait += dt;
+      }
     }
 
     if (stopAt < Infinity) target = Math.min(target, Math.sqrt(2 * COMFORT_DECEL * Math.max(0, stopAt - 0.3)));
@@ -419,6 +571,24 @@ export class TrafficSystem {
     ai.blockedBy = leader;
     const queued = (ai.stopping && beforeLine < 20) || ai.yielding || (leader !== null && leader.ai !== null && leader.ai.stuck === 0 && leader.ai.blockedBy !== car);
     ai.stuck = v < 0.5 && !queued ? ai.stuck + dt : 0;
+    ai.still = v < 0.3 ? (ai.still ?? 0) + dt : 0; // [車流] 停著不動多久（不管原因；塞死的車陣用）
+    // [車流] 兩台車都開進路口、在路口裡面對面互相擋住（誰都不能往前）：路權小的那台倒車一小段，讓對方先過。
+    // 後面沒空間倒車就換對方倒。以前兩台一直停著，玩家在旁邊時（卡住的車不會被移走）永遠卡著（松智路 × 松智路31巷）
+    if (
+      this.osm &&
+      ai.boxNode !== null &&
+      leader !== null &&
+      leader.ai?.mode === 'grid' &&
+      leader.ai.blockedBy === car &&
+      leader.ai.boxNode !== null &&
+      ai.still > DEADLOCK_TIME &&
+      (leader.ai.still ?? 0) > DEADLOCK_TIME &&
+      this._clearBehind(car, BACKOFF_CHECK, ctx) &&
+      (this._givesWay(car, ai, leader) || !this._clearBehind(leader, BACKOFF_CHECK, ctx))
+    ) {
+      ai.unstick = BACKOFF_TIME;
+      ai.still = 0;
+    }
     // 「想往前開（目標速度夠快、在踩油門）卻開不動」才算被卡住；等紅燈、讓車、等前面的路口淨空都不算
     ai.jammed = target > 1.2 && v < 0.4 && car.controls.throttle > 0 ? (ai.jammed ?? 0) + dt : 0;
     // 前面沒有車也沒有人卻開不動：被樹、燈桿或路緣卡住，確認後面沒車才倒車再試
@@ -506,7 +676,11 @@ export class TrafficSystem {
     result.car = null;
     result.pedestrian = null;
 
-    const range = Math.max(18, v * 3.2 + 12);
+    let range = Math.max(18, v * 3.2 + 12);
+    // [車流] 快到停止線、還沒決定要不要開進路口：往前看到路口出口再過去一台車的地方（出口塞住就不要進去卡在路口中間）
+    if (this.osm && !ai.committed && ai.turnEndS < Infinity && ai.stopS - (ai.s + car.halfLength) < 12) {
+      range = clamp(Math.max(range, ai.turnEndS + car.spec.length + MIN_GAP + 2 - ai.s), 0, EXIT_LOOK);
+    }
     const px = car.position.x;
     const pz = car.position.z;
     const reach = range + 6;
@@ -523,7 +697,9 @@ export class TrafficSystem {
       near.push(other);
     }
     const pedestrians = this._nearPeople;
+    const margins = this._nearMargins;
     pedestrians.length = 0;
+    margins.length = 0;
     for (const person of ctx.pedestrians) {
       const dx = person.position.x - px;
       const dz = person.position.z - pz;
@@ -531,6 +707,11 @@ export class TrafficSystem {
       if (Math.abs(person.position.y - py) > 2.5) continue;
       if (dx * car.fx + dz * car.fz < -2) continue;
       pedestrians.push(person);
+      // [車流] 站在人行道上的玩家（NPC 行人只有走到馬路上才會在名單裡）：車身快碰到才停
+      // （0.35：路徑點每 1.5 公尺一個，夾在兩點中間的人也量得到）。
+      // 不然玩家站在路口轉角，靠邊右轉的車會一直停著等，後面整排車跟著卡住
+      const onWalk = person.plan === undefined && this.osm && this.network.isWalk(person.position.x, person.position.z);
+      margins.push(onWalk ? 0.35 : 0.8);
     }
     if (near.length === 0 && pedestrians.length === 0) return result;
 
@@ -562,14 +743,19 @@ export class TrafficSystem {
       for (const other of near) {
         if (distanceToObb(other, x, z) < halfWidth) {
           result.gap = Math.max(0, sv - front - STEP * 0.5);
-          result.speed = Math.max(0, other.vx * car.fx + other.vz * car.fz);
+          // [車流] 前車沿著「這一段路線」的速度（轉彎時前車的方向和自己的車頭不一樣）
+          const tx = path.x[i] - path.x[i - 1];
+          const tz = path.z[i] - path.z[i - 1];
+          const tl = Math.hypot(tx, tz) || 1;
+          result.speed = Math.max(0, (other.vx * tx + other.vz * tz) / tl);
           result.s = sv;
           result.car = other;
           return result;
         }
       }
-      for (const person of pedestrians) {
-        const r = halfWidth + person.radius + 0.8;
+      for (let j = 0; j < pedestrians.length; j++) {
+        const person = pedestrians[j];
+        const r = halfWidth + person.radius + margins[j];
         const dx = person.position.x - x;
         const dz = person.position.z - z;
         if (dx * dx + dz * dz < r * r) {
@@ -741,13 +927,179 @@ export class TrafficSystem {
     if (!box.includes(car)) box.push(car);
     ai.boxNode = node;
     ai.boxLane = ai.lane;
+    ai.boxTime = 0;
     ai.boxPts.length = 0;
     for (const v of ai.connPts) ai.boxPts.push(v);
+  }
+
+  /**
+   * [車流] 路口出口後面還有多少空位：這台車開過路口、排到隊伍後面停下來時，車尾離出口還有幾公尺
+   * （負的 = 車尾會停在路口裡，擋住橫向的車）。前面沒有會停下來的車回傳 Infinity。
+   *
+   * 沿著自己的路線往前看到出口過去 EXIT_ROOM_LOOK 公尺，找出前面順著同一個方向開的車，估計每台會停在哪裡：
+   *   要停紅燈或讓車（還沒開進下一個路口）：停在它自己的停止線；
+   *   停著（被別的車擋住）、沒有司機的車：停在原地；
+   *   開得動、前面沒擋住：會一直開走（不算）。
+   * 後面的車會排在前面那台後面（車身加上停車距離），一台一台往回推到自己。
+   * 橫越自己路線的車不算（它會開走；真的擋在前面時，探測會停車）。
+   */
+  _exitRoom(car, ai) {
+    const path = ai.path;
+    const exitS = ai.turnEndS;
+    if (!(exitS < Infinity)) return Infinity;
+    // 出口車道盡頭的紅綠燈不是綠燈：開過去的車（已經在路口裡的也是）最多開到那裡的停止線
+    const wall = this._exitWall(car, ai);
+    const startS = ai.s + car.halfLength;
+    const endS = exitS + EXIT_ROOM_LOOK;
+    const px = car.position.x;
+    const pz = car.position.z;
+    const py = car.position.y;
+    const reach = endS - ai.s + 6;
+    const near = this._roomNear ?? (this._roomNear = []);
+    near.length = 0;
+    for (const other of this.vehicles.cars) {
+      if (other === car) continue;
+      const dx = other.position.x - px;
+      const dz = other.position.z - pz;
+      if (dx * dx + dz * dz > reach * reach) continue;
+      if (Math.abs(other.position.y - py) > 2.5) continue;
+      if (dx * car.fx + dz * car.fz < -other.radius) continue;
+      near.push(other);
+    }
+    if (near.length === 0 && (ai.node?.signalized || !ai.node?.box?.length)) return this._roomLeft(car, ai, wall, wall + MIN_GAP, true);
+    const queue = this._roomQueue ?? (this._roomQueue = []); // [停下來時車尾的位置, 車長, ...]
+    queue.length = 0;
+    const seen = this._roomSeen ?? (this._roomSeen = new Set());
+    seen.clear();
+    const halfWidth = car.halfWidth + 0.3;
+    // [車流] 出口短到放不下兩台車、盡頭有紅綠燈（11弄路口出來 8 公尺就到信義路 × 基隆路）：前面的車還沒決定開過那個路口，
+    // 就當成會停在盡頭的停止線（它在那裡讓車時，跟進去的車整台卡在路口裡，橫向的車都過不去）
+    // 公車、卡車（LONG_VEHICLE）出口在 EXIT_ROOM_LOOK 以內就這樣算：前面的車在那個紅綠燈停下來時，長長的車尾會卡在路口裡
+    // （莊敬路上的公車停在 28 公尺的路段上等左轉，車尾在吳興街269巷1弄的路口裡停了 1 分半）
+    const shortExit = ai.next.to?.signalized === true && ai.next.length <= (car.spec.length > LONG_VEHICLE ? EXIT_ROOM_LOOK : SHORT_EXIT);
+    for (let i = Math.max(1, ai.index + 1); i < path.count; i++) {
+      const sv = path.s[i];
+      if (sv < startS) continue;
+      if (sv > endS) break;
+      const x = path.x[i];
+      const z = path.z[i];
+      const tx = x - path.x[i - 1];
+      const tz = z - path.z[i - 1];
+      const tl = Math.hypot(tx, tz) || 1;
+      for (const other of near) {
+        if (seen.has(other) || distanceToObb(other, x, z) >= halfWidth) continue;
+        seen.add(other);
+        if ((other.fx * tx + other.fz * tz) / tl < 0.5) continue; // 橫越過去的車
+        const oa = other.ai;
+        const speed = (other.vx * tx + other.vz * tz) / tl;
+        let rest = Infinity; // 這台車停下來時車尾在自己路線上的位置
+        if (!oa || oa.mode !== 'grid') {
+          if (Math.abs(speed) < FREE_SPEED || !other.driven) rest = sv; // 沒有司機的車（路邊停車、司機放棄的車）
+        } else if (oa.mergeStop || (shortExit && oa.next === ai.next && oa.lane !== ai.next)) {
+          rest = sv + Math.max(0, oa.path.length - 0.3 - (oa.s + other.halfLength)); // 會停在短出口盡頭的停止線（讓別的車併線，見 _mergeAhead）
+        } else if (!oa.committed && (oa.stopping || oa.yielding || oa.full || oa.turn === 'stop' || (shortExit && oa.lane === ai.next))) {
+          rest = sv + Math.max(0, oa.stopS - (oa.s + other.halfLength)); // 停在它自己的停止線（紅燈、讓車、出口塞住、死巷）
+        } else if (speed < FREE_SPEED && oa.blockedBy !== null) {
+          rest = sv; // 被前面的車擋住
+        }
+        queue.push(rest, other.spec.length);
+      }
+    }
+    // 從最前面那台往回推：每台車最多停到前一台車尾後面 MIN_GAP 的地方（最前面那台最多停到紅燈的停止線）
+    let rear = wall + MIN_GAP;
+    for (let k = queue.length - 2; k >= 0; k -= 2) rear = Math.min(queue[k], rear - MIN_GAP - queue[k + 1]);
+    // [車流] 沒有紅綠燈的路口：從別的方向開進來、要開進同一條出口的車（不在自己的路線上）已經在路口裡，會比自己先開進去，空位要留給它。
+    // 不然它卡在路口裡等出口空出來，停止線的車一有空位就先開進去，它一直等（莊敬路289巷4弄右轉進325巷的機車在路口裡停了 1 分多鐘）。
+    // 有紅綠燈的路口不這樣：11弄的車會一直被算成「出口塞住」，輪不到它（見 _mustWait 的拉鍊式）
+    let ahead = false;
+    const box = ai.node?.signalized ? null : ai.node?.box;
+    if (box) {
+      for (const other of box) {
+        const oa = other.ai;
+        if (other === car || seen.has(other) || !oa || oa.boxNode !== ai.node || oa.next !== ai.next || oa.lane === ai.lane) continue;
+        rear -= MIN_GAP + other.spec.length;
+        ahead = true;
+      }
+    }
+    return this._roomLeft(car, ai, wall, rear, queue.length === 0 && !ahead);
+  }
+
+  /**
+   * [車流] 排隊的最後一台車尾在 rear 時，自己停下來車尾離路口出口還有多少空間。
+   * 出口短到空著也停不下這台車（公車、卡車開進 8 公尺的出口）：裡面沒車、盡頭又可以開過去（綠燈或沒有紅綠燈）就算有空間，不然永遠過不去
+   */
+  _roomLeft(car, ai, wall, rear, empty) {
+    const exitS = ai.turnEndS;
+    const room = rear - MIN_GAP - car.spec.length - exitS;
+    if (room < -EXIT_SLACK && empty && wall - car.spec.length - exitS < -EXIT_SLACK && this._exitGreen(ai.next)) return Infinity;
+    return room;
+  }
+
+  /**
+   * [車流] 出口車道很短（EXIT_ROOM_LOOK 以內）、盡頭有紅綠燈，而且那裡的綠燈剩下的時間不夠自己開到（快變燈、黃燈、紅燈）：
+   * 前面的車（還在開的也是）都會停在那裡的停止線，回傳那條停止線在自己路線上的位置（不然 Infinity）。
+   * 信義路四段 × 光復南路473巷11弄：出口只有 8 公尺就到信義路 × 基隆路的停止線。
+   * 不看燈號、短出口都這樣算的話：基隆路一段往南轉進松壽路（21 公尺就到下一個紅綠燈），
+   * 綠燈時前面的車明明會開走，公車也要等整段出口空出來，基隆路往南會排好幾百公尺。
+   * 盡頭沒有紅綠燈的短出口：前面的車會不會停下來讓車，看它自己現在的狀態就知道（見 _exitRoom）
+   */
+  _exitWall(car, ai) {
+    const next = ai.next;
+    if (!next || !(ai.turnEndS < Infinity) || next.length > EXIT_ROOM_LOOK || !next.to?.signalized) return Infinity;
+    const ahead = ai.path.length - ai.s; // 到出口盡頭的停止線還有多遠
+    const time = ahead / Math.max(Math.abs(car.forwardSpeed), WALL_SPEED) + WALL_MARGIN;
+    if (this.lights.greenLeft(next.to, next.group) > time) return Infinity;
+    return ai.path.length - 0.3;
+  }
+
+  /**
+   * [車流] 這台車的出口車道很短（MERGE_LINK 以內）、盡頭是綠燈的路口，那裡旁邊車道有車停在停止線等著直走，
+   * 而且要和自己（直走的話）併進同一條車道，已經等了 MERGE_WAIT 秒以上：回傳 true（開到出口盡頭的停止線停下來，讓它先走）。
+   * 信義路四段往東中間 2 線：從 11弄路口出來只有 8 公尺就到信義路 × 基隆路，兩線在路口裡併成一線。
+   * 開上這 8 公尺的車都還很快、停不下來，另一線停在停止線的車整個綠燈都等不到空檔（等了 100 多秒），後面的車一路排進 11弄的路口。
+   * 停下來時車身會壓到後面路口的車（公車、卡車）不停（停不進出口）
+   */
+  _mergeAhead(car, ai) {
+    const next = ai.next;
+    const node = next.to;
+    if (!node?.signalized || this.lights.state(node, next.group) !== 'green') return false;
+    if (car.spec.length + 0.5 > next.length) return false;
+    for (const other of this.cars) {
+      const oa = other.ai;
+      if (other === car || !oa || oa.mode !== 'grid' || oa.node !== node || oa.lane === next) continue;
+      if (oa.committed || !oa.yielding || oa.full || oa.turn !== 'straight') continue;
+      if (oa.yieldTime < MERGE_WAIT || oa.yieldTime > MERGE_LIMIT || oa.stopS - (oa.s + other.halfLength) > 3) continue;
+      if (this.network.straightExit(next, oa.next) === oa.next) return true;
+    }
+    return false;
+  }
+
+  /** [車流] other 從很短的出口開過來（還沒開到自己的路口）、停不下來或很快就到、又不會停下來讓自己：直走的話會和自己（ai）併進同一條車道 */
+  _mergeRush(car, ai, other, oa) {
+    const speed = other.forwardSpeed;
+    if (speed < 1) return false;
+    const distance = oa.path.length - 0.3 - (oa.s + other.halfLength); // 到自己這個路口停止線的距離
+    if (distance < -1 || (distance / speed > MERGE_GAP && distance > (speed * speed) / (2 * COMFORT_DECEL) + 1.5)) return false;
+    return this.network.straightExit(oa.next, ai.next) === ai.next;
+  }
+
+  /** [車流] 出口車道盡頭的路口現在可以開過去：沒有紅綠燈，或是綠燈 */
+  _exitGreen(next) {
+    return !next.to?.signalized || this.lights.state(next.to, next.group) === 'green';
+  }
+
+  /** [車流] 兩台車在路口裡互相擋住時，car 要不要讓 other：支道讓幹道、轉彎讓直行，都一樣時編號大的讓 */
+  _givesWay(car, ai, other) {
+    const oa = other.ai;
+    if (ai.lane.rank !== oa.lane.rank) return ai.lane.rank < oa.lane.rank;
+    if ((ai.turn === 'straight') !== (oa.turn === 'straight')) return ai.turn !== 'straight';
+    return car.id > other.id;
   }
 
   /** 要不要在停止線等：路口裡有會撞到的車，或有該先走的車快到了 */
   _mustWait(car, ai) {
     const node = ai.node;
+    ai.courtesy = null; // [車流] 正在讓哪台車先進來（見下面的拉鍊式）
     const box = node.box;
     if (box) {
       for (let i = box.length - 1; i >= 0; i--) {
@@ -759,31 +1111,161 @@ export class TrafficSystem {
           continue;
         }
         if (oa.boxLane === ai.lane) continue; // 同一條車道：跟著前車就好
-        if (pathsConflict(ai.connPts, oa.boxPts)) return true;
+        // [車流] 和自己直走併進同一條出口車道（或已經開上那條車道）、開得動、又在自己前面的車：跟在它後面就好（探測會跟車）。
+        // 不然大路口（信義路 × 基隆路：停止線到出口 50 幾公尺）併線那一邊的車要等路口裡的車全部開完，綠燈時一直等不到
+        // 很短的出口（一連串很近的小路口）不這樣：自己的路線只到出口盡頭，看不到更前面停下來的車，跟太近會追撞
+        if (
+          node.signalized &&
+          ai.next.length > MERGE_LINK &&
+          other.forwardSpeed > MERGE_FOLLOW &&
+          (oa.lane === ai.next ||
+            (ai.turn === 'straight' && oa.turn === 'straight' && oa.next === ai.next &&
+              oa.turnEndS - (oa.s + other.halfLength) + other.spec.length + MIN_GAP < ai.turnEndS - (ai.s + car.halfLength)))
+        ) {
+          continue;
+        }
+        // [車流] 兩台車都停住、對方在等自己讓開（互相等會卡死）：自己先走，前面真的有車會停
+        if (oa.blockedBy === car && (oa.still ?? 0) > DEADLOCK_TIME && ai.yieldTime > DEADLOCK_TIME) continue;
+        // [車流] 只看對方還沒開過的那段。等很久了、對方又停在路口裡不動（等行人、前面塞住）：
+        // 只要它的車身沒擋到自己的路線就先走（不然綠燈一次又一次過去，後面整排車跟著卡住）；真的擋到時探測會停車
+        // [車流] 對方停在路口裡更久了（卡在牆角或路緣、前面塞死）：只看它的車身有沒有擋到自己的路線，沒擋到就先走。
+        // 不這樣的話，玩家在旁邊時（塞住的車不會被移走）整個路口會一直卡死（基隆路二段 × 光復南路）。它之後開動時探測會看到這台車
+        // [車流] 一直慢慢往前挪的車（still 一直歸零）：開進路口太久也算停在路口裡（11弄左轉的車在路口裡停停走走 2 分鐘，信義路的車一直等它）
+        // [車流] 「停在路口裡多久」只算開進路口之後的時間：在停止線等了很久、剛起步開進路口的車還沒開動（still 還很大）時不算。
+        // 不然兩邊都等很久的車會同時開進路口，在路口中間面對面互相擋住（松智路 × 松智路31巷）
+        const parked = Math.min(oa.still ?? 0, oa.boxTime ?? 0);
+        if (ai.yieldTime > BOX_PATIENCE && (parked > BOX_STALL || (oa.boxTime ?? 0) > BOX_LINGER)) {
+          if (bodyOnPath(other, ai.connPts, car.halfWidth + BOX_BODY_MARGIN)) return true;
+          continue;
+        }
+        const reach = ai.yieldTime > BOX_PATIENCE && Math.abs(other.forwardSpeed) < 1 && parked > BOX_SETTLE ? BOX_REACH : Infinity;
+        if (conflictAhead(ai.connPts, other, clearance(car, other, oa.boxLane), reach)) return true;
       }
     }
-    if (ai.yieldTime > YIELD_PATIENCE) return false; // 大家互相讓：等太久就先走（路口裡有車時上面已經擋住了）
+    // 大家互相讓：等太久就先走（路口裡有車時上面已經擋住了）。
+    // [車流] 但快開到路口、速度又快的車還是要讓，不然會被撞
+    const impatient = ai.yieldTime > YIELD_PATIENCE;
     const tx = ai.lane.tx1;
     const tz = ai.lane.tz1;
     const px = car.position.x;
     const pz = car.position.z;
+    const rush = this.osm && node.signalized && ai.turn === 'straight' && this.network.straightExit !== undefined; // [車流] 見 _mergeRush
+    // [車流] 正在讓自己先進去的車（見下面的拉鍊式）停在哪條車道、離停止線多遠：排在它後面的車也開不過來，不用讓
+    const held = ai.heldBy?.ai;
+    const heldLane = held && held.courtesy === car && held.yielding && held.node === node ? held.lane : null;
+    const heldS = heldLane ? held.s : 0;
     for (const other of this.cars) {
       const oa = other.ai;
-      if (other === car || !oa || oa.mode !== 'grid' || oa.node !== node || oa.committed || oa.stopping) continue;
+      if (other === car || !oa || oa.mode !== 'grid') continue;
+      if (oa.node !== node) {
+        // [車流] 從很短的出口開過來、等一下會和自己併進同一條車道的車：停不下來（或很快就到）又不會停下來讓自己的，要讓它先過。
+        // 不然自己剛起步，它就從旁邊衝過來擠進同一條車道（短出口上的車看不到這裡在等的車）
+        if (rush && !oa.mergeStop && oa.next?.to === node && oa.next !== ai.lane && oa.next.length <= MERGE_LINK) {
+          const dx = other.position.x - px;
+          const dz = other.position.z - pz;
+          if (dx * dx + dz * dz < 70 * 70 && this._mergeRush(car, ai, other, oa)) return true;
+        }
+        // [車流] 黃燈、全紅時趁機左轉（ai.clearing）：從很短的出口開過來的快車（在前一個路口黃燈時衝過來的）等一下就會開進這個路口，
+        // 它還沒算進這個路口，上面看不到。要等它過去（信義路 × 基隆路：公車黃燈左轉，被從 11弄路口衝過來的機車撞上）。
+        // 在前一個路口停下來的車、開上短出口時還煞得住的車不用等（不然對向一直有車時，左轉的車連黃燈也轉不過去）
+        if (
+          ai.clearing && !oa.stopping && oa.next?.to === node && oa.next.length <= MERGE_LINK && other.forwardSpeed > IMMINENT_SPEED &&
+          other.forwardSpeed * other.forwardSpeed > 2 * RUSH_DECEL * oa.next.length
+        ) {
+          const dx = other.position.x - px;
+          const dz = other.position.z - pz;
+          if (dx * dx + dz * dz < 70 * 70) return true;
+        }
+        continue;
+      }
+      if (oa.committed || oa.stopping) continue;
       if (oa.lane === ai.lane) continue;
+      if (oa.courtesy === car && oa.yielding) continue; // [車流] 對方正在讓自己先進去
+      if (oa.lane === heldLane && oa.s < heldS) continue; // 排在讓自己的車後面
       const dx = other.position.x - px;
       const dz = other.position.z - pz;
       if (dx * dx + dz * dz > 70 * 70) continue;
       const distance = oa.stopS - (oa.s + other.halfLength);
-      if (distance > 45 || distance / Math.max(other.forwardSpeed, 2) > YIELD_HORIZON) continue;
+      // [車流] 開得很快的車（幹道上 50 公里）離停止線超過 45 公尺也要看：4 秒內會開到就算
+      if (distance > Math.max(45, other.forwardSpeed * YIELD_HORIZON) || distance / Math.max(other.forwardSpeed, 2) > YIELD_HORIZON) continue;
+      if (impatient) {
+        // [車流] 從小路匯入幹道：幹道上開過來的車等再久也要讓（路口很長時，匯入的車還沒開完、幹道的車就追上來了）
+        const major = !node.signalized && oa.lane.rank > ai.lane.rank;
+        // [車流] 對方也停在停止線等（想開、被路口裡的車擋住；不是出口塞住）：還是要讓。
+        // 有紅綠燈時一定讓（綠燈時對向直行車在等，左轉車不能插隊）；沒有紅綠燈時，對方等得比自己久才讓（先到先走），
+        // 自己也等了很久（對方可能是被別的東西擋住）就不管了。以前等不耐煩的車不管停著的車就開，
+        // 綠燈時一台接一台的對向左轉車插進路口，停在停止線等最久的直行車一直走不了（信義路 × 基隆路等了 20 幾秒）
+        const waiting =
+          oa.yielding &&
+          !oa.full &&
+          distance < 3 &&
+          oa.yieldTime < FIFO_LIMIT &&
+          (node.signalized || (oa.yieldTime > ai.yieldTime && ai.yieldTime < FIFO_PATIENCE));
+        if (!waiting && (other.forwardSpeed < IMMINENT_SPEED || distance / other.forwardSpeed > (major ? YIELD_HORIZON : IMMINENT_TIME))) continue;
+      }
+      // [車流] 對方已經快到停止線、來不及停了：不管路權都讓它先過
+      const cannotStop = other.forwardSpeed > IMMINENT_SPEED && distance < (other.forwardSpeed * other.forwardSpeed) / (2 * COMFORT_DECEL) + 1.5;
       // 對方有沒有路權
+      // [車流] 兩條車道直走併進同一條車道（車道變少，例如基隆路一段 (-197,-679) 4 線變 2 線）：晚到的讓先到的（拉鍊式）。
+      // 以前直走的車互相不讓，兩邊照開，在併線的地方擦撞、追撞
+      const merge = ai.turn === 'straight' && oa.turn === 'straight' && ai.next === oa.next;
       let priority;
-      if (node.signalized) priority = ai.turn === 'left' && oa.turn !== 'left'; // 綠燈左轉要讓對向直行、右轉
+      if (cannotStop) priority = true;
+      // [車流] 有紅綠燈的路口也一樣：以前綠燈時只看誰先開進路口，停在停止線的車要等另一邊整排車都開完
+      // （信義路四段往東：中間的 2 線在信義路 × 基隆路併進外側車道，一直等不到空檔，後面排到 11弄的路口裡）。
+      // 開進同一條路、同一個方向的相鄰車道（車道變少時路線會靠得很近）也算
+      else if (node.signalized && ai.turn === 'straight' && oa.turn === 'straight' && (merge || (ai.next.edge === oa.next.edge && ai.next.forward === oa.next.forward))) {
+        // [車流] 兩台都停在停止線（短出口開過來的車停下來讓它，見 _mergeAhead）：等比較久的先走，不看編號
+        const bothWaiting = distance < 3 && ai.stopS - (ai.s + car.halfLength) < 3 && Math.abs(other.forwardSpeed) < 1 && Math.abs(car.forwardSpeed) < 1;
+        if (bothWaiting && oa.yieldTime !== ai.yieldTime) priority = oa.yieldTime > ai.yieldTime && oa.yieldTime < MERGE_LIMIT;
+        else priority = arrivesFirst(other, distance, car, ai);
+      }
+      // [車流] 小路和大路同一組燈的路口（11弄接到信義路四段，見 TrafficLights._alignFeeders）：
+      // 小路轉出來要讓大路直行的車；兩台都轉彎（小路左轉出來、大路左轉進小路，路線會交叉）時先到先走
+      else if (node.feeder && (ai.turn === 'straight') !== (oa.turn === 'straight')) priority = oa.turn === 'straight';
+      else if (node.feeder && ai.turn !== 'straight') priority = arrivesFirst(other, distance, car, ai);
+      else if (node.signalized) priority = ai.turn === 'left' && oa.turn !== 'left'; // 綠燈左轉要讓對向直行、右轉
       else if (oa.lane.rank !== ai.lane.rank) priority = oa.lane.rank > ai.lane.rank; // 支道讓幹道
       else if ((ai.turn === 'straight') !== (oa.turn === 'straight')) priority = oa.turn === 'straight'; // 轉彎讓直行
-      else priority = -tz * oa.lane.tx1 + tx * oa.lane.tz1 < -0.5; // 左方車讓右方車
-      if (!priority) continue;
-      if (pathsConflict(ai.connPts, oa.connPts)) return true;
+      else if (merge) priority = arrivesFirst(other, distance, car, ai);
+      else {
+        const side = -tz * oa.lane.tx1 + tx * oa.lane.tz1;
+        if (side < -0.5) priority = true; // 左方車讓右方車
+        else if (side > 0.5 || ai.turn === 'straight' || tx * oa.lane.tx1 + tz * oa.lane.tz1 > -0.5) priority = false;
+        // [車流] 沒有紅綠燈、面對面開過來、兩台都要轉彎：左轉讓右轉；兩台都左轉（路線會交叉）時晚到的讓先到的，
+        // 一樣快到時看編號。以前兩台都照開，等一台開進路口、另一台才發現時已經停不下來（松智路 32 巷 × 33 巷每次都撞在這裡）
+        else if (ai.turn !== oa.turn) priority = ai.turn === 'left';
+        else priority = arrivesFirst(other, distance, car, ai);
+      }
+      // [車流] 沒有紅綠燈的路口、自己在排隊（停著或慢慢開）：小路轉出來、要和自己併進同一條車道的車已經在停止線等很久了，
+      // 讓它先進來（拉鍊式，一次一台）。以前排隊的車一台接一台跟上去，小路的車等不到空檔
+      // （莊敬路289巷4弄右轉進325巷：325巷往莊敬路的車一直排隊，4弄的車等了 2 分鐘被移走）
+      // [車流] 小路和大路同一組燈的路口（node.feeder，見 TrafficLights._alignFeeders）也一樣：綠燈時大路的車一台接一台開過來，
+      // 小路轉出來的車等不到空檔（光復南路473巷11弄左轉進信義路四段：等了 1 分半以上）。有紅綠燈時看這次綠燈等了多久（紅燈時 yieldTime 歸零）
+      // [車流] 沒有紅綠燈時，「等太久、大概被別的東西擋住」只算出口有空位時等的（openWait）：出口塞住時兩邊都在等同一個空位，
+      // 用總共等了多久來算的話，小路的車等超過 COURTESY_LIMIT 之後就再也沒有車讓它（莊敬路289巷4弄的車一直等到被移走）。
+      // 沒有紅綠燈時，對方標著「出口塞住」也讓：自己看到空位時，它下一刻也會看到（公車要比較大的空位：自己停下來等一下，出口就會空出來）。
+      // 對方其實開不了時，自己等了 YIELD_PATIENCE 就不耐煩、不再看它（見上面），不會一直卡住
+      // [車流] 有紅綠燈的路口：自己右轉、對向左轉的車要開進同一條車道（莊敬路 × 莊敬路325巷：對向右轉的車先把 29 公尺的出口塞滿，
+      // 左轉的車整個綠燈都輪不到，等了 2 分多鐘）。出口很短（EXIT_ROOM_LOOK 以內）時輪流（看它這次綠燈在停止線等了多久），
+      // 自己最多讓 COURTESY_HOLD 秒（出口長的話左轉車等得到空位：右轉車停下來，只會讓後面直走的車一起等）
+      const turnMerge =
+        node.signalized && !node.feeder && ai.turn === 'right' && oa.turn === 'left' && ai.next.length <= EXIT_ROOM_LOOK && ai.yieldTime < COURTESY_HOLD;
+      const waited = turnMerge ? oa.lineWait : node.signalized ? oa.yieldTime : (oa.still ?? 0);
+      const open = turnMerge ? oa.lineWait : node.signalized ? oa.yieldTime : (oa.openWait ?? 0);
+      const courtesy =
+        !priority && (!node.signalized || node.feeder || turnMerge) && ai.next === oa.next && distance < 3 &&
+        (!oa.full || !node.signalized || turnMerge) &&
+        waited > (node.signalized ? FEEDER_COURTESY : COURTESY_TIME) && open < COURTESY_LIMIT &&
+        car.forwardSpeed < 3 && oa.lane.rank <= ai.lane.rank;
+      if (!priority && !courtesy) continue;
+      if (pathsConflict(ai.connPts, oa.connPts, 0, clearance(car, other, oa.lane))) {
+        if (courtesy) {
+          ai.courtesy = other;
+          oa.heldBy = car;
+        }
+        return true;
+      }
     }
     return false;
   }
@@ -846,7 +1328,7 @@ export class TrafficSystem {
     ai.unsticks = 0;
     if (this.network.buildPath) {
       // 真實道路：道路網自己排路徑（車道 → 路口曲線 → 下一條車道）
-      const plan = this.network.buildPath(ai.path, lane, entryX, entryZ, choice, ai.big ? 7 : 0);
+      const plan = this.network.buildPath(ai.path, lane, entryX, entryZ, choice, Math.max(ai.big ? 7 : 0, ai.turnRadius ?? 0));
       ai.turnStartS = plan.turnStartS;
       ai.turnEndS = plan.turnEndS;
       ai.stopS = plan.stopS;
@@ -911,6 +1393,7 @@ export class TrafficSystem {
     const focus = ctx.focus;
     const view = this.view;
     view.read(ctx.camera);
+    if (this.osm) this.network.recheckParked?.(this.vehicles.cars); // [車流] 路邊停的車開走了：那條車道重新開放
     for (const car of this.cars) {
       if (car === ctx.playerCar) {
         car.lost = false; // 玩家開過的車就是玩家的，不會再有 NPC 來開
@@ -936,6 +1419,9 @@ export class TrafficSystem {
       else if (!car.ai && distance > 90) move = !view.visible(p.x, p.y + 1, p.z); // 沒人開的車
       else if (car.ai && car.ai.stuck > STUCK_FORCE && distance > STUCK_FORCE_DISTANCE) move = true; // 互相擋住、一直動不了
       else if (car.ai && car.ai.stuck > 30 && distance > 40) move = !view.visible(p.x, p.y + 1, p.z);
+      // [車流] 一直停著不動（互相讓、排在塞死的路口後面）：玩家看不到就移走；停太久看得到也移走
+      else if (car.ai && car.ai.still > STILL_FORCE && distance > STUCK_FORCE_DISTANCE) move = true;
+      else if (car.ai && car.ai.still > STILL_HIDDEN && distance > 40) move = !view.visible(p.x, p.y + 1, p.z);
       if (move) this._spawn(car, focus, cfg.spawnMin, cfg.spawnMax, true);
     }
   }
@@ -1071,10 +1557,18 @@ export class TrafficSystem {
     ai.lateralBase = ai.lateral;
     ai.avoidRight = kind === 'bus';
     ai.big = kind === 'bus' || kind === 'truck'; // 大車不進窄巷
+    ai.turnRadius = turnRadius(car.spec, this.vehicleConfig); // [車流] 路口轉彎的路線至少這麼寬（轉得過去）
     ai.unstick = 0;
     ai.unsticks = 0;
     ai.jammed = 0;
+    ai.still = 0;
     ai.boxNode = null;
+    ai.boxTime = 0;
+    ai.mergeStop = false;
+    ai.lineWait = 0;
+    ai.openWait = 0;
+    ai.heldBy = null;
+    ai.clearing = false;
     ai.yielding = false;
     ai.yieldTime = 0;
     ai.blockedBy = null;

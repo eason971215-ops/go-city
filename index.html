@@ -80,6 +80,7 @@
           <span><kbd>M</kbd> 地圖</span>
           <span id="hint-autopilot-drive" hidden><kbd>P</kbd> 自動駕駛</span><!-- [自動駕駛] 信義區才顯示 -->
           <span id="hint-job-drive" hidden><kbd>J</kbd> 打工</span><!-- [打工] -->
+          <span><kbd>U</kbd> 綁架／放人</span><!-- [警察] -->
           <span><kbd>K</kbd> 手機</span><!-- [手機] -->
           <span><kbd>Esc</kbd> 暫停</span>
         </div>
@@ -129,6 +130,8 @@
             <li><span><b>左下角</b>手指拖曳：走路、開車（推到最邊邊會跑步）</span></li>
             <li><span><b>畫面其他地方</b>滑動：轉動視角</span></li>
             <li><span><b>右下角</b>按鈕：跳、上車／下車、進門、手煞車、喇叭、發動引擎</span></li>
+            <li id="touch-autopilot" hidden><span><b>自動駕駛</b>（信義區）：在地圖點標誌後按「自動駕駛到這裡」；導航中也可以按右下角的「自動」，再按「停止」或推搖桿就換回自己開</span></li><!-- [自動駕駛] -->
+            <li><span><b>警察</b>（信義區）：犯罪會被通緝（右上角的星星）；開車停在路人旁邊會出現「綁架」按鈕；警察局的簡訊在手機的「簡訊」</span></li><!-- [警察] -->
             <li><span><b>畫面下方的提示</b>（例如「E 回家」）可以直接點</span></li>
             <li><span><b>右上角</b>按鈕：地圖（可以導航）、視角、快轉時間、天氣、聲音、同步（台北現在的時間和天氣）、打工（信義區）、手機、暫停</span></li>
           </ul>
@@ -137,7 +140,7 @@
             <li id="controls-look"><span class="keys"><kbd>滑鼠</kbd></span>轉動視角</li>
             <li><span class="keys"><kbd>Shift</kbd></span>奔跑</li>
             <li><span class="keys"><kbd>Space</kbd></span>跳躍／手煞車甩尾</li>
-            <li><span class="keys"><kbd>F</kbd></span>靠近車子上車／下車</li>
+            <li><span class="keys"><kbd>F</kbd></span>靠近車子上車（選駕駛座、副駕駛座、後座；機車是自己騎或坐後座；坐 NPC 的車時司機照常開）／下車</li><!-- [座位] -->
             <li id="controls-door" hidden><span class="keys"><kbd>E</kbd></span>在門口走進建築，在室內的櫃台買東西、存提款、看醫生、繳罰單…；回到小地圖上的「家」可以睡覺存檔、換衣服、叫車（往門外走就出去）</li>
             <li><span class="keys"><kbd>V</kbd></span>切換第一／第三人稱</li>
             <li><span class="keys"><kbd>T</kbd></span>按住快轉時間（看夕陽與夜景）</li>
@@ -148,9 +151,10 @@
             <li id="controls-autopilot" hidden><span class="keys"><kbd>P</kbd></span>自動駕駛：在地圖選好目的地後按「自動駕駛到這裡」（或導航中按 P），車子照路上 NPC 的開法自己開過去；踩油門、煞車或轉方向就換回自己開</li><!-- [自動駕駛] 信義區才顯示 -->
             <li><span class="keys"><kbd>N</kbd></span>聲音開／關</li>
             <li id="controls-job" hidden><span class="keys"><kbd>J</kbd></span>打工選單：計程車司機、外送員、快遞員、公車司機，做完就拿現金（開車時要先停下來才能看）</li><!-- [打工] 信義區才顯示 -->
-            <li><span class="keys"><kbd>E</kbd></span>在捷運出入口進站搭捷運、在公車站牌搭公車（只有信義區）；坐公車時按 F 按下車鈴；松山機場航廈裡可以買票坐觀光飛行</li><!-- [交通] -->
+            <li><span class="keys"><kbd>E</kbd></span>在捷運出入口進站搭捷運、在公車站牌搭公車（只有信義區，公車進站時拿手機刷卡，從現金扣、不夠扣存款；有公車開過來時按 E 可以揮手攔車）；坐公車時按 F 按下車鈴；松山機場航廈裡可以買票坐觀光飛行</li><!-- [交通] -->
             <li><span class="keys"><kbd>F</kbd></span>停機坪上的飛機旁邊按 F 開飛機：W/S 油門、A/D 傾斜轉彎、滑鼠上下 機頭、空白鍵 煞車；停好再按 F 下飛機</li><!-- [飛機] -->
             <li><span class="keys"><kbd>K</kbd></span>拿出手機（GO Phone）：打工、短影片、地圖導航、電話、兌換碼、設定（開車時要先停下來）</li><!-- [手機] -->
+            <li><span class="keys"><kbd>U</kbd></span>警察（信義區）：犯罪會被通緝（右上角的星星），警車會追你。罰單 3 分鐘內沒繳（手機「簡訊」可以直接繳）、撞警車 1 星；搶商店、搶銀行（櫃台選「搶劫」）、偷警車 2 星；開車停在路人旁邊按 U 綁架、偷開松山機場的飛機 3 星。警察局會傳簡訊到手機</li><!-- [警察] -->
             <li><span class="keys"><kbd>$</kbd><kbd>★</kbd></span>走進或開進光柱接任務（送貨、街頭競速），小地圖會帶路</li><!-- [打工] 信義區也有了（沿著真實道路） -->
             <li><span class="keys"><kbd>Esc</kbd></span>暫停並放開滑鼠</li>
           </ul>

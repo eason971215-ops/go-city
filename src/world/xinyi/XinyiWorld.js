@@ -3,6 +3,7 @@ import { DetailCuller } from '../DetailCuller.js'; // [大地圖]
 import { Terrain } from '../Terrain.js';
 import { loadMapData } from './MapData.js';
 import { RoadGraph } from './RoadGraph.js';
+import { RoadArea } from './RoadWidening.js';
 import { FootprintIndex } from './FootprintIndex.js';
 import { buildOsmRoads } from './OsmRoads.js';
 import { buildOsmBuildings } from './OsmBuildings.js';
@@ -58,7 +59,7 @@ export async function buildXinyiWorld(world, report) {
   const heightAt = (x, z) => world.terrain.sampleHeight(x, z);
 
   await report(0.26, '整理道路網與路口…');
-  const graph = new RoadGraph(map);
+  const graph = new RoadGraph(map, { widen: true }); // [路寬] 太窄的路依兩旁空間加寬
   world.graph = graph;
   // 建築不能蓋到馬路上：和車道重疊的牆往後推，被道路穿過的低矮建築拿掉
   const clearance = clearBuildingsFromRoads(map.buildings, graph);
@@ -81,6 +82,7 @@ export async function buildXinyiWorld(world, report) {
   const streetscape = new Streetscape({ textures: world.textures, surface: roads.surface, collision: world.collision, seed: seed + 17 });
   const buildings = buildOsmBuildings(map, { textures: world.textures, heightAt, collision: world.collision, seed: seed + 13, exclude: tower?.exclude, streetscape, footprints });
   world.windowMaterials = buildings.userData.windowMaterials;
+  world.windowMaterials.push(...roads.nightMaterials); // [夜間道路] 標線晚上有反光的感覺（跟窗戶一樣由日夜系統調亮）
   world.buildingDetails = buildings.userData.details ?? null; // [建築細節] 玩家附近的公寓：立體的鐵窗、陽台、冷氣
   world.root.add(buildings);
   streetscape.busStops(graph, map.points.busStops, heightAt);
@@ -97,8 +99,27 @@ export async function buildXinyiWorld(world, report) {
   await report(0.7, '種植行道樹與象山的樹林…');
   const groundAt = (x, z) => heightAt(x, z) + Math.max(0, roads.surface.topOffset(x, z));
   const trees = [];
+  const roadArea = new RoadArea(graph.edges); // [路寬]
+  let treesMoved = 0;
+  let treesDropped = 0;
   for (const t of roads.streetTrees) {
     if (t.mapped && footprints.blocked(t.x, t.z, 0.3)) continue;
+    // [路寬] OpenStreetMap 標的樹有的剛好站在車道邊上（地圖的路寬和真實的不完全一樣）：
+    // 推到路邊外 0.6 公尺，推不出去就不種，不然車子（尤其是比較寬的車）會一直擦到樹幹
+    if (t.mapped) {
+      const x = t.x;
+      const z = t.z;
+      if (!roadArea.pushOut(t, 0.6) || footprints.blocked(t.x, t.z, 0.3)) {
+        treesDropped++;
+        continue;
+      }
+      if (t.x !== x || t.z !== z) treesMoved++;
+    } else if (roadArea.depth(t.x, t.z).depth > -0.6) {
+      // [路寬] 自己種的樹（分隔島、人行道）也一樣：分隔島寬度沿路會變（例如信義路五段公車道旁、仁愛路四段分隔島裡的迴轉道），
+      // 照一個固定寬度種下去的樹有的會落在車道上，這種就不種
+      treesDropped++;
+      continue;
+    }
     trees.push({
       x: t.x,
       y: groundAt(t.x, t.z),
@@ -159,6 +180,8 @@ export async function buildXinyiWorld(world, report) {
     buildings: map.buildings.length,
     walls: buildings.userData.wallCount,
     trees: trees.length,
+    treesOffRoad: { moved: treesMoved, dropped: treesDropped }, // [路寬] 站在路面上的地圖行道樹：推到路邊外／拿掉
+    widening: graph.widening, // [路寬]
     forest: forest.length,
     lamps: roads.lamps.length,
     doors: doorSet.stats.doors,

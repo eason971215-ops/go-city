@@ -27,6 +27,7 @@ const APPS = [
   { id: 'videos', name: 'GO 短片', glyph: '▶', bg: 'linear-gradient(150deg, #ff4f8b, #7b3fe4)' },
   { id: 'map', name: '地圖', glyph: '🧭', bg: 'linear-gradient(150deg, #3fd18b, #1b8ee6)' },
   { id: 'phone', name: '電話', glyph: '📞', bg: 'linear-gradient(150deg, #5ee07a, #1fa64a)' },
+  { id: 'sms', name: '簡訊', glyph: '💬', bg: 'linear-gradient(150deg, #6fd3ff, #2f6bff)' }, // [警察] 警察局的罰單、通緝簡訊
   { id: 'redeem', name: '兌換碼', glyph: '🎁', bg: 'linear-gradient(150deg, #ffd84d, #f08a1c)' },
   { id: 'settings', name: '設定', glyph: '⚙', bg: 'linear-gradient(150deg, #9aa6b8, #59647a)' },
 ];
@@ -182,6 +183,7 @@ export class Phone {
     this.views.videos = this._buildVideos();
     this.views.map = this._buildMap();
     this.views.phone = this._buildCalls();
+    if (this.game.messages) this.views.sms = this.game.messages.buildView(this); // [警察]
     for (const [id, el] of Object.entries(this.views)) {
       el.dataset.view = id;
       el.hidden = true;
@@ -245,6 +247,7 @@ export class Phone {
       this._fillMapBar();
     }
     if (view === 'phone') this._showCallTab('contacts');
+    if (view === 'sms') this.game.messages?.fill(); // [警察]
     this._updateStatus();
   }
 
@@ -293,6 +296,7 @@ export class Phone {
     const touch = document.getElementById('app')?.classList.contains('is-touch');
     el.querySelector('.gophone-hint').textContent = touch ? 'GO Phone ・ 點下面的橫條或手機外面收起來' : 'GO Phone ・ K 或 Esc 收起手機';
     el.querySelector('.gophone-widget-cash').textContent = `現金 $${Math.round(game.life.cash).toLocaleString('en-US')}`;
+    game.messages?.badge(el); // [警察] 簡訊的未讀數字
   }
 
   _launch(id) {
@@ -1199,7 +1203,7 @@ export class Phone {
     const game = this.game;
     const open = this.isOpen;
     // 玩家角色拿手機的動作（第三人稱看得到）
-    if (game.character) game.character.holdingPhone = open && game.mode === 'onFoot';
+    if (game.character) game.character.holdingPhone = (open || Boolean(game.transit?.busRide?.tapping)) && game.mode === 'onFoot'; // [公車刷卡] 上公車感應時也舉起手機
     if (!open) return;
     if (!game.playing) {
       this.close({ resume: false }); // 被暫停了（例如切到暫停畫面）：手機收起來

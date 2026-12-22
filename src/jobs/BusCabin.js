@@ -153,7 +153,7 @@ export class BusCabin {
     this.glass.visible = !cockpitView;
     const driving = game.mode === 'driving' && game.vehicle === bus;
     const npc = this.driverColors; // [交通] 搭公車：司機是 NPC，玩家坐在後面
-    const show = (driving || Boolean(npc)) && !cockpitView;
+    const show = (driving || Boolean(npc)) && (!cockpitView || (Boolean(npc) && game.passenger)); // [座位] 坐在後面用第一人稱：看得到前面的 NPC 司機
     if (show && !this.driver.visible) this.driver.setColors(npc ?? lookColors(game.life.data)); // 司機穿玩家現在的衣服
     this.driver.visible = show;
     // 方向盤跟著前輪轉

@@ -19,13 +19,17 @@ const LAMP_LIGHTS = 6; // 玩家附近幾盞路燈有真的光源（會照亮人
 const LAMP_INTENSITY = 60;
 const LAMP_RANGE = 24;
 const LAMP_HEAD_Y = 6.1; // 燈泡離人行道的高度
+const WALL_HEAD_Y = 4.2; // [夜間道路] 巷子牆上的路燈有多高
 const ONE = new Vector3(1, 1, 1);
 const ZERO = new Matrix4().makeScale(0, 0, 0);
-const POOL_RADIUS = 7.5; // 路燈照亮的半徑
+const POOL_RADIUS = 9; // 路燈照亮的半徑 // [夜間道路] 7.5 → 9
 const HEAD_OFFSET = 1.5; // 燈頭在燈桿前方多遠（往馬路那邊）
 const BEAM_LENGTH = 16; // 車頭燈照在路上的長度
 const BEAM_WIDTH = 6;
 const BEAM_NEAR = 2.1; // 光的起點在車身中心前方多遠（以一般轎車為準）
+const PLAYER_BEAM = 1.7; // [夜間道路] 玩家的車頭燈照在路上的光長幾倍（看得到更前面的路）
+const HEADLIGHT_INTENSITY = 75; // [夜間道路] 玩家頭燈（真的聚光燈）亮度：40 → 75
+const HEADLIGHT_RANGE = 95; // 照多遠：70 → 95
 
 /** 白色中心、往外漸暗的圖（疊加混色時，黑色等於沒有光） */
 function glowTexture(draw) {
@@ -55,7 +59,7 @@ function createPoolGeometry(curbHeight) {
     }
     indices.push(base, base + 2, base + 1, base, base + 3, base + 2);
   };
-  quad(-6.5, 6.5, -3.4, 0.6, 0.006); // 人行道
+  quad(-8, 8, -3.4, 0.6, 0.006); // 人行道 // [夜間道路] ±6.5 → ±8（光圈變大）
   quad(-POOL_RADIUS, POOL_RADIUS, 0.6, HEAD_OFFSET + POOL_RADIUS, -curbHeight + 0.016); // 馬路（比標線 0.01 高一點，標線也會被照亮）
   const geometry = new BufferGeometry();
   geometry.setAttribute('position', new Float32BufferAttribute(positions, 3));
@@ -136,8 +140,8 @@ export class NightLights {
     const poolTexture = glowTexture((ctx) => {
       const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
       g.addColorStop(0, 'rgba(255,255,255,1)');
-      g.addColorStop(0.35, 'rgba(150,150,150,1)');
-      g.addColorStop(0.75, 'rgba(40,40,40,1)');
+      g.addColorStop(0.4, 'rgba(175,175,175,1)'); // [夜間道路] 光圈中間亮的範圍大一點
+      g.addColorStop(0.78, 'rgba(55,55,55,1)');
       g.addColorStop(1, 'rgba(0,0,0,1)');
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, 128, 128);
@@ -176,7 +180,7 @@ export class NightLights {
     scene.add(this.beams);
 
     // 3. 玩家車子的頭燈：一盞真的聚光燈（白天亮度為 0，數量不變才不用重新編譯著色器）
-    this.headlight = new SpotLight('#fff1d6', 0, 70, 0.55, 0.6, 1);
+    this.headlight = new SpotLight('#fff1d6', 0, HEADLIGHT_RANGE, 0.6, 0.55, 1);
     this.headlight.name = 'PlayerHeadlight';
     this.headlight.castShadow = false;
     scene.add(this.headlight, this.headlight.target);
@@ -185,7 +189,7 @@ export class NightLights {
     this._lampHeads = new Float32Array(streetLights.length * 3);
     streetLights.forEach((light, i) => {
       this._lampHeads[i * 3] = light.x + Math.sin(light.rotation) * HEAD_OFFSET;
-      this._lampHeads[i * 3 + 1] = light.y + LAMP_HEAD_Y;
+      this._lampHeads[i * 3 + 1] = light.y + (light.wall ? WALL_HEAD_Y : LAMP_HEAD_Y);
       this._lampHeads[i * 3 + 2] = light.z + Math.cos(light.rotation) * HEAD_OFFSET;
     });
     this.lampLights = [];
@@ -214,8 +218,8 @@ export class NightLights {
     this.pools.visible = on;
     this.deckPools.visible = on && this.deckPools.count > 0;
     this.beams.visible = on;
-    this.poolMaterial.opacity = lights * (0.55 + wetness * 0.3);
-    this.beamMaterial.opacity = lights * (0.6 + wetness * 0.3);
+    this.poolMaterial.opacity = lights * (0.72 + wetness * 0.3); // [夜間道路] 0.55 → 0.72
+    this.beamMaterial.opacity = lights * (0.75 + wetness * 0.3); // [夜間道路] 0.6 → 0.75
     this._updateLampLights(on ? lights : 0, focus);
 
     if (on) {
@@ -225,8 +229,9 @@ export class NightLights {
         if (car.headLight > 0) {
           // 光從車頭前緣開始：機車的光比較窄、比較短，公車的比較寬
           const kind = car.spec.kind;
-          const sx = kind === 'scooter' ? 0.5 : kind === 'bus' ? 1.2 : 1;
-          const sz = kind === 'scooter' ? 0.7 : 1;
+          const mine = car === playerCar; // [夜間道路] 玩家的車：光照得比較遠
+          const sx = kind === 'scooter' ? 0.5 : kind === 'bus' ? 1.2 : mine ? 1.15 : 1;
+          const sz = (kind === 'scooter' ? 0.7 : 1) * (mine ? PLAYER_BEAM : 1);
           const ahead = car.halfLength - 0.2 - BEAM_NEAR * sz;
           this._rotation.setFromAxisAngle(UP, car.yaw);
           this._position.set(car.position.x + car.fx * ahead, car.position.y, car.position.z + car.fz * ahead);
@@ -242,11 +247,11 @@ export class NightLights {
       const p = playerCar.position;
       // headLight 大於 1 是遠光燈（玩家的超跑）：更亮、照得更遠
       const boost = Math.max(1, playerCar.headLight);
-      spot.intensity = lights * 40 * boost;
-      spot.distance = 70 * boost;
+      spot.intensity = lights * HEADLIGHT_INTENSITY * boost;
+      spot.distance = HEADLIGHT_RANGE * boost;
       const front = playerCar.halfLength - 0.25;
       spot.position.set(p.x + playerCar.fx * front, p.y + (playerCar.spec.kind === 'scooter' ? 1 : 0.8), p.z + playerCar.fz * front);
-      spot.target.position.set(p.x + playerCar.fx * 26 * boost, p.y - 1.2, p.z + playerCar.fz * 26 * boost);
+      spot.target.position.set(p.x + playerCar.fx * 30 * boost, p.y - 1.2, p.z + playerCar.fz * 30 * boost);
     } else spot.intensity = 0;
   }
 

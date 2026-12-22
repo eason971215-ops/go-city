@@ -31,7 +31,8 @@ const ENV_REFRESH_INTERVAL = 1.2; // 環境反射最快多久重做一次（秒�
  * sun 主光源顏色與強度（晚上是月光）、sky/ground 環境光、fog 霧、exposure 曝光、env 環境反射、
  * lights 城市燈光（0 關～1 全開：窗戶、路燈、車燈）
  */
-const NIGHT = { sun: '#a3b4ff', sunIntensity: 0.5, sky: '#42537e', ground: '#2b2620', hemi: 0.85, fog: '#111a2b', fogDensity: 0.0009, exposure: 0.74, env: 0.07, lights: 1 };
+// [夜間道路] 晚上的環境光、曝光比以前高一點（路面和人行道的邊界看得出來，但還是晚上）
+const NIGHT = { sun: '#a3b4ff', sunIntensity: 0.6, sky: '#4a5d8c', ground: '#2f2a24', hemi: 1.05, fog: '#111a2b', fogDensity: 0.0009, exposure: 0.8, env: 0.08, lights: 1 };
 const KEYFRAMES = [
   { hour: 0, ...NIGHT },
   { hour: 4.9, ...NIGHT },
@@ -40,7 +41,7 @@ const KEYFRAMES = [
   { hour: 12, sun: '#fff3df', sunIntensity: 4.6, sky: '#d6e6ff', ground: '#6b5d4c', hemi: 0.3, fog: '#b4c8dc', fogDensity: 0.00055, exposure: 0.6, env: 0.38, lights: 0 },
   { hour: 16.6, sun: '#ffe7c6', sunIntensity: 4.2, sky: '#cfdcf3', ground: '#6a5a48', hemi: 0.3, fog: '#bac7d5', fogDensity: 0.00058, exposure: 0.6, env: 0.36, lights: 0 },
   { hour: 17.9, sun: '#ff9d5e', sunIntensity: 2.2, sky: '#9ba7c5', ground: '#5a4637', hemi: 0.33, fog: '#d59c7e', fogDensity: 0.0007, exposure: 0.64, env: 0.24, lights: 0.2 },
-  { hour: 18.9, sun: '#a3b4ff', sunIntensity: 0.45, sky: '#4a5a82', ground: '#2b2620', hemi: 0.75, fog: '#28314a', fogDensity: 0.00085, exposure: 0.72, env: 0.09, lights: 0.92 },
+  { hour: 18.9, sun: '#a3b4ff', sunIntensity: 0.5, sky: '#4c5c86', ground: '#2d2822', hemi: 0.9, fog: '#28314a', fogDensity: 0.00085, exposure: 0.77, env: 0.09, lights: 0.92 }, // [夜間道路] 稍微亮一點
   { hour: 24, ...NIGHT },
 ].map((key) => ({ ...key, sun: new Color(key.sun), sky: new Color(key.sky), ground: new Color(key.ground), fog: new Color(key.fog) }));
 

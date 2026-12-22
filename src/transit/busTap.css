@@ -1,0 +1,216 @@
+/* [公車刷卡] 上公車時用手機感應（見 BusTap.js）：GO Phone 的外型，從畫面下方滑上來 */
+
+.bustap {
+  position: absolute;
+  left: 50%;
+  bottom: 7vh; /* 在下面一排按鍵說明的上面 */
+  z-index: 9;
+  display: flex;
+  align-items: flex-end;
+  gap: 1.6vh;
+  transform: translateX(-50%);
+  font-size: clamp(9px, 1.55vh, 15px);
+  pointer-events: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.bustap[hidden] {
+  display: none;
+}
+
+/* 公車上的讀卡機 */
+.bustap-reader {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.3em;
+  padding: 0.9em 1em;
+  margin-bottom: 4em;
+  border-radius: 0.8em;
+  background: linear-gradient(160deg, #2c3a4a, #18212c);
+  box-shadow: 0 0.4em 1.2em rgba(0, 0, 0, 0.45), inset 0 0 0 0.12em #3f5266;
+  color: #d6e4f2;
+  animation: bustap-in 0.25s ease-out;
+}
+
+.bustap-reader b {
+  font-size: 1.05em;
+}
+
+.bustap-reader small {
+  opacity: 0.7;
+}
+
+.bustap-reader-light {
+  width: 2.6em;
+  height: 0.5em;
+  border-radius: 0.3em;
+  background: #f2b233;
+  box-shadow: 0 0 0.8em #f2b233;
+}
+
+.bustap.is-ok .bustap-reader-light {
+  background: #3ad06a;
+  box-shadow: 0 0 1.2em #3ad06a;
+}
+
+.bustap.is-fail .bustap-reader-light {
+  background: #ef4b4b;
+  box-shadow: 0 0 1.2em #ef4b4b;
+}
+
+/* 手機：和 GO Phone 一樣的金屬邊、圓角 */
+.bustap-phone {
+  width: 13em;
+  height: 24em;
+  padding: 0.35em;
+  border-radius: 2.4em;
+  background: linear-gradient(145deg, #5b5f66, #2a2c31 40%, #45484e 70%, #1d1f23);
+  box-shadow: 0 0 0 0.1em #0b0c0e, 0 1.4em 3em rgba(0, 0, 0, 0.55);
+  animation: bustap-in 0.25s ease-out;
+}
+
+.bustap.is-reading .bustap-phone {
+  animation: bustap-in 0.25s ease-out, bustap-tap 0.9s ease-in-out 0.25s infinite;
+}
+
+@keyframes bustap-in {
+  from {
+    transform: translateY(40%);
+    opacity: 0;
+  }
+}
+
+/* 往讀卡機那邊靠過去 */
+@keyframes bustap-tap {
+  50% {
+    transform: translate(-0.8em, -0.4em) rotate(-4deg);
+  }
+}
+
+.bustap-screen {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  height: 100%;
+  padding: 2.6em 1em 1em;
+  box-sizing: border-box;
+  border-radius: 2.1em;
+  background: linear-gradient(170deg, #12305a, #0b1730 60%, #081022);
+  color: #fff;
+  text-align: center;
+  overflow: hidden;
+}
+
+.bustap.is-ok .bustap-screen {
+  background: linear-gradient(170deg, #11603a, #0a3420 60%, #07180f);
+}
+
+.bustap.is-fail .bustap-screen {
+  background: linear-gradient(170deg, #6a1a1a, #3a0d0d 60%, #1a0606);
+}
+
+.bustap-island {
+  position: absolute;
+  top: 0.7em;
+  left: 50%;
+  width: 4.2em;
+  height: 1.15em;
+  border-radius: 0.6em;
+  background: #000;
+  transform: translateX(-50%);
+}
+
+.bustap-app {
+  font-size: 0.95em;
+  opacity: 0.8;
+  letter-spacing: 0.05em;
+}
+
+/* 感應的波紋（成功變成打勾、失敗變成叉叉） */
+.bustap-icon {
+  position: relative;
+  width: 6em;
+  height: 6em;
+  margin: 2.2em 0 1.6em;
+}
+
+.bustap-icon i {
+  position: absolute;
+  inset: 0;
+  border: 0.3em solid rgba(140, 200, 255, 0.85);
+  border-radius: 50%;
+  opacity: 0;
+}
+
+.bustap.is-reading .bustap-icon i {
+  animation: bustap-wave 1.2s ease-out infinite;
+}
+
+.bustap.is-reading .bustap-icon i:nth-child(2) {
+  animation-delay: 0.4s;
+}
+
+.bustap.is-reading .bustap-icon i:nth-child(3) {
+  animation-delay: 0.8s;
+}
+
+@keyframes bustap-wave {
+  from {
+    transform: scale(0.25);
+    opacity: 1;
+  }
+  to {
+    transform: scale(1);
+    opacity: 0;
+  }
+}
+
+.bustap.is-ok .bustap-icon i:first-child,
+.bustap.is-fail .bustap-icon i:first-child {
+  opacity: 1;
+  border-color: currentColor;
+}
+
+.bustap.is-ok .bustap-icon {
+  color: #6ff0a0;
+}
+
+.bustap.is-fail .bustap-icon {
+  color: #ff8a8a;
+}
+
+.bustap.is-ok .bustap-icon::after,
+.bustap.is-fail .bustap-icon::after {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 3.4em;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.bustap.is-ok .bustap-icon::after {
+  content: '✓';
+}
+
+.bustap.is-fail .bustap-icon::after {
+  content: '✕';
+}
+
+.bustap-title {
+  font-size: 1.15em;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.bustap-detail {
+  margin-top: 0.8em;
+  font-size: 0.85em;
+  line-height: 1.5;
+  opacity: 0.85;
+}

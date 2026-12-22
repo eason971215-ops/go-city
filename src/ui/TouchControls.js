@@ -7,7 +7,7 @@ import './touch.css';
  * - 左下角的搖桿：走路、開車（往上推是前進／油門，往下是後退／煞車，推到最邊邊會跑步）。
  *   手指放在左下角任何地方，搖桿就會移到手指下面（不用剛好按在圓圈上）。
  * - 在畫面其他地方滑動：轉動視角（和滑鼠一樣）。
- * - 右下角的按鈕：走路時「跳」，旁邊有車、店家、櫃台時出現「上車」「互動」；開車時「手煞車」「喇叭」「下車」「引擎」（V12 超跑）。
+ * - 右下角的按鈕：走路時「跳」，旁邊有車、店家、櫃台時出現「上車」「互動」；開車時「手煞車」「喇叭」「下車」「引擎」（V12 超跑）、「自動」（導航中，[自動駕駛]）。
  * - 右上角的按鈕：地圖、視角、快轉時間、天氣、聲音、暫停。
  * - 畫面下方的提示（「E 回家」「F 上車」）也可以直接點。
  *
@@ -42,6 +42,8 @@ const BUTTONS = [
   { id: 'planeUp', key: 'ArrowUp', label: '抬頭', mode: 'fly', slot: 'b', hold: true },
   { id: 'planeDown', key: 'ArrowDown', label: '壓低', mode: 'fly', slot: 'a', hold: true },
   { id: 'planeExit', key: 'KeyF', label: '下飛機', mode: 'fly', slot: 'c' },
+  { id: 'autopilot', key: 'KeyP', label: '自動', mode: 'drive', slot: 'd', when: 'autopilot' }, // [自動駕駛] 導航中才出現，和 P 一樣：自動駕駛開／關
+  { id: 'kidnap', key: 'KeyU', label: '綁架', mode: 'drive', slot: 'e', when: 'kidnap' }, // [警察] 停在路人旁邊才出現，和 U 一樣：綁架／放人
   { id: 'map', key: 'KeyM', label: '地圖', bar: true },
   { id: 'view', key: 'KeyV', label: '視角', bar: true },
   { id: 'time', key: 'KeyT', label: '快轉', bar: true, hold: true },
@@ -146,9 +148,12 @@ export class TouchControls {
     }
 
     const car = driving ? game.vehicle : null;
+    const autopilot = game.autopilot; // [自動駕駛]
     for (const { def, el } of this._buttons) {
       let show = !def.mode || def.mode === (flying ? 'fly' : driving ? 'drive' : 'foot'); // [飛機] 'fly'
-      if (show && def.when) show = def.when === 'jobs' ? Boolean(game.jobs) : def.when === 'svj' ? Boolean(car?.custom) : this._promptKeys.has(def.when); // [打工] 'jobs'
+      if (show && def.when === 'autopilot') show = Boolean(autopilot?.available && (autopilot.active || game.navigation?.target)); // [自動駕駛] 信義區、導航中（或已經在自動駕駛）
+      else if (show && def.when === 'kidnap') show = Boolean(game.police?.kidnapReady); // [警察] 停在路人旁邊、或車上有人質
+      else if (show && def.when) show = def.when === 'jobs' ? Boolean(game.jobs) : def.when === 'svj' ? Boolean(car?.custom) : this._promptKeys.has(def.when); // [打工] 'jobs'
       if (this._shown.get(el) !== show) {
         this._shown.set(el, show);
         el.hidden = !show;
@@ -169,6 +174,21 @@ export class TouchControls {
       const el = this._byId.engine;
       el.querySelector('.touch-btn-label').textContent = off ? '發動' : '熄火';
       el.classList.toggle('is-attention', Boolean(off));
+    }
+
+    // [自動駕駛] 自動駕駛中：按鈕變成「停止」並亮藍色
+    const auto = Boolean(autopilot?.active);
+    if (auto !== this._autoOn) {
+      this._autoOn = auto;
+      const el = this._byId.autopilot;
+      el.querySelector('.touch-btn-label').textContent = auto ? '停止' : '自動';
+      el.classList.toggle('is-autopilot', auto);
+    }
+    // [警察] 車上有人質：按鈕變成「放人」
+    const hostage = Boolean(game.police?.hostage);
+    if (hostage !== this._hostageOn && this._byId.kidnap) {
+      this._hostageOn = hostage;
+      this._byId.kidnap.querySelector('.touch-btn-label').textContent = hostage ? '放人' : '綁架';
     }
   }
 

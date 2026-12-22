@@ -635,6 +635,14 @@ export class Cockpit {
       node.matrixWorldNeedsUpdate = true;
     }
     this._updateArms(kit);
+    // [座位] 坐副駕駛座、後座：方向盤上沒有玩家的手
+    const handsVisible = !info.passenger;
+    if (kit._handsVisible !== handsVisible) {
+      kit._handsVisible = handsVisible;
+      kit.group.traverse((obj) => {
+        if (obj.isMesh && (obj.geometry === this._fists?.left || obj.geometry === this._fists?.right || obj.material === this.materials.skin || obj.material === this.materials.sleeve || obj.material === this.materials.sleeveOpen || kit.arms.some((arm) => arm.mesh === obj))) obj.visible = handsVisible;
+      });
+    }
 
     // 指針：時速、轉速
     const engine = engineState(car.forwardSpeed, car.controls.throttle, true, _engine);

@@ -30,7 +30,8 @@ export class Menu {
     return !this.root.hidden;
   }
 
-  open({ title, subtitle = '', items = [], footer = '', onClose = null }) {
+  open({ title, subtitle = '', items = [], footer = '', onClose = null, confirmKey = null }) {
+    this._confirmKey = confirmKey; // [座位] 額外的確定鍵（選座位選單：再按一次 F 就是駕駛座）
     this.titleEl.textContent = title;
     this.subtitleEl.textContent = subtitle;
     const touch = document.getElementById('app')?.classList.contains('is-touch'); // [手機觸控]
@@ -125,8 +126,8 @@ export class Menu {
     const code = event.code;
     // 剛打開的一瞬間不要把「打開選單的那個 E」當成確定
     // 按住不放的重複按鍵：確定鍵不要連買好幾次；走路時按著的 W／S 也不要讓選項一直跳
-    const held = event.repeat && /^(KeyE|Enter|Space|KeyW|KeyS|Digit[1-9])$/.test(code);
-    if (held || (performance.now() - this._openedAt < 150 && (code === 'KeyE' || code === 'Enter'))) {
+    const held = event.repeat && (/^(KeyE|Enter|Space|KeyW|KeyS|Digit[1-9])$/.test(code) || code === this._confirmKey);
+    if (held || (performance.now() - this._openedAt < 150 && (code === 'KeyE' || code === 'Enter' || code === this._confirmKey))) {
       event.stopPropagation();
       event.preventDefault();
       return;
@@ -134,7 +135,7 @@ export class Menu {
     let handled = true;
     if (code === 'ArrowUp' || code === 'KeyW') this.index = (this.index - 1 + this.items.length) % Math.max(1, this.items.length);
     else if (code === 'ArrowDown' || code === 'KeyS') this.index = (this.index + 1) % Math.max(1, this.items.length);
-    else if (code === 'Enter' || code === 'KeyE' || code === 'Space') this._choose();
+    else if (code === 'Enter' || code === 'KeyE' || code === 'Space' || (this._confirmKey && code === this._confirmKey)) this._choose();
     else if (code === 'Escape' || code === 'KeyQ' || code === 'Backspace') this.close();
     else if (/^Digit[1-9]$/.test(code)) {
       const i = Number(code.slice(5)) - 1;

@@ -317,12 +317,18 @@ export function buildOsmRoads(graph, map, { textures, heightAt, footprints, seed
     b.ribbon(new Polyline(xs, zs), -walk.width / 2, walk.width / 2, Y.walk, color);
   }
 
-  // 沒有人行道的大條巷子：路燈裝在一側路邊
+  // 沒有人行道的巷子：路燈裝在一側路邊
+  // [夜間道路] 以前只有大條巷子有路燈，晚上小巷子一片黑；現在有名字的小巷子、單行道也裝，間隔密一點，
+  // 路邊緊貼著牆就裝在牆上（只有燈頭）
   for (const e of graph.edges) {
-    if (e.internal || e.left || e.right || e.rank < 2 || e.half < 2.8 || e.length < 24) continue;
-    const s0 = graph.trim(e, true, 'right') + 6;
-    const s1 = e.length - graph.trim(e, false, 'right') - 6;
-    for (let s = s0 + rand.range(0, 12); s < s1; s += 38) addLamp(e, s, e.half + 0.35, true);
+    if (e.internal || e.left || e.right || e.length < 16 || e.half < 1.75) continue;
+    if (e.rank < 2 && !(e.rank === 1 && e.name)) continue;
+    const s0 = graph.trim(e, true, 'right') + 5;
+    const s1 = e.length - graph.trim(e, false, 'right') - 5;
+    const spacing = e.rank >= 3 ? 38 : 30;
+    for (let s = s0 + rand.range(0, 10); s < s1; s += spacing) {
+      if (!addLamp(e, s, e.half + 0.35, true) && !addLamp(e, s, -(e.half + 0.35), true)) addLamp(e, s, e.half + 0.05, true, true);
+    }
   }
 
   // OpenStreetMap 標記的樹
@@ -331,7 +337,11 @@ export function buildOsmRoads(graph, map, { textures, heightAt, footprints, seed
 
   // ---------- 材質與網格 ----------
   const asphaltMaterial = layerMaterial(4, { map: textures.asphalt, roughness: 0.93 });
-  const markMaterial = layerMaterial(6, { color: '#ffffff', roughness: 0.75, vertexColors: true });
+  const markMaterial = layerMaterial(6, { color: '#ffffff', roughness: 0.75, vertexColors: true, emissive: '#404040', emissiveIntensity: 0 });
+  // [夜間道路] 晚上標線有反光漆的感覺（日夜系統調 emissiveIntensity）：自發光乘上標線本身的顏色，白線白、黃線黃、紅線紅
+  markMaterial.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n\ttotalEmissiveRadiance *= vColor.rgb;');
+  };
   const walkMaterial = layerMaterial(5, { map: textures.sidewalk, roughness: 0.88, vertexColors: true });
   const lawnMaterial = layerMaterial(2, { map: textures.grass, roughness: 0.95, vertexColors: true });
   const pavedMaterial = layerMaterial(1, { map: textures.asphalt, roughness: 0.9, vertexColors: true });
@@ -351,7 +361,7 @@ export function buildOsmRoads(graph, map, { textures, heightAt, footprints, seed
     { material: pavedMaterial, wetRoughness: 0.3, wetShade: 0.62 },
     { material: markMaterial, wetRoughness: 0.35, wetShade: 0.8 },
   ];
-  return { group, surface, lamps, streetTrees, wetSurfaces };
+  return { group, surface, lamps, streetTrees, wetSurfaces, nightMaterials: [markMaterial] };
 
   // ---------- 小工具（用到外層的變數） ----------
 
@@ -380,18 +390,19 @@ export function buildOsmRoads(graph, map, { textures, heightAt, footprints, seed
   }
 
   /** 在路段 e 的 s 處、離中線 offset（往右為正）放一盞路燈，燈臂朝向道路 */
-  /** roadside：沒有人行道，燈桿直接立在路邊（光圈只照路面那一側） */
-  function addLamp(e, s, offset, roadside = false) {
+  /** roadside：沒有人行道，燈桿直接立在路邊（光圈只照路面那一側）；wall：裝在路邊的牆上（沒有燈桿） */
+  function addLamp(e, s, offset, roadside = false, wall = false) {
     e.line.at(s, p);
     const x = p.x - p.tz * offset;
     const z = p.z + p.tx * offset;
-    if (footprints.blocked(x, z, 0.4)) return false;
+    if (!wall && footprints.blocked(x, z, 0.4)) return false;
     // 燈臂朝向道路中線：(sin r, cos r) = 往中線的方向
     const toX = p.tz * Math.sign(offset);
     const toZ = -p.tx * Math.sign(offset);
     const top = surface.topOffset(x, z);
     const rotation = Math.atan2(toX, toZ);
-    if (roadside) lamps.push({ x, y: heightAt(x, z) + Y.road, z, rotation, deck: true });
+    if (wall) lamps.push({ x, y: heightAt(x, z) + Y.road, z, rotation, deck: true, wall: true }); // [夜間道路]
+    else if (roadside) lamps.push({ x, y: heightAt(x, z) + Y.road, z, rotation, deck: true });
     else lamps.push({ x, y: heightAt(x, z) + Math.max(0, top), z, rotation });
     return true;
   }
@@ -452,7 +463,8 @@ function drawLaneMarkings(b, e) {
       dashed(o - 0.06, o + 0.06, WHITE);
     }
   }
-  if (e.rank >= 2 && e.half >= 2.8) {
+  if ((e.rank >= 2 || (e.rank === 1 && e.name)) && e.half >= 2.8) {
+    // [夜間道路] 有名字的小巷子也畫（晚上看得出路的邊界）
     solid(h - 0.5, h - 0.38, WHITE); // 路面邊線
     solid(-h + 0.38, -h + 0.5, WHITE);
   }

@@ -477,8 +477,30 @@ export class OsmPedestrianSystem extends PedestrianSystem {
     const pos = ped.position;
     ped.vx = damp(ped.vx, ped.sepX * 0.6, 6, dt);
     ped.vz = damp(ped.vz, ped.sepZ * 0.6, 6, dt);
-    pos.x += ped.vx * dt;
-    pos.z += ped.vz * dt;
+    // [車流] 等紅綠燈的人被旁邊的人擠開時，不要被擠下人行道：站到車道上的人，轉彎的車會一直停下來等他，
+    // 整個路口跟著塞住（莊敬路 × 吳興街99巷 一台機車因此等了兩分多鐘）
+    const walks = this.walks;
+    const nx = pos.x + ped.vx * dt;
+    const nz = pos.z + ped.vz * dt;
+    if (walks.blockAt(nx, nz) || !walks.blockAt(pos.x, pos.z)) {
+      pos.x = nx;
+      pos.z = nz;
+    } else {
+      ped.vx = 0;
+      ped.vz = 0;
+    }
+    if (ped.plan === 'curb' && !walks.blockAt(pos.x, pos.z)) {
+      // 已經站到馬路上了：走回路邊等的地方
+      const home = ped.route[0];
+      const dx = home.x - pos.x;
+      const dz = home.z - pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d > 0.05) {
+        const step = Math.min(d, ped.walkSpeed * dt);
+        pos.x += (dx / d) * step;
+        pos.z += (dz / d) * step;
+      }
+    }
     ped.yaw = dampAngle(ped.yaw, ped.faceYaw, 5, dt);
     const crossing = ped.crossing;
     if (!crossing) {

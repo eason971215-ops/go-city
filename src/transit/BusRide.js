@@ -1,11 +1,14 @@
 import { lookColors } from '../game/Outfits.js';
 import { randomLook, stopName, stopPoint } from '../jobs/BusJob.js';
 import { createRandom } from '../utils/random.js';
+import { BusTap } from './BusTap.js'; // [公車刷卡] 上車用手機感應付錢
 
 /**
  * [交通] 搭公車（玩家當乘客，信義區）。
  *
  * - 走到路邊的公車站牌按 E：選要坐到哪一站（沿著這條路往前的 1～5 站），票價 $15。
+ * - [公車刷卡] 選站的時候不扣錢；公車進站、上車時拿出手機感應讀卡機才扣（先扣現金，不夠扣銀行存款），錢不夠就不能上車。
+ * - [公車刷卡] 站在站牌旁邊、剛好有路過的公車開過來：按 E 可以「揮手攔這台公車」。
  * - 城市裡的一台公車（從車流借來，司機是 NPC）從站牌後面的路開過來、靠站停好，畫面一暗玩家就坐上車。
  * - 坐車時鏡頭在車外，車窗是透明的：看得到自己坐在位子上、其他乘客、開車的司機。
  *   公車沿著真實的道路開（照導航的路線、靠右邊的車道），前面有車會減速，中間的站會停一下讓別人上下車。
@@ -25,6 +28,12 @@ const APPROACH_BACK = 110; // 公車從站牌後面多遠開過來（公尺）
 const MAX_STOPS = 5;
 const FARE = 15;
 const LEAVE_DISTANCE = 90; // 放乘客下車後再往前開多遠，停到路邊
+const TAP_READ = 1.0; // [公車刷卡] 手機靠近讀卡機多久才嗶（秒）
+const TAP_DONE = 2.1; // [公車刷卡] 嗶完再過多久上車（看得到扣了多少錢）
+const TAP_FAIL = 3.2; // [公車刷卡] 錢不夠的畫面留多久
+const HAIL_NEAR = 9; // [公車刷卡] 離站牌多近才能攔車（公尺）
+const HAIL_MIN = 22; // [公車刷卡] 路過的公車離站牌多遠以內才攔得到（太近來不及停）
+const HAIL_MAX = 140;
 
 export class BusRide {
   constructor(game) {
@@ -34,10 +43,15 @@ export class BusRide {
     this.bus = null;
     this._names = new Map();
     this._near = [];
+    this.tap = new BusTap(); // [公車刷卡]
+    this.tapping = false; // [公車刷卡] 拿著手機感應中（Phone.update 用這個讓角色舉起手機）
+    this.hailable = null; // [公車刷卡] 現在攔得到的路過公車
+    this._hailTimer = 0;
+    this._hailTold = null;
   }
 
   get riding() {
-    return this.state === 'board' || this.state === 'ride' || this.state === 'dwell';
+    return this.state === 'board' || this.state === 'ride' || this.state === 'dwell'; // （'tap' 是在車門口刷卡，還沒上車）
   }
 
   /** 站名（第一次用到才算） */
@@ -59,6 +73,7 @@ export class BusRide {
       return;
     }
     const stop = door.busStop;
+    const hail = this._hailFor(stop); // [公車刷卡] 剛好有公車開過來
     const route = this._plan(stop);
     if (route.length === 0) {
       game.hud.showToast('這個站牌往前沒有別的站，換一個站牌試試', 2600);
@@ -73,17 +88,20 @@ export class BusRide {
         detail: `第 ${i + 1} 站，約 ${meters >= 1000 ? `${(meters / 1000).toFixed(1)} 公里` : `${meters} 公尺`}`,
         price: FARE,
         action: () => {
-          if (!game.life.pay(FARE)) {
-            game.hud.showToast(`錢不夠：公車要 $${FARE}`, 2400);
+          // [公車刷卡] 選站時先看錢夠不夠（真的扣錢是上車刷手機的時候）
+          if (game.life.spendable < FARE) {
+            game.hud.showToast(`錢不夠：公車要 $${FARE}，你的現金＋存款只有 $${game.life.spendable}`, 3000);
             game.audio?.chime('fail');
             return 'keep';
           }
-          this._call(stop, route.slice(0, i + 1));
+          const now = hail ? this._hailFor(stop) : null; // 選單開著的時候公車可能開過頭了
+          this._call(stop, route.slice(0, i + 1), now && now.car === hail.car ? now : null);
           return undefined;
         },
       };
     });
-    game.menu.open({ title: `公車站「${this.nameOf(stop)}」`, subtitle: `${stop.road || ''}｜GO 公車市區線・刷卡 $${FARE}（坐幾站都一樣）`, items });
+    const sub = hail ? `🚌 有一台公車正開過來（${Math.round(hail.distance)} 公尺）：選目的地就揮手攔它` : '上車時用手機刷卡（先扣現金，不夠扣存款）';
+    game.menu.open({ title: hail ? `揮手攔公車「${this.nameOf(stop)}」` : `公車站「${this.nameOf(stop)}」`, subtitle: `${stop.road || ''}｜GO 公車市區線・$${FARE}（坐幾站都一樣）｜${sub}`, items }); // [公車刷卡]
   }
 
   /** 坐公車時按 F：開著的時候是按下車鈴（下一站下車）；停在站上就直接下車。回傳有沒有處理 */
@@ -138,21 +156,20 @@ export class BusRide {
   }
 
   /** 叫車：借一台公車，從站牌後面開過來 */
-  _call(stop, legs) {
+  _call(stop, legs, hail = null) {
     const game = this.game;
     const jobs = game.jobs;
-    const bus = this._takeBus(stop);
+    const bus = hail ? this._take(hail.car) : this._takeBus(stop); // [公車刷卡] 攔車：就是開過來的那台
     if (!bus) {
-      game.hud.showToast('現在城市裡沒有空的公車，等一下再試（車資退回）', 2800);
-      game.life.earn?.(FARE);
+      game.hud.showToast('現在城市裡沒有空的公車，等一下再試', 2800);
       return;
     }
     const at = stopPoint(jobs, stop);
-    const start = this._behind(stop);
-    const approach = jobs.router?.route(start.x, start.z, at.x, at.z, true, { x: stop.tx, z: stop.tz });
+    const start = hail ? { x: bus.position.x, z: bus.position.z } : this._behind(stop);
+    const dir = hail ? { x: bus.fx, z: bus.fz } : { x: stop.tx, z: stop.tz };
+    const approach = jobs.router?.route(start.x, start.z, at.x, at.z, true, dir);
     if (!approach) {
-      game.hud.showToast('公車找不到路開過來，換一個站牌試試（車資退回）', 2800);
-      game.life.earn?.(FARE);
+      game.hud.showToast('公車找不到路開過來，換一個站牌試試', 2800);
       return;
     }
     this.bus = bus;
@@ -164,6 +181,11 @@ export class BusRide {
     this.timer = 0;
     this.stopRequested = false;
     this._setPath(approach, start, at);
+    if (hail) {
+      this.yaw = bus.yaw; // [公車刷卡] 攔下來的公車：接著原本的方向和速度慢慢停進站
+      this.speed = Math.min(CRUISE, Math.abs(bus.forwardSpeed));
+    }
+    this.hailable = null;
     this.state = 'approach';
     // 車上的司機和乘客
     const cabin = jobs.busCabin;
@@ -172,7 +194,8 @@ export class BusRide {
     this.riders = [];
     for (let i = this.rand.int(2, 7); i > 0; i--) this._riderOn();
     const eta = Math.round(this.path.total / CRUISE + 4);
-    game.hud.showToast(`公車大約 ${eta} 秒後進站，在站牌旁邊等（坐到「${this.nameOf(this.to)}」）`, 3600);
+    if (hail) game.hud.showToast(`你揮手攔車，公車靠站停下來了（坐到「${this.nameOf(this.to)}」，上車用手機刷卡）`, 3600); // [公車刷卡]
+    else game.hud.showToast(`公車大約 ${eta} 秒後進站，在站牌旁邊等（坐到「${this.nameOf(this.to)}」，上車用手機刷卡）`, 3600);
     game.audio?.chime('start');
   }
 
@@ -187,7 +210,13 @@ export class BusRide {
       const d = Math.hypot(car.position.x - stop.x, car.position.z - stop.z);
       return Math.min(d, 600) + (car.ai ? 0 : 100);
     }
-    const car = list[0];
+    return this._take(list[0]);
+  }
+
+  /** 把這台公車從車流拿過來（[公車刷卡] 攔車也用） */
+  _take(car) {
+    const { traffic } = this.game;
+    if (!car || car === this.game.vehicle) return null;
     if (car.pool === 'traffic') {
       traffic.release(car);
       const index = traffic.cars.indexOf(car);
@@ -256,7 +285,10 @@ export class BusRide {
   }
 
   update(dt) {
-    if (!this.state) return;
+    if (!this.state) {
+      this._scanHail(dt); // [公車刷卡]
+      return;
+    }
     const game = this.game;
     const bus = this.bus;
     const cabin = game.jobs.busCabin;
@@ -273,12 +305,19 @@ export class BusRide {
         game.hud.showToast('你離開了站牌，公車沒等到人就開走了', 2600);
         this._leave();
       } else if (this._drive(dt)) {
-        this.state = 'board';
+        // [公車刷卡] 公車進站：拿出手機感應讀卡機
+        this.state = 'tap';
         this.timer = 0;
-        game.hud.showToast('公車進站了，上車刷卡', 1800);
+        this.paid = false;
+        this.tapping = true;
+        this.tap.show(FARE);
+        const v = game.player.velocity;
+        v.x = 0;
+        v.z = 0;
         game.audio?.chime('checkpoint');
-        game._startTransition(() => this._boardPlayer());
       }
+    } else if (this.state === 'tap') {
+      this._updateTap(dt);
     } else if (this.state === 'board') {
       this._hold(dt);
       this.timer += dt;
@@ -396,7 +435,7 @@ export class BusRide {
     const game = this.game;
     const bus = this.bus;
     if (!bus || this.state !== 'board') return;
-    game._enterVehicle(bus);
+    game._enterVehicle(bus, 'rear'); // [座位] 坐在後面的乘客座位（第一人稱從自己的位子看出去）
     if (game.view !== 'third') {
       game.view = 'third';
       game._applyView();
@@ -483,6 +522,7 @@ export class BusRide {
   }
 
   _end() {
+    this._stopTap(); // [公車刷卡]
     const cabin = this.game.jobs?.busCabin;
     if (cabin && this.bus && cabin.bus === this.bus) {
       cabin.driverColors = null;
@@ -491,6 +531,87 @@ export class BusRide {
     this.state = null;
     this.bus = null;
     this.seat = null;
+  }
+
+  // ---------- [公車刷卡] 上車用手機感應 ----------
+
+  _updateTap(dt) {
+    const game = this.game;
+    this._hold(dt);
+    this.timer += dt;
+    const p = game.player.position;
+    if (!this.paid && (game.mode !== 'onFoot' || game.interiors.active || Math.hypot(p.x - this.from.x, p.z - this.from.z) > BOARD_RANGE)) {
+      game.hud.showToast('你離開了站牌，公車開走了（沒有扣錢）', 2600);
+      this._stopTap();
+      this._leave();
+      return;
+    }
+    if (this.paid === false && this.timer >= TAP_READ) {
+      const life = game.life;
+      const cash = life.cash;
+      if (life.pay(FARE)) {
+        this.paid = true;
+        this.tap.success(FARE, Math.min(cash, FARE), life);
+        game.audio?.chime('success');
+        game.life.addStat?.('busFares');
+      } else {
+        this.paid = 'fail';
+        this.tap.fail(FARE, life);
+        game.audio?.chime('fail');
+        game.hud.showToast(`刷卡失敗：車資 $${FARE}，現金加存款不夠，不能上車（去打工賺錢吧，按 J）`, 3600);
+      }
+    }
+    if (this.paid === true && this.timer >= TAP_DONE) {
+      this._stopTap();
+      this.state = 'board';
+      this.timer = 0;
+      game._startTransition(() => this._boardPlayer());
+    } else if (this.paid === 'fail' && this.timer >= TAP_FAIL) {
+      this._stopTap();
+      this._leave();
+    }
+  }
+
+  _stopTap() {
+    this.tapping = false;
+    this.tap.hide();
+  }
+
+  /** 站在站牌旁邊時，每 0.4 秒找一次開過來的公車 */
+  _scanHail(dt) {
+    const game = this.game;
+    this._hailTimer -= dt;
+    if (this._hailTimer > 0) return;
+    this._hailTimer = 0.4;
+    const stop = game.mode === 'onFoot' && !game.interiors.active && !game.jobs.active ? game._nearbyDoor?.busStop : null;
+    const p = game.player.position;
+    const hail = stop && Math.hypot(p.x - stop.x, p.z - stop.z) < HAIL_NEAR ? this._hailFor(stop) : null;
+    this.hailable = hail;
+    if (hail && this._hailTold !== hail.car) {
+      this._hailTold = hail.car;
+      game.hud.showToast('有公車開過來了！按 E 揮手攔車', 2600);
+    }
+  }
+
+  /** 正往這個站牌開過來的公車（路上 NPC 開的），回傳 { car, distance } 或 null */
+  _hailFor(stop) {
+    const game = this.game;
+    let best = null;
+    for (const car of game.vehicles.cars) {
+      if (car.type !== 'bus' || !car.ai || car.pool !== 'traffic' || car === game.vehicle) continue;
+      if (game.jobs?.busCabin?.bus === car) continue;
+      const dx = stop.x - car.position.x;
+      const dz = stop.z - car.position.z;
+      const d = Math.hypot(dx, dz);
+      if (d < HAIL_MIN || d > HAIL_MAX) continue;
+      if (car.fx * stop.tx + car.fz * stop.tz < 0.75) continue; // 和站牌同一個方向
+      const along = dx * car.fx + dz * car.fz;
+      const side = Math.abs(dx * car.rx + dz * car.rz);
+      if (along < d * 0.9 || side > 9) continue; // 站牌在車子正前方
+      if (Math.abs(car.forwardSpeed) < 0.5 && d > 60) continue;
+      if (!best || d < best.distance) best = { car, distance: d };
+    }
+    return best;
   }
 
   // ---------- 其他乘客 ----------

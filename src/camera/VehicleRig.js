@@ -32,6 +32,7 @@ export class VehicleRig {
     this.sensitivity = mouseSensitivity;
     this.maxSpeed = maxSpeed;
     this._time = 0;
+    this.seatEye = null; // [座位] 坐副駕駛座、後座時眼睛的位置（車身座標）；null = 駕駛座（model.cabin.eye）
     this.reset(null);
   }
 
@@ -132,7 +133,7 @@ export class VehicleRig {
   _updateDriverView(vehicle, shakeX, shakeY) {
     const cabin = vehicle.model.cabin;
     // 眼睛在駕駛座上：車身座標的位置 → 世界座標（跟著車身前後左右傾斜）
-    _eye.fromArray(cabin.eye).applyMatrix4(vehicle.bodyMatrix);
+    _eye.fromArray(this.seatEye ?? cabin.eye).applyMatrix4(vehicle.bodyMatrix); // [座位] 乘客從自己的座位看出去
     this._orbitYaw = clamp(this._orbitYaw, -1.9, 1.9);
     this.camera.position.set(
       _eye.x + vehicle.rx * shakeX * 0.25,
@@ -140,7 +141,7 @@ export class VehicleRig {
       _eye.z + vehicle.rz * shakeX * 0.25,
     );
     const lean = cabin.kind === 'scooter' ? 0.45 : 0.5; // 騎機車壓車時頭會稍微擺正，只跟著斜一半左右
-    const pitch = cabin.viewPitch ?? this.cockpitPitch;
+    const pitch = this.seatEye ? this.cockpitPitch : cabin.viewPitch ?? this.cockpitPitch; // [座位] 乘客不用低頭看儀表
     this.camera.rotation.set(
       clamp(vehicle.groundPitch + vehicle.bodyPitch + pitch + this._orbitPitch, -1.1, 0.55),
       vehicle.yaw + this._orbitYaw,

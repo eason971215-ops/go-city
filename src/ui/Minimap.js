@@ -155,6 +155,7 @@ export class Minimap {
     for (const marker of this.owned) place(marker); // [消費] 買的車
     if (this.p1) place(this.p1); // [P1 超跑]
     for (const marker of this.markers) place(marker);
+    for (const marker of this.police ?? []) place(marker); // [警察] 出動中的警車（紅藍交替）
     // [地圖導航] 導航目的地：藍色圓點、白框（超出範圍就貼在圓圈邊緣）
     if (this.navTarget) {
       const dx = this.navTarget.x - px;

@@ -1,0 +1,223 @@
+/* [警察] 通緝星星、罰單期限、被包圍提示、簡訊通知、被逮捕畫面 */
+
+.police-hud {
+  position: absolute;
+  top: 150px;
+  right: 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  pointer-events: none;
+  font-family: 'Segoe UI', 'Microsoft JhengHei', sans-serif;
+}
+
+.police-stars {
+  padding: 2px 8px 3px;
+  border-radius: 12px;
+  background: rgba(8, 12, 20, 0.55);
+  font-size: 26px;
+  line-height: 1;
+  letter-spacing: 2px;
+  text-shadow: 0 2px 0 rgba(0, 0, 0, 0.6);
+}
+
+.police-stars b {
+  color: #ffd23f;
+  font-weight: 900;
+}
+
+.police-stars i {
+  color: rgba(255, 255, 255, 0.22);
+  font-style: normal;
+}
+
+.police-stars.is-fading b {
+  animation: police-blink 0.7s steps(2, start) infinite;
+}
+
+@keyframes police-blink {
+  50% {
+    color: rgba(255, 210, 63, 0.25);
+  }
+}
+
+.police-line {
+  max-width: 300px;
+  padding: 3px 8px;
+  border-radius: 8px;
+  background: rgba(8, 12, 20, 0.6);
+  font-size: 13px;
+  font-weight: 700;
+  color: #ffe9a8;
+  text-align: right;
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.7), 0 0 8px rgba(0, 0, 0, 0.5);
+}
+
+.police-line:empty {
+  display: none;
+}
+
+.police-arrest {
+  width: 220px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(120, 10, 10, 0.78);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 800;
+  text-align: center;
+}
+
+.police-arrest i {
+  display: block;
+  height: 5px;
+  margin-top: 5px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, #ff4040, #3f7bff);
+  width: 0;
+}
+
+.police-sms {
+  position: absolute;
+  top: 18px;
+  left: 50%;
+  z-index: 40;
+  width: min(420px, 86vw);
+  padding: 10px 14px;
+  border-radius: 16px;
+  background: rgba(22, 26, 34, 0.93);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  color: #f2f4f8;
+  font: 14px/1.45 'Segoe UI', 'Microsoft JhengHei', sans-serif;
+  transform: translate(-50%, -140%);
+  transition: transform 0.35s ease;
+  pointer-events: none;
+}
+
+.police-sms.is-in {
+  transform: translate(-50%, 0);
+}
+
+.police-sms b,
+.police-sms span,
+.police-sms small {
+  display: block;
+}
+
+.police-sms b {
+  color: #9bdcff;
+  font-size: 13px;
+}
+
+.police-sms small {
+  margin-top: 3px;
+  color: rgba(242, 244, 248, 0.55);
+  font-size: 11px;
+}
+
+.police-busted {
+  position: absolute;
+  inset: 0;
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  background: radial-gradient(circle, rgba(10, 20, 60, 0.35), rgba(0, 0, 0, 0.7));
+  color: #fff;
+  font-family: 'Segoe UI', 'Microsoft JhengHei', sans-serif;
+  opacity: 0;
+  transition: opacity 0.6s ease;
+  pointer-events: none;
+}
+
+.police-busted.is-visible {
+  opacity: 1;
+}
+
+.police-busted-title {
+  font-size: 54px;
+  font-weight: 900;
+  letter-spacing: 6px;
+  color: #6fa8ff;
+  text-shadow: 0 4px 0 rgba(0, 0, 0, 0.6);
+}
+
+.police-busted-text {
+  max-width: 80vw;
+  font-size: 18px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.sms-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 1.4em;
+  padding: 0 0.3em;
+  border-radius: 1em;
+  background: #ff3b30;
+  color: #fff;
+  font-size: 0.75em;
+  font-weight: 800;
+  line-height: 1.4em;
+  text-align: center;
+}
+
+.gophone-icon {
+  position: relative;
+}
+
+.sms-row.is-unread b::after {
+  content: ' ●';
+  color: #38b6ff;
+}
+
+.sms-row small {
+  white-space: normal;
+}
+
+.sms-stars {
+  color: #e0a800;
+  font-weight: 900;
+  white-space: nowrap;
+}
+
+.police-stars:empty {
+  display: none;
+}
+
+/* [警察] 觸控：停在路人旁邊才出現的「綁架」按鈕（在「自動」上面） */
+.touch-slot-e {
+  right: 162px;
+  bottom: 90px;
+  border-color: rgba(255, 90, 90, 0.75);
+  background: rgba(70, 14, 14, 0.62);
+}
+
+/* [警察] 簡訊 App：用手機繳罰單 */
+.sms-fine {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4em;
+  margin: 0 0.9em 0.8em;
+  padding: 0.8em;
+  border-radius: 0.9em;
+  background: rgba(255, 196, 0, 0.12);
+  border: 1px solid rgba(255, 196, 0, 0.35);
+}
+
+.sms-fine[hidden] {
+  display: none;
+}
+
+.sms-fine-text {
+  font-weight: 800;
+}
+
+.sms-fine-note {
+  opacity: 0.7;
+}

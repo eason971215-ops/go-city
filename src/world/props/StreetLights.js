@@ -28,16 +28,25 @@ function createLampGeometry() {
   return { body: mergeGeometries([base, pole, arm]), head };
 }
 
+/** [夜間道路] 巷子牆上的路燈：一小段往牆裡伸的燈架和燈頭（沒有燈桿） */
+function createWallLampGeometry() {
+  const bracket = new BoxGeometry(0.07, 0.07, 1.1);
+  bracket.translate(0, 4.32, 0.1);
+  const head = new BoxGeometry(0.32, 0.12, 0.5);
+  head.translate(0, 4.2, 0.7);
+  return { body: bracket, head };
+}
+
 /**
  * 路燈：燈桿與燈頭各一個 InstancedMesh。
  * 燈頭帶有微弱自發光，之後加入夜晚時只要調高 emissiveIntensity。
+ * light.wall：裝在巷子牆上的路燈（只有燈架和燈頭，不會擋路）
  */
 export function buildStreetLights(lights, { collision }) {
   const group = new Group();
   group.name = 'StreetLights';
   if (lights.length === 0) return group;
 
-  const geometry = createLampGeometry();
   const bodyMaterial = new MeshStandardMaterial({ color: '#3a3f45', metalness: 0.6, roughness: 0.45 });
   const headMaterial = new MeshStandardMaterial({
     color: '#d9d6cc',
@@ -45,26 +54,33 @@ export function buildStreetLights(lights, { collision }) {
     emissiveIntensity: 0.25,
     roughness: 0.4,
   });
-
-  const bodies = new InstancedMesh(geometry.body, bodyMaterial, lights.length);
-  const heads = new InstancedMesh(geometry.head, headMaterial, lights.length);
   group.userData.headMaterial = headMaterial; // 晚上燈頭會亮起來
 
-  lights.forEach((light, i) => {
-    _position.set(light.x, light.y, light.z);
-    _rotation.setFromAxisAngle(UP, light.rotation);
-    _matrix.compose(_position, _rotation, ONE);
-    bodies.setMatrixAt(i, _matrix);
-    heads.setMatrixAt(i, _matrix);
-    collision.addBox(light.x - 0.18, light.y, light.z - 0.18, light.x + 0.18, light.y + 6.5, light.z + 0.18, 'streetLight');
-  });
-
-  for (const mesh of [bodies, heads]) {
-    mesh.instanceMatrix.needsUpdate = true;
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    mesh.computeBoundingSphere();
-    group.add(mesh);
+  const poles = lights.filter((light) => !light.wall);
+  const walls = lights.filter((light) => light.wall);
+  const kinds = [
+    { list: poles, geometry: createLampGeometry(), shadow: true },
+    { list: walls, geometry: createWallLampGeometry(), shadow: false }, // 燈架很細，不畫影子（省效能）
+  ];
+  for (const { list, geometry, shadow } of kinds) {
+    if (list.length === 0) continue;
+    const bodies = new InstancedMesh(geometry.body, bodyMaterial, list.length);
+    const heads = new InstancedMesh(geometry.head, headMaterial, list.length);
+    list.forEach((light, i) => {
+      _position.set(light.x, light.y, light.z);
+      _rotation.setFromAxisAngle(UP, light.rotation);
+      _matrix.compose(_position, _rotation, ONE);
+      bodies.setMatrixAt(i, _matrix);
+      heads.setMatrixAt(i, _matrix);
+      if (!light.wall) collision.addBox(light.x - 0.18, light.y, light.z - 0.18, light.x + 0.18, light.y + 6.5, light.z + 0.18, 'streetLight');
+    });
+    for (const mesh of [bodies, heads]) {
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.castShadow = shadow;
+      mesh.receiveShadow = true;
+      mesh.computeBoundingSphere();
+      group.add(mesh);
+    }
   }
   return group;
 }

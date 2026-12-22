@@ -1,5 +1,6 @@
 import { NODE_CROSSING, NODE_SIGNAL } from './MapData.js';
 import { clamp } from '../../utils/math.js';
+import { widenRoads } from './RoadWidening.js';
 
 const TWO_PI = Math.PI * 2;
 const SIGNAL_REACH = 26; // 紅綠燈標記離路口多近，算這個路口有紅綠燈
@@ -113,7 +114,8 @@ function cornerDistance(h, hn, theta) {
  *     left/right：道路兩側（以 a→b 方向看）的人行道或分隔島 { kind: 'sidewalk'|'median', width }
  */
 export class RoadGraph {
-  constructor(map) {
+  /** widen：太窄的路依兩旁的空間加寬（[路寬]，見 RoadWidening.js） */
+  constructor(map, { widen = false } = {}) {
     this.map = map;
     this.junctions = [];
     this.edges = [];
@@ -149,6 +151,7 @@ export class RoadGraph {
       }
     }
 
+    this.widening = widen ? widenRoads(this.edges, map.buildings) : null; // [路寬]
     this._shapeJunctions();
     this._findDualCarriageways();
     this._findClusters();

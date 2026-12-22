@@ -283,12 +283,15 @@ export class VehicleSystem {
    * 找下車的位置：依序嘗試駕駛座側（左）、副駕駛座側（右）、車尾、車頭，
    * 第一個沒有被建築、路燈、其他車擋住的位置就用它；都不行回傳 null。
    */
-  findExitSpot(car, motor, radius, height) {
+  findExitSpot(car, motor, radius, height, seat = 'driver') {
     const side = car.halfWidth + radius + 0.25;
     const end = car.halfLength + radius + 0.3;
+    // [座位] 副駕駛座、後座從右邊（人行道那邊）下車；後座在車身後半段
+    const along = seat === 'rear' && car.spec.kind !== 'scooter' ? -Math.min(1.2, car.halfLength * 0.35) : 0.2;
+    const first = seat === 'driver' ? -side : side;
     const candidates = [
-      [0.2, -side],
-      [0.2, side],
+      [along, first],
+      [along, -first],
       [-end, 0],
       [end, 0],
       [0.2, -side - 1],

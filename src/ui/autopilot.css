@@ -66,3 +66,22 @@
 .bigmap-btn-auto:hover:not(:disabled) {
   background: rgba(56, 182, 255, 0.18);
 }
+
+/* 觸控模式右下角的「自動」按鈕（喇叭左邊，導航中才出現）：自動駕駛中變成「停止」並亮藍色 */
+.touch-slot-d {
+  right: 168px;
+  bottom: 4px;
+}
+
+.touch-act.is-autopilot {
+  border-color: #38b6ff;
+  background: rgba(10, 50, 80, 0.7);
+  color: #9bdcff;
+  animation: autopilot-glow 1.2s ease-in-out infinite;
+}
+
+@keyframes autopilot-glow {
+  50% {
+    box-shadow: 0 0 0 6px rgba(56, 182, 255, 0.25);
+  }
+}

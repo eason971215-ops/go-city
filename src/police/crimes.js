@@ -1,0 +1,16 @@
+/**
+ * [警察] 犯罪和通緝星等（評分標準）。stars：犯下這個罪會被通緝幾顆星；
+ * 已經被通緝時再犯罪，星等 = max(現在的星等 + 1, 這個罪的星等)，最多 5 顆星。
+ */
+export const CRIMES = [
+  { id: 'fine', stars: 1, name: '罰單逾期不繳', how: '撞車、撞到行人的罰單，3 分鐘內沒繳（手機「簡訊」、警察局、郵局、便利商店都能繳）' },
+  { id: 'ramCop', stars: 1, name: '撞警車', how: '開車撞到警車' },
+  { id: 'robStore', stars: 2, name: '搶商店', how: '在商店、餐廳的櫃台選「搶劫」' },
+  { id: 'robBank', stars: 2, name: '搶銀行', how: '在銀行、郵局的櫃台選「搶劫」（搶得比較多）' },
+  { id: 'copCar', stars: 2, name: '偷警車', how: '開走路邊或追你的警車' },
+  { id: 'kidnap', stars: 3, name: '綁架路人', how: '開車停在路人旁邊按 U，把人拉上車（再按 U 放人）' },
+  { id: 'plane', stars: 3, name: '偷開飛機', how: '坐進松山機場停機坪上的飛機（按 F）' },
+];
+
+export const CRIME = Object.fromEntries(CRIMES.map((c) => [c.id, c]));
+export const MAX_STARS = 5;
