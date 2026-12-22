@@ -6,6 +6,7 @@
 export const CRIMES = [
   { id: 'fine', stars: 1, jail: 20, parole: 500, name: '罰單逾期不繳', how: '撞車、撞到行人的罰單，3 分鐘內沒繳（手機「簡訊」、警察局、郵局、便利商店都能繳）' },
   { id: 'ramCop', stars: 1, jail: 30, parole: 1500, name: '撞警車', how: '開車撞到警車' },
+  { id: 'hitCop', stars: 2, jail: 45, parole: 4000, name: '撞警察', how: '開車撞到下車追你的警察' },
   { id: 'robStore', stars: 2, jail: 60, parole: 3000, name: '搶商店', how: '在商店、餐廳的櫃台選「搶劫」' },
   { id: 'robBank', stars: 2, jail: 90, parole: 8000, name: '搶銀行', how: '在銀行、郵局的櫃台選「搶劫」（搶得比較多）' },
   { id: 'copCar', stars: 2, jail: 60, parole: 5000, name: '偷警車', how: '開走路邊或追你的警車' },

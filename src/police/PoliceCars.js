@@ -6,6 +6,7 @@ import { BoxGeometry, CanvasTexture, DoubleSide, Group, Mesh, MeshBasicMaterial,
  *
  * - 追的時候不照交通規則（警車鳴笛開道），沿著導航用的道路網找路，離玩家很近時直接朝玩家開過去包夾。
  * - 卡住（撞到牆、路樹）就倒車再試；一直卡住或被甩得太遠，而且玩家看不到，就換到玩家附近另一條路上再追。
+ * - 開到玩家附近，警察會下車用跑的追（Officers.js；cop.officer 不是 null 時車子停著等他）。
  * - 通緝撤銷後警車關掉警示燈、停下來，等玩家看不到時再回到原本停的地方。
  * 車子的物理、碰撞都和一般車一樣（VehicleSystem），玩家也搶得走（偷警車是犯罪）。
  */
@@ -244,7 +245,7 @@ export class PoliceCars {
     const car = cop.car;
     this._holdStill(cop);
     car.driven = false;
-    if (!cop.away) return;
+    if (!cop.away || cop.officer) return;
     const h = cop.home;
     if (this._visible(car.position.x, car.position.z, playerPos) || this._visible(h.x, h.z, playerPos)) return;
     if (this._blocked(h.x, h.z, car)) return;
@@ -327,6 +328,7 @@ export class PoliceCars {
   _chase(cop, dt, target, stars, playerPos) {
     const car = cop.car;
     const c = car.controls;
+    if (cop.officer) return this._holdStill(cop); // [警察追人] 警察下車追人了：車子停著等
     car.driven = true;
     const px = car.position.x;
     const pz = car.position.z;

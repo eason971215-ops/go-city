@@ -132,9 +132,9 @@ export class Messages {
       <p class="gophone-sub">犯罪會被通緝（右上角的星星），星星越多，出動的警車越多、開越快。</p>
       ${CRIMES.map((c) => `<div class="gophone-row"><span class="gophone-row-main"><b>${escapeHtml(c.name)}</b><small>${escapeHtml(c.how)}</small><small>被抓：關 ${clockText(c.jail)}，假釋金 ${formatMoney(c.parole)}</small></span><span class="gophone-row-note sms-stars">${stars(c.stars)}</span></div>`).join('')}
       <div class="gophone-row"><span class="gophone-row-main"><b>被通緝時又犯罪</b><small>再多 1 顆星，最多 5 顆星</small></span><span class="gophone-row-note sms-stars">+★</span></div>
-      <p class="gophone-sub">甩掉警察：離開警車的視線（小地圖上紅藍色的點），星星開始閃，閃完就撤銷通緝。躲在建築裡不算，警察會在外面等。</p>
+      <p class="gophone-sub">警察會一直追到抓到你為止，不會自己放棄：警車追到你附近，警察會下車跑過來；躲進建築，過幾秒他們會衝進去抓你。只是罰單逾期的話，把罰單繳清就不追了。</p>
       <p class="gophone-sub">繳罰單：手機「簡訊」收件匣上面的「用手機繳罰單」，或到警察局、郵局、便利商店繳。</p>
-      <p class="gophone-sub">被逮捕：被警車追上、停下來被包圍幾秒就會被抓到警察局，關進拘留室。刑期和假釋金看犯了什麼罪；犯好幾種罪、被關過好幾次會更重。可以等時間到，也可以在牢房裡按 E 付假釋金馬上出來（關越久越便宜，沒繳的罰單一起付）。昏倒送醫也會撤銷通緝。</p>`;
+      <p class="gophone-sub">被逮捕：被警察抓住、或停下來被警車包圍幾秒，就會被帶到警察局，關進拘留室。刑期和假釋金看犯了什麼罪；犯好幾種罪、被關過好幾次會更重。可以等時間到，也可以在牢房裡按 E 付假釋金馬上出來（關越久越便宜，沒繳的罰單一起付）。昏倒送醫也會撤銷通緝。</p>`;
   }
 
   /** 收件匣上面的「用手機繳罰單」：有罰單才出現 */

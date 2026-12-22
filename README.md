@@ -62,6 +62,7 @@
 - 地圖資料 © [OpenStreetMap](https://www.openstreetmap.org/copyright) 貢獻者，以 [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) 授權。`public/data/xinyi-map.json` 是從 OpenStreetMap 資料轉換出來的資料庫，同樣以 ODbL 1.0 提供。
 - 地形高度：[AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/)（Mapzen／Tilezen）。
 - 即時天氣：[Open-Meteo.com](https://open-meteo.com/) 的天氣資料，以 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 授權。遊戲只送出台北 101 附近的固定座標，不會送出任何玩家的資料；沒有網路時改用遊戲自己的天氣。
+- 被通緝時警察會一直追到抓到你：開車追、下車跑步追、衝進建築裡抓；只是罰單沒繳的話，繳清就不追了。
 - 被警察逮捕會關進拘留室，刑期和假釋金看犯了什麼罪：等時間到就放人，或在牢房裡按 E 付假釋金馬上出獄（關越久越便宜）。
 - 路邊有停車格，會停著車；你的車前面一格會空著，方便開出來。
 - 可以有好幾間房子：買新的，原本的還是你的；按 B →「我的房子」可以換主要的家、導航、賣掉。
