@@ -50,6 +50,7 @@ import { InteriorSystem } from '../interiors/InteriorSystem.js';
 import { findHome, pickHome, isApartment, HOME_RULE } from '../game/Home.js';
 import { findOutfit, lookColors } from '../game/Outfits.js';
 import { Garage } from '../game/Garage.js'; // [消費] 車行、機車行買的車
+import { Boarding } from '../vehicles/Boarding.js'; // [上下車] 上車、下車、搶車、綁架的動作
 import { PoliceSystem } from '../police/PoliceSystem.js'; // [警察] 通緝星等、罰單簡訊、警車追捕、搶劫、綁架
 import { seatsFor, seatLabel, seatEye } from '../vehicles/Seats.js'; // [座位] 駕駛座、副駕駛座、後座
 
@@ -502,6 +503,7 @@ export class Game {
     if (this.touchMode) this.touch.enable();
     this.redeem = new RedeemPanel(this); // [兌換碼] 暫停畫面多一個「兌換碼」按鈕（兌換碼寫在 src/game/RedeemCodes.js）
     this.settings = new SettingsPanel(this); // [設定] 暫停畫面的「設定」按鈕（要在鏡頭、畫質、聲音、兌換碼都建好之後）
+    this.boarding = new Boarding(this); // [上下車]
     this.police = new PoliceSystem(this); // [警察] 要在手機之前（手機的「簡訊」App 用 police.messages）
     this.messages = this.police.messages; // [警察] 手機簡訊
     this.phone = new Phone(this); // [手機] GO Phone（要在兌換碼、設定之後）
@@ -556,8 +558,10 @@ export class Game {
     if (this.playing) {
       if (this._busy) {
         // 選單開著或昏倒中：滑鼠不轉視角、按鍵不觸發（選單自己會處理上下選擇與確定）
-        mouse.x = 0;
-        mouse.y = 0;
+        if (!this.boarding.active) { // [上下車] 上下車的動作中還是可以轉鏡頭
+          mouse.x = 0;
+          mouse.y = 0;
+        }
       } else {
         if (input.wasPressed('KeyV')) this._toggleView();
         if (input.wasPressed('KeyF')) this._onUseKey();
@@ -587,9 +591,12 @@ export class Game {
         this.trafficLights.update(this.clock);
         this.traffic.update(dt, this._getTrafficContext()); // AI 司機先決定油門方向盤，再一起跑車輛物理
       }
-      if (this.mode === 'flying') this.transit.pilot.update(dt, mouse); // [飛機] 自己開飛機
+      if (!inside) this.boarding.hold(); // [上下車] 正在上下車的車子停著等
+      if (this.boarding.active) this.boarding.update(dt, mouse); // [上下車] 動作中：代替走路／開車
+      else if (this.mode === 'flying') this.transit.pilot.update(dt, mouse); // [飛機] 自己開飛機
       else if (this.mode === 'driving') this._updateDriving(dt, mouse);
       else this._updateOnFoot(dt, mouse);
+      if (!inside) this.boarding.tick(dt); // [上下車] 車上的人跟著車子（要在行人更新之前）
       if (!inside) this.pedestrians.update(dt, this._getPedestrianContext()); // 車子動完之後，行人才知道有沒有被撞到
       this.police.update(dt); // [警察] 通緝、罰單期限、警車追捕（車子動完之後才知道有沒有撞車）
       this.life.update(dt); // 很久沒受傷會慢慢回血
@@ -704,6 +711,7 @@ export class Game {
   get _busy() {
     if (this.phone?.isOpen) return true; // [手機] 拿著手機：角色不動、按鍵不觸發
     if (this.police?.busy) return true; // [警察] 被逮捕的畫面中
+    if (this.boarding?.active) return true; // [上下車]
     return this.menu.isOpen || this._wasted !== null || this._transition !== null;
   }
 
@@ -796,11 +804,7 @@ export class Game {
       const car = this.vehicles.findEnterable(p.x, p.z, this.config.vehicle.enterDistance, p.y);
       if (!car) return;
       if (this._chooseSeat(car)) return; // [座位] 先選座位（選單選好再上車）
-      if (car.ai) {
-        this.traffic.release(car);
-        this.hud.showToast(this.jobs?.takeoverText(car) ?? '原本的司機嚇得下車跑走了', 2200); // [打工] 打工時是和司機換班
-      }
-      this._enterVehicle(car);
+      this._boardSeat(car, 'driver'); // [上下車]
       return;
     }
     if (this._exitPending) {
@@ -815,7 +819,8 @@ export class Game {
     }
   }
 
-  _enterVehicle(car, seat = 'driver') {
+  /** animated：已經演過上車的動作（開關門的聲音也有了） */
+  _enterVehicle(car, seat = 'driver', animated = false) {
     this.vehicle = car;
     this.seat = seat; // [座位]
     this._npcDriven = Boolean(car.ai); // [座位] 上車時是不是 NPC 在開（NPC 不開了要提醒）
@@ -828,7 +833,8 @@ export class Game {
     this._nearbyDoor = null;
     this.player.velocity.set(0, 0, 0);
     this._applyView();
-    this.audio.door();
+    this.boarding.animated = animated; // [上下車]
+    if (!animated) this.audio.door();
   }
 
   _exitVehicle() {
@@ -840,6 +846,7 @@ export class Game {
       this.hud.showToast('這裡沒有空間下車，換個地方再試試');
       return;
     }
+    if (this.boarding.exit(car, this.seat, spot)) return; // [上下車] 開門、下車的動作
     this._leaveVehicle();
     this.audio.door();
     player.teleport({ x: spot.x, y: spot.y, z: spot.z, yaw: car.yaw, pitch: this.view === 'third' ? -0.25 : 0 });
@@ -884,8 +891,8 @@ export class Game {
         seat === 'driver'
           ? npc
             ? car.spec.kind === 'scooter'
-              ? '自己騎（原本的騎士會下車跑走）'
-              : '自己開（原本的司機會下車跑走）'
+              ? '自己騎（把原本的騎士推下車）'
+              : '自己開（把原本的司機拉下車）'
             : '自己開車'
           : npc
             ? car.spec.kind === 'scooter'
@@ -917,15 +924,24 @@ export class Game {
 
   /** 坐上選好的座位 */
   _boardSeat(car, seat) {
-    if (seat === 'driver') {
-      if (car.ai) {
-        this.traffic.release(car);
-        this.hud.showToast(this.jobs?.takeoverText(car) ?? '原本的司機嚇得下車跑走了', 2200); // [打工] 打工時是和司機換班
-      }
-      this._enterVehicle(car);
-      return;
-    }
+    // [上下車] 走到車門邊、開門、坐進去；車上有司機就把他拉下來
+    const occupied = Boolean(car.ai) || car.driven;
+    const { kind } = car.spec;
+    const takeover = car.ai ? (this.jobs?.takeoverText(car) ?? null) : null; // [打工] 打工時是和司機換班
+    const said = takeover ?? (kind === 'scooter' ? '你把騎士推下車，騎走了機車' : kind === 'bus' ? '公車司機嚇得下車跑走了' : '你把司機拉下車，把車開走了');
+    const done = () => {
+      if (seat !== 'driver') this._seatToast(car, seat);
+      else if (occupied) this.hud.showToast(said, 2200);
+    };
+    if (this.boarding.board(car, seat, done)) return;
+    // 車子四周都沒有地方站：直接上車
+    if (seat === 'driver' && car.ai) this.traffic.release(car);
     this._enterVehicle(car, seat);
+    done();
+  }
+
+  /** 坐上乘客座位的說明 */
+  _seatToast(car, seat) {
     const where = seatLabel(car, seat).replace(/（.*）/, '');
     if (car.ai) this.hud.showToast(`你坐上${where}，${car.spec.kind === 'scooter' ? '騎士' : '司機'}照常開（按 F 下車，滑鼠看風景，V 換視角）`, 3200);
     else this.hud.showToast(`你坐上${where}。車上沒有司機，車子停著（導航中按 P 可以自動駕駛；F 下車）`, 3600);
@@ -1130,6 +1146,7 @@ export class Game {
 
   /** 把玩家放到某個位置（進出建築、送醫） */
   _placePlayer(spot) {
+    this.boarding?.cancel(); // [上下車] 送醫、被逮捕：動作中斷
     this.player.teleport({ ...spot, pitch: this.view === 'third' ? -0.2 : 0 });
     this.character.setFacing(spot.yaw);
     this._nearbyVehicle = null;
@@ -1431,6 +1448,7 @@ export class Game {
     if (this.mode === 'driving') this.vehicleRig.update(dt, this.vehicle, this.view);
     else if (this.view === 'first') this.firstPersonRig.update(dt, this.player);
     else this.thirdPersonRig.update(dt, this.player);
+    this.boarding?.updateCamera(dt); // [上下車] 走路 ↔ 開車的鏡頭滑過去
   }
 
   /** 駕駛座視角：駕駛艙跟著車子，更新方向盤、指針、儀表數字 */
@@ -1451,8 +1469,9 @@ export class Game {
   _updateCharacter(dt) {
     const onFoot = this.mode === 'onFoot';
     this.character.visible = onFoot && this.view === 'third' && this.thirdPersonRig.currentDistance > HIDE_CHARACTER_DISTANCE;
-    if (onFoot) this.character.update(dt, this.player);
+    if (onFoot && !this.boarding?.active) this.character.update(dt, this.player);
     this._updateSeat(); // [座位] 乘客的眼睛、機車後座的自己
+    this.boarding?.updateCharacter(); // [上下車] 動作中的玩家、坐在車裡的自己
   }
 
   /** [地圖導航] M：打開全螢幕地圖。遊戲暫停（不顯示暫停畫面），放開滑鼠讓你點地圖 */

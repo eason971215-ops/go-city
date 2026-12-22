@@ -43,6 +43,7 @@ export function getVehicleModel(type) {
     steerAxis: raw.steerAxis ?? null,
     wheels: raw.wheels,
     cabin: raw.cabin,
+    doors: raw.doors ?? null, // [上下車] 車門的範圍
     frontZ: raw.frontZ,
     rearZ: raw.rearZ,
   };

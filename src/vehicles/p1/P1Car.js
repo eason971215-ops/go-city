@@ -177,6 +177,7 @@ export class P1Car {
 
   /** 上車／下車 */
   _switch(active) {
+    const { game } = this;
     this.active = active;
     const dtr = this.car.drivetrain;
     if (active) {
@@ -185,7 +186,7 @@ export class P1Car {
         this.boot = 0;
       }
       this.offTimer = 0;
-      this.doorHold = Math.max(this.doorHold, 0.9); // 車門打開、坐進去之後關上
+      if (!game.boarding?.animated) this.doorHold = Math.max(this.doorHold, 0.9); // 車門打開、坐進去之後關上（[上下車] 演過上車動作的，車門已經開關過了）
       if (!dtr.ready) this.startTimer = START_DELAY;
       if (!this._helpShown) {
         this._helpShown = true;
@@ -196,7 +197,7 @@ export class P1Car {
       this.startTimer = -1;
       this.drs = false;
       dtr.ipas = false;
-      this.doorHold = 1.6; // 下車：車門打開，人走出來再關上
+      this.doorHold = game.boarding?.active ? 0.3 : 1.6; // [上下車] 動作中由 DoorRig 決定開多久；下車：車門打開，人走出來再關上
       if (dtr.ready) this._power(false);
       this.offTimer = IGNITION_OFF_DELAY;
       saveOdometer(this._storage(), this.odometer);

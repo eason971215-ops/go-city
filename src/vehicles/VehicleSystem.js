@@ -226,6 +226,7 @@ export class VehicleSystem {
   setRiderColors(car, shirt, helmet) {
     const rider = car.inst?.rider;
     if (!rider) return;
+    car.riderColors = { shirt, helmet }; // [上下車] 被拉下車的人穿一樣的
     this.batches.trim.mesh.setColorAt(rider.shirt, _color.set(shirt));
     this.batches.paint.mesh.setColorAt(rider.helmet, _color.set(helmet));
   }
@@ -363,7 +364,7 @@ export class VehicleSystem {
   _updateRider(car) {
     const rider = car.inst?.rider;
     if (!rider) return;
-    const shown = car.driven && car !== this.hiddenRider;
+    const shown = car.driven && car !== this.hiddenRider && !car.noRider; // [上下車] noRider：騎士換成 Boarding 控制的人
     if (shown === car.riderShown) return;
     car.riderShown = shown;
     const { trim, paint } = this.batches;

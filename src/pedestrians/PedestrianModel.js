@@ -21,6 +21,7 @@ import { clamp, lerp } from '../utils/math.js';
 import { pickWeighted } from '../utils/random.js';
 import { paintedPart as part } from '../utils/paint.js';
 import { addNightFill } from '../utils/nightFill.js';
+import { applyPose } from '../player/Poses.js'; // [上下車]
 
 const HIP_HEIGHT = 0.92; // 骨盆離地高度（和玩家角色一樣，腳才會剛好踩在地上）
 const WHITE = '#ffffff'; // 白色的部分會被每個行人自己的顏色取代
@@ -113,6 +114,14 @@ function strap(a, b, width, thick, normal, color) {
   _w.crossVectors(_d, _n);
   _basis.makeBasis(_w, _d, _n).setPosition((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2);
   return part(new BoxGeometry(width, length, thick).applyMatrix4(_basis), color);
+}
+
+/** [上下車] 安全帽（3/4 罩，前面留臉的開口；和 models/scooter.js 的騎士一樣） */
+export function helmetGeometry(color = WHITE) {
+  return mergeGeometries([
+    part(new SphereGeometry(0.138, 14, 10, Math.PI * 1.5 + 0.75, Math.PI * 2 - 1.5, 0, Math.PI * 0.62).scale(1, 0.96, 1.08), color, 0, 0.78, 0.012),
+    part(new BoxGeometry(0.24, 0.02, 0.05), color, 0, 0.825, -0.1),
+  ]);
 }
 
 /**
@@ -224,6 +233,7 @@ function createGeometries() {
       }).concat([part(new BoxGeometry(0.04, 0.005, 0.005), WHITE, 0, 0.772, -0.116)]),
     ),
     bag: bagGeometry(),
+    helmet: helmetGeometry(), // [上下車] 機車騎士
     upperArm: part(new CapsuleGeometry(0.054, 0.17, 2, 8), WHITE, 0, -0.15, 0),
     forearm: part(new CapsuleGeometry(0.047, 0.16, 2, 8), WHITE, 0, -0.125, 0),
     hand: part(hand, WHITE, 0, -0.28, 0),
@@ -274,6 +284,7 @@ const PARTS = [
   ['cap', 1, 'cap'],
   ['glasses', 1, 'glasses'],
   ['bag', 1, 'bag'],
+  ['helmet', 1, 'helmet'], // [上下車]
   ['upperArm', 2, 'arm'],
   ['forearm', 2, 'sleeve'],
   ['hand', 2, 'skin'],
@@ -287,7 +298,7 @@ const PARTS = [
   ['umbrellaCanopy', 1, 'umbrella'],
 ];
 // 沒有這樣東西的人：顏色用預設值（反正不會畫出來）
-const DEFAULT_COLORS = { shaft: SHAFT, umbrella: SHAFT, jacket: WHITE, mask: WHITE, cap: WHITE, glasses: WHITE, bag: WHITE, shopping: WHITE, device: WHITE, screen: WHITE, arm: WHITE };
+const DEFAULT_COLORS = { shaft: SHAFT, umbrella: SHAFT, jacket: WHITE, mask: WHITE, cap: WHITE, glasses: WHITE, bag: WHITE, helmet: WHITE, shopping: WHITE, device: WHITE, screen: WHITE, arm: WHITE };
 // 太小的東西不投射陰影（省效能）
 const NO_SHADOW = new Set(['mask', 'glasses', 'phone', 'phoneScreen']);
 // [人物細節] 不是每個人都有的零件（髮型、外套、口罩…）：有的人才排進去畫（mesh.count = 幾個人有），沒有的人不花顯示卡的力氣
@@ -297,12 +308,13 @@ const SLOTTED = {
   cap: (look) => !!look.cap,
   glasses: (look) => !!look.glasses,
   bag: (look) => !!look.bag,
+  helmet: (look) => !!look.helmet, // [上下車]
   phone: (look) => !!look.phone,
   phoneScreen: (look) => !!look.phone, // [手機]
   shopping: (look) => !!look.shopping,
 };
 for (const [name, style] of HAIR_MESHES) SLOTTED[name] = (look) => (look.hairStyle ?? 'short') === style;
-const ON_TORSO = ['hairShort', 'hairLong', 'hairBun', 'hairPony', 'hairBuzz', 'jacket', 'mask', 'cap', 'glasses', 'bag']; // 跟著上半身動的零件
+const ON_TORSO = ['hairShort', 'hairLong', 'hairBun', 'hairPony', 'hairBuzz', 'jacket', 'mask', 'cap', 'glasses', 'bag', 'helmet']; // 跟著上半身動的零件
 const _slotMatrix = new Matrix4();
 const _slotColor = new Color();
 const ZERO = new Matrix4().makeScale(0, 0, 0);
@@ -503,6 +515,23 @@ export class PedestrianCrowd {
 
   /** 走路、跑步、看手機、跌倒躺在地上的姿勢（和玩家角色的動作做法相同） */
   _pose(ped) {
+    if (ped.act?.pose) {
+      // [上下車] 位置、方向、姿勢都由 Boarding 決定
+      const look = ped.look;
+      const p = ped.position;
+      this._rig ??= { hips: this.hips, knees: this.knees, shoulders: this.shoulders, elbows: this.elbows, body: this.body, torso: this.torso };
+      applyPose(this._rig, ped.act.pose);
+      this.root.position.set(p.x, p.y, p.z);
+      if (ped.act.quaternion) this.root.quaternion.copy(ped.act.quaternion);
+      else this.root.rotation.set(0, ped.yaw, 0);
+      this.root.scale.set(look.width, look.height, look.width);
+      this.hipsMoved = true;
+      return;
+    }
+    if (this.hipsMoved) {
+      this.hipsMoved = false;
+      for (const hip of this.hips) hip.rotation.set(0, 0, 0);
+    }
     const { move, run, fall, look } = ped;
     const idle = 1 - move;
     const s = Math.sin(ped.phase);

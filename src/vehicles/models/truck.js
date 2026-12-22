@@ -1,4 +1,4 @@
-import { buildShell, cabinInfo, carProfile, gaugeOnSightLine, pitchForGauge } from './car.js';
+import { buildShell, cabinInfo, carProfile, doorInfo, gaugeOnSightLine, pitchForGauge } from './car.js';
 import { COLORS, headlight, newParts, plate, rectZ, rgb, taillight } from './common.js';
 import { lerp } from '../../utils/math.js';
 
@@ -145,5 +145,5 @@ export function buildTruck(spec) {
   cabin.viewPitch = pitchForGauge(eye, cabin.gauge, 0.3); // 多往下看一點，看得到大方向盤
   cabin.rearCamera = [0, 2.05, zBed0 + 0.12];
   cabin.interior.rearBands = [[-9, 1.49], [1.76, 9]]; // 駕駛室後面的小窗
-  return { parts, wheels, cabin, frontZ: zF, rearZ: -zF };
+  return { parts, wheels, cabin, doors: doorInfo(profile), frontZ: zF, rearZ: -zF }; // [上下車] doors
 }

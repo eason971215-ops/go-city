@@ -455,11 +455,16 @@ export class PoliceSystem {
       return;
     }
     if (!this.cars?.available) return;
-    this.hostage = { look: ped.look };
-    ped.active = false; // 不見了（被拉上車）；行人系統等一下會在別的地方重新放一個人
-    game.audio?.thud?.();
-    this.report('kidnap', { where: game.navigation?.roadNameAt?.(car.position.x, car.position.z) || null });
-    game.hud.showToast('把路人拉上車了！警察正在追你（停車按 U 放人）', 3200);
+    if (game.passenger) {
+      game.hud.showToast('要坐在駕駛座才能綁架', 2000);
+      return;
+    }
+    // [上下車] 玩家下車抓住路人、押進車裡；抓到的那一刻開始通緝
+    const grabbed = () => {
+      this.hostage = { look: ped.look };
+      this.report('kidnap', { where: game.navigation?.roadNameAt?.(car.position.x, car.position.z) || null });
+    };
+    if (!game.boarding.kidnap(car, ped, grabbed)) game.hud.showToast('這裡太擠了，沒辦法下車抓人', 2200);
   }
 
   _nearestPed(car) {
@@ -479,6 +484,17 @@ export class PoliceSystem {
   /** 放人：人質出現在旁邊的人行道上，跑走 */
   _release(at) {
     const game = this.game;
+    // [上下車] 人質坐在車上：開門讓他下車跑走
+    const where = game.boarding.hostageCar;
+    if (where && Math.hypot(where.position.x - at.x, where.position.z - at.z) > 8) {
+      game.hud.showToast('人質在車上，走近車子再放人（U）', 2200);
+      return;
+    }
+    const freed = () => {
+      this.hostage = null;
+      game.hud.showToast('人質下車跑走了', 2400);
+    };
+    if (game.boarding.release(freed)) return;
     const system = game.pedestrians;
     const hostage = this.hostage;
     this.hostage = null;

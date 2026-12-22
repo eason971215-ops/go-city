@@ -68,6 +68,7 @@ function createPedestrian(index) {
     fall: 0,
     umbrella: 0, // 雨傘張開的程度 0～1
     look: null,
+    act: null, // [上下車] 被拉下車、被綁架的人：{ pose, x, y, z, quaternion }，由 Boarding 控制
   };
 }
 
@@ -139,7 +140,7 @@ export class PedestrianSystem {
 
     this._separate(ctx);
     for (const ped of this.peds) {
-      if (!ped.active) continue;
+      if (!ped.active || ped.act) continue; // [上下車] 位置和姿勢由 Boarding 決定
       if (ped.mode === 'down') this._stepDown(ped, dt);
       else if (ped.mode === 'getup') this._stepGetUp(ped, dt);
       else {
@@ -156,7 +157,7 @@ export class PedestrianSystem {
     const onRoad = this.onRoad;
     onRoad.length = 0;
     for (const ped of this.peds) {
-      if (ped.active && !this.walks.blockAt(ped.position.x, ped.position.z)) onRoad.push(ped);
+      if (ped.active && !ped.act && !this.walks.blockAt(ped.position.x, ped.position.z)) onRoad.push(ped);
     }
     this._render(ctx.camera);
   }
@@ -424,10 +425,10 @@ export class PedestrianSystem {
     }
     for (let i = 0; i < peds.length; i++) {
       const a = peds[i];
-      if (!a.active) continue;
+      if (!a.active || a.act) continue; // [上下車] act：正在演上下車的人
       for (let j = i + 1; j < peds.length; j++) {
         const b = peds[j];
-        if (!b.active) continue;
+        if (!b.active || b.act) continue; // [上下車]
         const dx = b.position.x - a.position.x;
         const dz = b.position.z - a.position.z;
         const d2 = dx * dx + dz * dz;
@@ -453,7 +454,7 @@ export class PedestrianSystem {
     const p = ctx.player.position;
     const reach = RADIUS + ctx.player.radius;
     for (const ped of peds) {
-      if (!ped.active) continue;
+      if (!ped.active || ped.act) continue; // [上下車]
       const dx = ped.position.x - p.x;
       const dz = ped.position.z - p.z;
       const d2 = dx * dx + dz * dz;
@@ -650,7 +651,7 @@ export class PedestrianSystem {
         continue;
       }
       ped.hidden = false;
-      if (cam && ped.mode !== 'down' && (this._frame + ped.index) % 3 !== 0) {
+      if (cam && !ped.act && ped.mode !== 'down' && (this._frame + ped.index) % 3 !== 0) {
         const dx = ped.position.x - cam.x;
         const dz = ped.position.z - cam.z;
         if (dx * dx + dz * dz > FAR_LOD * FAR_LOD) continue;
@@ -658,6 +659,62 @@ export class PedestrianSystem {
       this.crowd.write(ped.index, ped);
     }
     this.crowd.commit();
+  }
+
+  // ---------- [上下車] 借人來演司機、人質 ----------
+
+  /** 借一個人（沒在用的，或離 (x, z) 最遠的），換成 look 的外表；由 Boarding 控制到 giveBack 為止 */
+  borrow(x, z, look) {
+    let best = null;
+    let far = -1;
+    for (const ped of this.peds) {
+      if (ped.act) continue;
+      const d = ped.active ? Math.hypot(ped.position.x - x, ped.position.z - z) : Infinity;
+      if (d > far) {
+        far = d;
+        best = ped;
+      }
+    }
+    if (!best || far < 15) return null;
+    this.takeOver(best, look);
+    return best;
+  }
+
+  /** 這個人開始由 Boarding 控制 */
+  takeOver(ped, look = ped.look) {
+    ped.active = true;
+    ped.mode = 'walk';
+    ped.crossing = null;
+    ped.flee = 0;
+    ped.fall = 0;
+    ped.umbrella = 0;
+    ped.move = 0;
+    ped.run = 0;
+    ped.vx = 0;
+    ped.vz = 0;
+    ped.vy = 0;
+    ped.look = look;
+    this.crowd.setLook(ped.index, look);
+    ped.act = { pose: null, quaternion: null };
+  }
+
+  /** 還給城市：knock = { vx, vz } 時往後跌倒、爬起來再跑走；flee 秒數：直接跑走（0 = 用走的） */
+  giveBack(ped, awayX, awayZ, { knock = null, flee = 6 } = {}) {
+    ped.act = null;
+    ped.threatX = awayX;
+    ped.threatZ = awayZ;
+    ped.plan = 'return'; // 在馬路上：不要被拉回原本的人行道
+    if (knock) {
+      ped.mode = 'down';
+      ped.timer = 1.1;
+      ped.vx = knock.vx;
+      ped.vz = knock.vz;
+      ped.vy = 1.0;
+      ped.fall = 0.15;
+      return;
+    }
+    ped.flee = flee;
+    this._replan(ped, awayX, awayZ);
   }
 
   // ---------- 出現與移走 ----------
@@ -670,6 +727,7 @@ export class PedestrianSystem {
     let budget = RECYCLE_BUDGET;
     for (let n = 0; n < peds.length && budget > 0; n++) {
       const ped = peds[(this._recycleStart + n) % peds.length];
+      if (ped.act) continue; // [上下車]
       const pos = ped.position;
       const distance = ped.active ? Math.hypot(pos.x - focus.x, pos.z - focus.z) : Infinity;
       let move = distance > cfg.despawnFar;

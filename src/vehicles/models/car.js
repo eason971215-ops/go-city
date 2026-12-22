@@ -584,7 +584,25 @@ export function buildCar(spec) {
   const eyeZ = zRf + 0.6;
   const eye = [-(profile.halfW(eyeZ) - spec.tumble) * 0.52, spec.eyeHeight, eyeZ];
   const cabin = cabinInfo(profile, eye, mirrors, { wheelRadius: 0.185, wheelTilt: 0.42 });
-  return { parts, wheels, cabin, frontZ: zF, rearZ: zR };
+  return { parts, wheels, cabin, doors: doorInfo(profile), frontZ: zF, rearZ: zR };
+}
+
+/** [上下車] 車門的範圍（DoorRig 沿著這裡把車門切出來）：zB 是前後車門的分界（兩門車是 null） */
+export function doorInfo(profile) {
+  const { spec, zWs, zRf, zRr, zB, zDoorEnd } = profile;
+  const halfW = spec.width / 2;
+  return {
+    halfW,
+    zWs,
+    zRf,
+    zB: spec.doors === 4 ? zB : null,
+    zEnd: zDoorEnd,
+    belt: spec.belt,
+    y0: spec.sill + 0.12,
+    y1: profile.roofY((zRf + zRr) / 2) - spec.roofRadius + 0.01,
+    xLow: halfW - 0.17,
+    xTop: halfW - spec.tumble - 0.05,
+  };
 }
 
 /**
