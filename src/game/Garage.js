@@ -265,8 +265,8 @@ export class Garage {
     const offsetFromEdge = 0.3 + car.spec.width / 2;
     for (const e of graph.edges) {
       if (e.internal || e.length < 24 || e.half < 2.6) continue;
-      const s0 = graph.trim(e, true, 'right') + 6;
-      const s1 = e.length - graph.trim(e, false, 'right') - 6;
+      const s0 = graph.trim(e, true, 'right') + 10;
+      const s1 = e.length - graph.trim(e, false, 'right') - 10;
       for (let s = s0; s <= s1; s += 4) {
         e.line.at(s, p);
         if (Math.abs(p.x - x) > CURB_RANGE || Math.abs(p.z - z) > CURB_RANGE) continue;

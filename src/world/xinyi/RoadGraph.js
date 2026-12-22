@@ -41,7 +41,9 @@ export function travelSpan(e) {
 }
 
 export const BAY_LENGTH = 6.5; // 路邊停車格一格多長
-const BAY_CORNER = 9; // 離路口轉角多遠才開始有停車格（路口要看得到、轉得過去）
+const BAY_CORNER = 10; // 離路口轉角、停止線、接進來的路至少多遠才有停車格（路口 10 公尺內禁止停車）
+const BAY_BEND = 12 * (Math.PI / 180); // 停車格前後 BAY_CORNER 公尺內，路一共轉超過這個角度就不放（彎道、轉角）
+const BAY_STRAIGHT = 3 * (Math.PI / 180); // 一格的範圍內路要幾乎是直的
 const BAY_BUS_STOP = 17; // 公車站牌前後多遠不能停車
 
 /** 一段折線：x、z 座標與累積長度 s */
@@ -117,6 +119,43 @@ function cornerDistance(h, hn, theta) {
   if (theta >= Math.PI * 0.9) return 0; // 幾乎是直線延續
   const t = (hn + h * Math.cos(theta)) / Math.max(Math.sin(theta), 0.3);
   return clamp(t, 0, 3 * Math.max(h, hn) + 4);
+}
+
+/** [路寬] 路從 s0 到 s1 一共轉了多少角度（左彎右彎都算，弧度） */
+function bendBetween(line, s0, s1) {
+  let total = 0;
+  for (let i = 1; i < line.count - 1; i++) {
+    if (line.s[i] <= s0 || line.s[i] >= s1) continue;
+    const ax = line.x[i] - line.x[i - 1];
+    const az = line.z[i] - line.z[i - 1];
+    const bx = line.x[i + 1] - line.x[i];
+    const bz = line.z[i + 1] - line.z[i];
+    total += Math.abs(Math.atan2(ax * bz - az * bx, ax * bx + az * bz));
+  }
+  return total;
+}
+
+/** [路寬] 這一格（中心、方向、半長）是不是在轉角旁邊：BAY_CORNER 公尺內有別的方向的路，或壓到任何別的路 */
+function nearCorner(near, edge, x, z, tx, tz, half) {
+  const layer = edge.road?.layer ?? 0;
+  for (const { e, ax, az, bx, bz } of near(x, z)) {
+    if (e === edge || (e.road?.layer ?? 0) !== layer) continue; // 高架道路在上面，不算
+    const dx = bx - ax;
+    const dz = bz - az;
+    const len2 = dx * dx + dz * dz;
+    if (len2 < 1e-6) continue;
+    // 斜斜併進來的小路方向差不多，用路口的位置判斷
+    for (const j of [e.a, e.b]) if (j.degree >= 3 && Math.hypot(j.x - x, j.z - z) < half + BAY_CORNER) return true;
+    const crossing = Math.abs(dx * tx + dz * tz) / Math.sqrt(len2) < 0.85;
+    const limit = e.half + (crossing ? BAY_CORNER : 0.8);
+    for (const k of [-half, 0, half]) {
+      const px = x + tx * k;
+      const pz = z + tz * k;
+      const t = clamp(((px - ax) * dx + (pz - az) * dz) / len2, 0, 1);
+      if (Math.hypot(ax + dx * t - px, az + dz * t - pz) < limit) return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -522,12 +561,16 @@ export class RoadGraph {
   }
 
   /**
-   * [路寬] 路邊停車格：從離路口 BAY_CORNER 公尺的地方開始，一格 BAY_LENGTH 公尺，
-   * 避開斑馬線和公車站牌。每一邊連續的一排放在 e.bayRuns：{ side, from, to, count }
+   * [路寬] 路邊停車格：一格 BAY_LENGTH 公尺，每一格都是直的長方形。
+   * 避開路口（轉角、停止線、旁邊接進來的路 BAY_CORNER 公尺內）、彎道、斑馬線和公車站牌。
+   * 每一邊連續的一排放在 e.bayRuns：{ side, sign, from, to, count, bays }
    */
   _placeBays() {
     const stops = this.map.points?.busStops ?? [];
-    const p = { x: 0, z: 0, tx: 1, tz: 0 };
+    const near = this._segmentGrid();
+    const a = { x: 0, z: 0, tx: 1, tz: 0 };
+    const b = { x: 0, z: 0, tx: 1, tz: 0 };
+    const half = BAY_LENGTH / 2;
     for (const e of this.edges) {
       e.bayRuns = [];
       const middle = travelSpan(e).mid;
@@ -535,35 +578,47 @@ export class RoadGraph {
         const key = side === 'right' ? 'parkRight' : 'parkLeft';
         if (!e[key]) continue;
         const sign = side === 'right' ? 1 : -1;
-        const from = Math.max(this.trim(e, true, side), e.markFrom - 4) + BAY_CORNER;
-        const to = Math.min(e.length - this.trim(e, false, side), e.markTo + 4) - BAY_CORNER;
+        const from = Math.max(this.trim(e, true, side), e.markFrom) + BAY_CORNER;
+        const to = Math.min(e.length - this.trim(e, false, side), e.markTo) - BAY_CORNER;
         const blocked = e.crosswalks.map((c) => [c.s - 6, c.s + 6]);
         for (let i = 0; i < stops.length; i += 2) {
           const s = nearestS(e.line, stops[i], stops[i + 1], e.half + 9);
           if (s !== null) blocked.push([s - BAY_BUS_STOP, s + BAY_BUS_STOP]);
         }
-        blocked.sort((u, v) => u[0] - v[0]);
-        let at = from;
-        const add = (end) => {
-          const count = Math.floor((end - at) / BAY_LENGTH);
-          if (count < 1) return;
-          e.bayRuns.push({ side, sign, from: at, to: at + count * BAY_LENGTH, count });
-          // 順著那一側的車流方向停：雙向道路的左邊車頭朝反方向
-          const dir = side === 'left' && !e.oneway ? -1 : 1;
-          for (let k = 0; k < count; k++) {
-            const s = at + (k + 0.5) * BAY_LENGTH;
-            e.line.at(s, p);
-            const off = sign * (e.half - PARK / 2);
-            this.bays.push({ x: p.x - p.tz * off, z: p.z + p.tx * off, yaw: Math.atan2(-p.tx * dir, -p.tz * dir), edge: e, s, side });
+        const off = sign * (e.half - PARK / 2);
+        // 順著那一側的車流方向停：雙向道路的左邊車頭朝反方向
+        const dir = side === 'left' && !e.oneway ? -1 : 1;
+        let run = null;
+        for (let at = from; at + BAY_LENGTH <= to; ) {
+          const end = at + BAY_LENGTH;
+          let bay = null;
+          if (!blocked.some(([u, v]) => u < end && v > at) && bendBetween(e.line, at, end) <= BAY_STRAIGHT && bendBetween(e.line, at - BAY_CORNER, end + BAY_CORNER) <= BAY_BEND) {
+            // 方向用這一格頭尾連成的直線
+            e.line.at(at, a);
+            e.line.at(end, b);
+            const length = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+            const tx = (b.x - a.x) / length;
+            const tz = (b.z - a.z) / length;
+            const x = (a.x + b.x) / 2 - tz * off;
+            const z = (a.z + b.z) / 2 + tx * off;
+            if (!nearCorner(near, e, x, z, tx, tz, half)) bay = { x, z, yaw: Math.atan2(-tx * dir, -tz * dir), edge: e, s: at + half, side, tx, tz };
           }
-        };
-        for (const [a, b] of blocked) {
-          if (b <= at || a >= to) continue;
-          add(Math.min(a, to));
-          at = Math.max(at, b);
+          if (!bay) {
+            run = null;
+            at += 1;
+            continue;
+          }
+          if (!run) {
+            run = { side, sign, from: at, to: at, count: 0, bays: [] };
+            e.bayRuns.push(run);
+          }
+          run.bays.push(bay);
+          run.count++;
+          run.to = end;
+          this.bays.push(bay);
+          at = end;
         }
-        add(to);
-        if (!e.bayRuns.some((run) => run.side === side)) e[key] = 0; // 一格都放不下：這一邊還給車道
+        if (!e.bayRuns.some((r) => r.side === side)) e[key] = 0; // 一格都放不下：這一邊還給車道
       }
       // 停車格拿掉後中線會移動，停止線跟著改
       const { mid } = travelSpan(e);
@@ -574,6 +629,29 @@ export class RoadGraph {
         }
       }
     }
+  }
+
+  /** [路寬] 所有路段的每一小段，依位置分格（找停車格旁邊有哪些路）：回傳 (x, z) 附近的小段 */
+  _segmentGrid() {
+    const SIZE = 40;
+    const cells = new Map();
+    for (const e of this.edges) {
+      const { x, z, count } = e.line;
+      const reach = e.half + BAY_CORNER + BAY_LENGTH;
+      for (let i = 0; i < count - 1; i++) {
+        const item = { e, ax: x[i], az: z[i], bx: x[i + 1], bz: z[i + 1] };
+        const x1 = Math.floor((Math.max(x[i], x[i + 1]) + reach) / SIZE);
+        const z1 = Math.floor((Math.max(z[i], z[i + 1]) + reach) / SIZE);
+        for (let ix = Math.floor((Math.min(x[i], x[i + 1]) - reach) / SIZE); ix <= x1; ix++) {
+          for (let iz = Math.floor((Math.min(z[i], z[i + 1]) - reach) / SIZE); iz <= z1; iz++) {
+            const k = ix * 100000 + iz;
+            if (!cells.has(k)) cells.set(k, []);
+            cells.get(k).push(item);
+          }
+        }
+      }
+    }
+    return (px, pz) => cells.get(Math.floor(px / SIZE) * 100000 + Math.floor(pz / SIZE)) ?? [];
   }
 
   /** [路寬] (x, z) 附近 range 公尺內的停車格，近的在前面（自己的車找車位用） */

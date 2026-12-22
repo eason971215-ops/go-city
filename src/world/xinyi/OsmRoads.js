@@ -1,7 +1,7 @@
 import { Color, Group, MeshStandardMaterial } from 'three';
 import { DrapeBuilder } from './DrapeBuilder.js';
 import { SurfaceGrid } from './SurfaceGrid.js';
-import { CROSSWALK_WIDTH, Polyline, lanesPerDirection, travelSpan } from './RoadGraph.js';
+import { CROSSWALK_WIDTH, Polyline, lanesPerDirection, travelSpan, BAY_LENGTH } from './RoadGraph.js';
 import { PARK } from './RoadWidening.js';
 import { staticMesh } from '../../utils/meshes.js';
 import { createRandom } from '../../utils/random.js';
@@ -476,17 +476,19 @@ function drawLaneMarkings(b, e) {
     if (!e.parkRight) solid(h - 0.5, h - 0.38, WHITE);
     if (!e.parkLeft) solid(-h + 0.38, -h + 0.5, WHITE);
   }
-  // [路寬] 路邊停車格：靠車道那一條長線，每一格一條短線隔開
-  const p = { x: 0, z: 0, tx: 1, tz: 0 };
+  // [路寬] 路邊停車格：每一格自己畫成直的長方形（靠車道的長線＋前後的短線），不跟著路彎
   for (const run of e.bayRuns ?? []) {
-    const inner = run.sign * (h - PARK);
-    solid(Math.min(inner - 0.06, inner + 0.06), Math.max(inner - 0.06, inner + 0.06), WHITE, [[run.from - 0.06, run.to + 0.06]]);
-    for (let k = 0; k <= run.count; k++) {
-      e.line.at(run.from + ((run.to - run.from) * k) / run.count, p);
-      const at = (a, l) => [p.x + p.tx * a - p.tz * l, p.z + p.tz * a + p.tx * l];
-      const outer = run.sign * (h - 0.1);
-      b.convexFan([at(-0.06, inner), at(0.06, inner), at(0.06, outer), at(-0.06, outer)], Y.mark, WHITE);
-    }
+    const depth = PARK - 0.1;
+    run.bays.forEach((bay, k) => {
+      const quad = (a0, a1, l0, l1) => b.convexFan([[a0, l0], [a1, l0], [a1, l1], [a0, l1]].map(([along, l]) => [bay.x + bay.tx * along - bay.tz * l, bay.z + bay.tz * along + bay.tx * l]), Y.mark, WHITE);
+      const half = BAY_LENGTH / 2;
+      const inner = -run.sign * (PARK / 2);
+      const outer = inner + run.sign * depth;
+      const [l0, l1] = inner < outer ? [inner, outer] : [outer, inner];
+      quad(-half - 0.06, half + 0.06, inner - 0.06, inner + 0.06);
+      quad(-half - 0.06, -half + 0.06, l0, l1);
+      if (k === run.count - 1) quad(half - 0.06, half + 0.06, l0, l1);
+    });
   }
   // 路緣塗紅線（禁止臨時停車）：主要道路，還有停車格旁邊不能停的地方（路口、斑馬線、公車站）
   for (const side of ['right', 'left']) {
