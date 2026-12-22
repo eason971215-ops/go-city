@@ -50,7 +50,7 @@ export function metroStation(door, rand, arrive = false) {
   room.box(4.2, 0, -9.4, W / 2, 3.0, -0.4, '#c9ced4', { solid: true });
   room.box(4.15, 1.0, -7.5, 4.25, 1.1, -2.5, '#8a9096', { mat: 'gloss' });
   room.sign(['詢問處'], 4.12, 2.3, -5, 2.0, 0.5, '-x', { bg: '#3a4048', fg: '#ffffff' });
-  room.person(5.0, -5, '-x', { jacket: '#2a4d7a', pants: '#1f2a3a', collar: '#ffffff', skin: rand.pick(SKINS), hair: rand.pick(HAIRS), backpack: null });
+  room.person(5.0, -5, '-x', { jacket: '#2a4d7a', pants: '#1f2a3a', collar: '#ffffff', skin: rand.pick(SKINS), hair: rand.pick(HAIRS), backpack: null, uniform: true });
 
   // 閘門
   for (let x = -W / 2 + 0.6; x <= 3.9; x += 1.45) {

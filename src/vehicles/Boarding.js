@@ -2,8 +2,10 @@ import { Mesh, Quaternion, Vector3 } from 'three';
 import { DoorRig, doorsOf } from './DoorRig.js';
 import { seatEye, seatsFor } from './Seats.js';
 import { PLAYER_RIDER } from './VehicleSystem.js';
-import { helmetGeometry, randomLook } from '../pedestrians/PedestrianModel.js';
+import { randomLook } from '../pedestrians/PedestrianModel.js';
+import { HEAD_SIZE, NECK, bake, part } from '../player/Anatomy.js';
 import { DRAGGED, DRIVING, GRAB, HANDS_UP, PULL, PUSH, REACH, RIDING, SCARED_SEAT, SEATED, STAND, applyPose, mixPose, pose, stepIn, swingOver, walkPose } from '../player/Poses.js';
+import { inUniform } from '../player/People.js';
 import { createRandom } from '../utils/random.js';
 import { clamp, dampAngle, lerp, wrapAngle } from '../utils/math.js';
 
@@ -92,11 +94,14 @@ export class Boarding {
       body: c.body,
       torso: c.torso,
     };
-    this.helmet = new Mesh(helmetGeometry(PLAYER_RIDER.helmet), c._material);
+    this.helmet = new Mesh(bake(part('helmet'), PLAYER_RIDER.helmet), c._material);
     this.helmet.castShadow = true;
     this.helmet.visible = false;
-    c.torso.add(this.helmet);
+    this.helmet.scale.setScalar(HEAD_SIZE);
+    this.helmet.position.set(...NECK).multiplyScalar(1 - HEAD_SIZE); // 和頭一樣以脖子為中心放大
+    c.headInner.add(this.helmet);
     this._stowed = false;
+    this._riding = null; // 正在騎的機車（主角自己演騎士）
     this.animated = false; // 最近一次上車有沒有演動作（P1 超跑用：車門要不要再開一次）
   }
 
@@ -286,11 +291,18 @@ export class Boarding {
       return;
     }
     const car = game.mode === 'driving' ? game.vehicle : null;
-    this.helmet.visible = car?.spec.kind === 'scooter' && game.seat !== 'driver';
-    if (car && third && (car.custom || (this.rig.car === car && this.rig.body))) {
+    // 自己騎機車、看得到自己的時候：批次裡的騎士換成真正的主角
+    const riding = car && third && car.spec.kind === 'scooter' && game.seat === 'driver' ? car : null;
+    if (riding !== this._riding) {
+      if (this._riding) this._hideRider(this._riding, false);
+      if (riding) this._hideRider(riding, true);
+      this._riding = riding;
+    }
+    this.helmet.visible = car?.spec.kind === 'scooter';
+    if (car && third && (riding || car.custom || (this.rig.car === car && this.rig.body))) {
       this._seat ??= new Actor(game);
       const driver = game.seat === 'driver';
-      this._sit(this._seat, car, game.seat, driver ? -1 : 1, driver ? DRIVING : SEATED);
+      this._sit(this._seat, car, game.seat, driver ? -1 : 1, riding ? RIDING : driver ? DRIVING : SEATED);
       this._seat.apply();
       character.visible = true;
       this._stowed = true;
@@ -627,12 +639,15 @@ export class Boarding {
     const { game } = this;
     const { pedestrians } = game;
     if (!pedestrians?.borrow) return null;
-    const look = { ...randomLook(this.rand, pedestrians.temperature), phone: false, screen: null, shopping: null, umbrella: null, bag: null };
-    const wear = (shirt, pants) => Object.assign(look, { shirt, jacket: null, arm: shirt, sleeve: shirt, pants, legs: pants });
+    let look = { ...randomLook(this.rand, pedestrians.temperature), phone: false, screen: null, shopping: null, umbrella: null, bag: null, backpack: null };
+    const wear = (shirt, pants) => (look = inUniform(look, { shirt, pants })); // [人物細緻] 制服：臉和身材還是每個人不一樣
     const scooter = car.spec.kind === 'scooter';
     if (scooter) {
-      wear(car.riderColors?.shirt ?? '#2f3a4c', '#2c3646');
-      Object.assign(look, { helmet: car.riderColors?.helmet ?? '#f4f4f2', hairStyle: 'buzz', cap: null, skin: '#d6a07a', shoes: '#e6e6e2', width: 1, height: 1 });
+      // 就是剛剛在騎車的那個人
+      const rider = car.model.rider?.[car.riderVariant ?? 0]?.look;
+      if (rider) look = { ...rider, phone: false, screen: null, shopping: null, umbrella: null, bag: null };
+      wear(car.riderColors?.shirt ?? '#2f3a4c', rider?.pants ?? '#2c3646');
+      Object.assign(look, { helmet: car.riderColors?.helmet ?? '#f4f4f2', cap: null, top: 'zip', accent: '#e8e6e0', width: 1, height: 1 });
     } else if (game.police?.cars?.isCop?.(car)) {
       wear('#24427a', '#1b2433');
       Object.assign(look, { cap: '#1b2f5a', hairStyle: 'short', glasses: null });

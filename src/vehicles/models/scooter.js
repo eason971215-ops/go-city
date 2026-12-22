@@ -1,13 +1,15 @@
-import { CapsuleGeometry, Matrix4, Quaternion, SphereGeometry, Vector3 } from 'three';
+import { Color, Matrix3, Matrix4, Object3D, Vector3 } from 'three';
 import { PartBuilder, fullOutline, loft } from '../PartBuilder.js';
 import { CH_HEAD, CH_TAIL, COLORS, newParts, plate, rectZ, rgb } from './common.js';
 import { lerp } from '../../utils/math.js';
+import { createRandom } from '../../utils/random.js';
+import { HEAD_DROP, HEAD_SIZE, NECK, morphFace, part } from '../../player/Anatomy.js'; // [人物細緻]
+import { distinct, randomPerson } from '../../player/People.js';
+import { RIDING, applyPose } from '../../player/Poses.js';
+import { WHITE_UV } from '../decals.js';
 
 const INNER = rgb('#2b2d30'); // 擋風板內側、座墊前方的灰色塑膠
 const MAT = rgb('#18191b'); // 腳踏板的橡膠墊
-const SKIN = rgb('#d6a07a');
-const PANTS = rgb('#2c3646');
-const SHOES = rgb('#e6e6e2');
 
 export const SCOOTER_PIVOT_Z = -0.53; // 龍頭轉動的軸
 
@@ -119,70 +121,95 @@ function fender(builder, center, radius, from, to, width, color, segments = 6) {
   }
 }
 
-const _m = new Matrix4();
-const _q = new Quaternion();
-const _a = new Vector3();
-const _b = new Vector3();
-const UP = new Vector3(0, 1, 0);
-
-/** 圓柱形的肢體（膠囊）：從 a 到 b，半徑 r */
-function limb(builder, a, b, r, color, scale = [1, 1, 1]) {
-  _a.fromArray(a);
-  _b.fromArray(b);
-  const length = _a.distanceTo(_b);
-  const geometry = new CapsuleGeometry(r, Math.max(0.001, length), 3, 8);
-  const dir = _b.clone().sub(_a).normalize();
-  _q.setFromUnitVectors(UP, dir);
-  _m.compose(_a.clone().add(_b).multiplyScalar(0.5), _q, new Vector3(...scale));
-  builder.addGeometry(geometry, _m, color);
-  geometry.dispose();
-}
-
-function sphere(builder, c, r, color, scale = [1, 1, 1], options = null) {
-  const geometry = options
-    ? new SphereGeometry(r, 14, 10, options.phiStart, options.phiLength, options.thetaStart, options.thetaLength)
-    : new SphereGeometry(r, 12, 9);
-  _m.compose(new Vector3(...c), _q.identity(), new Vector3(...scale));
-  builder.addGeometry(geometry, _m, color);
-  geometry.dispose();
-}
+const RIDERS = 10; // 幾種不同的騎士
 
 /**
- * 機車騎士（坐在前座）：三個部分分開，顏色才能每台不一樣
- *   fixed 皮膚、褲子、鞋子（固定顏色）；shirt 上衣（每台車換顏色）；helmet 安全帽（每台車換顏色）
+ * [人物細緻] 機車騎士：和路人同一套身體零件（player/Anatomy.js），擺成騎車的姿勢。做 RIDERS 個長得不一樣的人，每台車挑一個。
+ * 每個人分成三個部分，顏色才能每台不一樣：
+ *   fixed 臉、手、褲子、鞋子；shirt 外套（每台車換顏色）；helmet 安全帽（每台車換顏色）
  */
-function buildRider() {
-  const fixed = new PartBuilder();
-  const shirt = new PartBuilder();
-  const helmet = new PartBuilder();
-  const W = COLORS.white;
-  // 下半身
-  fixed.obox([0, 0.93, 0.3], [0.16, 0, 0], [0, 0.07, 0], [0, 0, 0.11], PANTS);
-  for (const s of [1, -1]) {
-    limb(fixed, [s * 0.1, 0.93, 0.3], [s * 0.15, 0.83, -0.12], 0.075, PANTS);
-    limb(fixed, [s * 0.15, 0.83, -0.12], [s * 0.13, 0.44, -0.19], 0.06, PANTS);
-    fixed.obox([s * 0.13, 0.395, -0.25], [0.05, 0, 0], [0, 0.035, 0], [0, 0, 0.1], SHOES);
-    // 手
-    sphere(fixed, [s * 0.27, 1.045, -0.455], 0.042, SKIN, [1, 0.85, 1.1]);
-  }
-  // 脖子、臉
-  limb(fixed, [0, 1.4, 0.17], [0, 1.49, 0.15], 0.05, SKIN);
-  sphere(fixed, [0, 1.585, 0.135], 0.1, SKIN, [0.92, 1.05, 1]);
-  // 上衣：身體、手臂
-  limb(shirt, [0, 0.98, 0.29], [0, 1.33, 0.19], 0.13, W, [1.35, 1, 1]);
-  for (const s of [1, -1]) {
-    limb(shirt, [s * 0.19, 1.35, 0.17], [s * 0.24, 1.17, -0.1], 0.052, W);
-    limb(shirt, [s * 0.24, 1.17, -0.1], [s * 0.265, 1.06, -0.4], 0.045, W);
-  }
-  // 安全帽（3/4 罩，前面留臉的開口）
-  sphere(helmet, [0, 1.615, 0.15], 0.138, W, [1, 0.96, 1.08], {
-    phiStart: Math.PI * 1.5 + 0.75,
-    phiLength: Math.PI * 2 - 1.5,
-    thetaStart: 0,
-    thetaLength: Math.PI * 0.62,
+function buildRiders() {
+  const rand = createRandom(2718);
+  const looks = [];
+  // 骨架：root（腳底）→ body → torso → 頭、手臂；body → 腿
+  const node = (parent, x = 0, y = 0, z = 0) => {
+    const o = new Object3D();
+    o.position.set(x, y, z);
+    parent?.add(o);
+    return o;
+  };
+  const root = node(null, 0, 0.47, 0.3);
+  const body = node(root);
+  const torso = node(body);
+  const head = node(torso, NECK[0], NECK[1] - HEAD_DROP, NECK[2]);
+  const shoulders = [-1, 1].map((s) => node(torso, s * 0.196, 0.482, 0.005));
+  const elbows = shoulders.map((o) => node(o, 0, -0.29, 0));
+  const hips = [-1, 1].map((s) => node(body, s * 0.084, -0.04, 0));
+  const knees = hips.map((o) => node(o, 0, -0.42, 0));
+  applyPose({ hips, knees, shoulders, elbows, body, torso }, RIDING);
+  head.rotation.x = 0.2; // 身體往前傾，頭抬起來看前面
+  root.updateMatrixWorld(true);
+  const matrix = new Matrix4();
+  const scale = new Matrix4();
+  const normalMatrix = new Matrix3();
+  const p = new Vector3();
+  const n = new Vector3();
+  const c = new Color();
+
+  return Array.from({ length: RIDERS }, () => {
+    const look = distinct(() => randomPerson(rand, 18), looks);
+    looks.push(look);
+    const out = { look, fixed: new PartBuilder(), shirt: new PartBuilder(), helmet: new PartBuilder() };
+    /** main、alt：顏色，或 'shirt'／'helmet'（每台車自己的顏色，放進另一個零件） */
+    const add = (name, at, main, alt, size = [1, 1, 1], pivot = null) => {
+      const g = part(name, 0);
+      const { position, normal, color, mask, region } = g.attributes;
+      matrix.copy(at.matrixWorld).multiply(scale.makeScale(...size));
+      if (pivot) matrix.multiply(scale.makeTranslation(-pivot[0], -pivot[1], -pivot[2]));
+      normalMatrix.getNormalMatrix(matrix);
+      const paint = [main, alt].map((v) => (v === 'shirt' || v === 'helmet' ? [1, 1, 1] : c.set(v).toArray()));
+      const index = g.index.array;
+      const maps = { fixed: new Map(), shirt: new Map(), helmet: new Map() };
+      for (let t = 0; t < index.length; t += 3) {
+        const slot = mask.getX(index[t]) ? main : mask.getY(index[t]) ? alt : 'fixed';
+        const kind = slot === 'shirt' || slot === 'helmet' ? slot : 'fixed';
+        const builder = out[kind];
+        for (let k = 0; k < 3; k++) {
+          const i = index[t + k];
+          let v = maps[kind].get(i);
+          if (v === undefined) {
+            p.fromBufferAttribute(position, i);
+            if (region.getX(i) > 0) p.set(...morphFace([p.x, p.y, p.z], region.getX(i), look.face.a, look.face.b));
+            p.applyMatrix4(matrix);
+            n.fromBufferAttribute(normal, i).applyMatrix3(normalMatrix).normalize();
+            const tone = mask.getX(i) ? paint[0] : mask.getY(i) ? paint[1] : [1, 1, 1];
+            v = builder.vertex([p.x, p.y, p.z], [n.x, n.y, n.z], WHITE_UV, [color.getX(i) * tone[0], color.getY(i) * tone[1], color.getZ(i) * tone[2]]);
+            maps[kind].set(i, v);
+          }
+          builder.indices.push(v);
+        }
+      }
+    };
+    const { shape } = look;
+    const limb = [shape.limb, 1, shape.limb];
+    const headSize = look.face.head.map((v) => v * HEAD_SIZE);
+    const sex = look.woman ? 'woman' : 'man';
+    add('head', head, look.skin, look.hair, headSize, NECK);
+    if (look.beard) add(`beard:${look.beard}`, head, look.hair, look.hair, headSize, NECK);
+    if (look.glasses) add('glasses', head, look.glasses, look.glasses, headSize, NECK);
+    if (look.mask) add('mask', head, look.mask, look.mask, headSize, NECK);
+    add('helmet', head, 'helmet', 'helmet', headSize.map((v) => v * 1.01), NECK);
+    add(`top:zip:${sex}`, torso, 'shirt', '#e8e6e0', [shape.shoulder, 1, shape.chest]);
+    if (look.backpack) add('backpack', torso, look.backpack, look.backpack, [shape.shoulder, 1, shape.chest]);
+    add(`pelvis:${sex}`, body, look.pants, look.pants, [shape.hip, 1, shape.belly]);
+    for (const k of [0, 1]) {
+      add('upperArm:long', shoulders[k], 'shirt', look.skin, limb);
+      add(`forearm:long:${k ? 1 : -1}`, elbows[k], 'shirt', look.skin, limb);
+      add('thigh:pants', hips[k], look.pants, look.skin, limb);
+      add('shin:pants:sneaker', knees[k], look.pants, look.shoes, limb);
+    }
+    return out;
   });
-  helmet.beam([-0.12, 1.66, 0.04], [0.12, 1.66, 0.04], 0.04, 0.02, W); // 帽簷
-  return { fixed, shirt, helmet };
 }
 
 /** 機車：車身、座墊、龍頭（會跟著轉向）、騎士 */
@@ -256,7 +283,7 @@ export function buildScooter(spec) {
   parts.glass.box(0.2, 0.27, 0.45, 0.235, 0.35, 0.8, COLORS.chrome);
   parts.trim.box(0.08, 0.2, 0.3, 0.2, 0.26, 0.42, COLORS.darkMetal);
 
-  const rider = buildRider();
+  const rider = buildRiders();
   const wheels = [-1, 1].map((sign) => ({
     x: 0,
     y: spec.wheelRadius,

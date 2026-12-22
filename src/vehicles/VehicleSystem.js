@@ -120,6 +120,7 @@ export class VehicleSystem {
     this.batches = B;
 
     // 1) 建立每台車，登記需要的幾何體與實例數量
+    let riders = 0;
     plan.forEach((entry, index) => {
       const spec = CAR_TYPES[entry.type];
       const car = new Vehicle({ id: index, type: entry.type, spec, color: entry.color, config: this.config });
@@ -155,9 +156,10 @@ export class VehicleSystem {
         B.lights.need(k, model.steer.lights);
       }
       if (model.rider) {
-        B.trim.need('rider:fixed', model.rider.fixed);
-        B.trim.need('rider:shirt', model.rider.shirt);
-        B.paint.need('rider:helmet', model.rider.helmet);
+        const v = (car.riderVariant = riders++ % model.rider.length); // [人物細緻] 騎士有好幾種人
+        B.trim.need(`rider:fixed:${v}`, model.rider[v].fixed);
+        B.trim.need(`rider:shirt:${v}`, model.rider[v].shirt);
+        B.paint.need(`rider:helmet:${v}`, model.rider[v].helmet);
       }
     });
     for (const batch of Object.values(B)) batch.create(this.root);
@@ -185,7 +187,8 @@ export class VehicleSystem {
         inst.steer = { paint: B.paint.add(k), trim: B.trim.add(k), glass: B.glass.add(k), lights: B.lights.add(k) };
       }
       if (model.rider) {
-        inst.rider = { fixed: B.trim.add('rider:fixed'), shirt: B.trim.add('rider:shirt'), helmet: B.paint.add('rider:helmet') };
+        const v = car.riderVariant;
+        inst.rider = { fixed: B.trim.add(`rider:fixed:${v}`), shirt: B.trim.add(`rider:shirt:${v}`), helmet: B.paint.add(`rider:helmet:${v}`) };
       }
       car.inst = inst;
       car.riderShown = Boolean(inst.rider); // 有騎士的先當作看得到，下面第一次更新時再依狀況隱藏

@@ -1,82 +1,65 @@
-import { BoxGeometry, CapsuleGeometry, CylinderGeometry, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, SphereGeometry } from 'three';
+import { BoxGeometry, CylinderGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp, damp, dampAngle, lerp } from '../utils/math.js';
-import { paintedPart as part } from '../utils/paint.js';
 import { addNightFill } from '../utils/nightFill.js';
+import { HAIR_IDS, HEAD_DROP, HEAD_SIZE, NECK, bake, part } from './Anatomy.js'; // [人物細緻]
 
 const HIP_HEIGHT = 0.92; // 骨盆離地高度（公尺）
 const SIT_HIP_HEIGHT = 0.58; // 坐在椅子上時骨盆的高度
+const SHOULDER_X = 0.196; // 肩膀、髖部的關節離身體中間多遠
+const HIP_X = 0.084;
 const STEP_MARKS = [Math.PI / 2, Math.PI * 1.5]; // 步伐循環中兩隻腳各踩地一次的位置
 
 /** 角色配色：GO CITY 的探險者，橘色外套、深藍褲子、白色球鞋 */
 const COLORS = {
   skin: '#e2b48d',
   hair: '#2a201b',
-  eyes: '#1b1b1d',
   jacket: '#e8613c',
   collar: '#f2efe8',
   pants: '#2c3646',
   shoes: '#f3f3f0',
-  soles: '#3b3b3d',
+  soles: '#e4e1da',
   backpack: '#2e4b5a',
 };
 
-/**
- * 頭髮（美髮店可以換）：C.hairStyle 'short' 短髮（原本的）、'buzz' 平頭、'long' 長髮、'bun' 丸子頭；顏色 C.hair。
- * 角色面向 -Z，後腦勺在 +Z。
- */
-function hairParts(C) {
-  const style = C.hairStyle ?? 'short';
-  if (style === 'buzz') {
-    // 貼著頭皮的短髮：前面的髮際線在眉毛上面，後面剃到脖子
-    return [part(new SphereGeometry(0.119, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.5).rotateX(0.38), C.hair, 0, 0.758, 0.008)];
-  }
-  const cap = part(new SphereGeometry(0.124, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.56), C.hair, 0, 0.765, 0.01);
-  if (style === 'long') {
-    return [
-      cap,
-      part(new BoxGeometry(0.22, 0.26, 0.075), C.hair, 0, 0.665, 0.08), // 披在背後
-      part(new BoxGeometry(0.035, 0.17, 0.11), C.hair, -0.108, 0.705, 0.035), // 蓋住耳朵
-      part(new BoxGeometry(0.035, 0.17, 0.11), C.hair, 0.108, 0.705, 0.035),
-    ];
-  }
-  if (style === 'bun') return [cap, part(new SphereGeometry(0.058, 12, 10), C.hair, 0, 0.885, 0.045)];
-  return [cap];
-}
+/** 主角的臉（NPC 的臉由 People.js 抽，不會用到這一張） */
+const PLAYER_FACE = { a: [0.02, 0.001, 0, 0.02], b: [0.04, 0, 0, 0.04], head: [1, 1, 1] };
 
+/** 這個人的每個零件（同樣的關節合併成一個幾何體）。C：顏色和款式，見 CharacterModel 的說明 */
 function createGeometries(C) {
-  const pelvis = part(new BoxGeometry(0.34, 0.2, 0.22), C.pants, 0, -0.05, 0);
+  const body = C.woman ? 'woman' : 'man';
+  const shape = C.shape ?? { shoulder: 1, chest: 1, belly: 1, hip: 1, limb: 1 };
+  const top = C.top ?? 'zip';
+  const short = C.sleeves === 'short';
+  const bottom = C.bottom ?? 'pants';
+  const arm = top === 'suit' ? C.jacket : (C.arms ?? C.jacket); // arms：袖子的顏色和身體不一樣（棒球外套）
+  const face = C.face ?? PLAYER_FACE;
+  const head = { face, scale: face.head.map((v) => v * HEAD_SIZE), pivot: NECK };
+  const limb = [shape.limb, 1, shape.limb];
 
-  const handGeometry = new SphereGeometry(0.052, 10, 8);
-  handGeometry.scale(0.85, 1.1, 1);
+  const headParts = [bake(part('head'), C.skin, C.hair, head), bake(part(`hair:${HAIR_IDS.includes(C.hairStyle) ? C.hairStyle : 'short'}`), C.hair, C.hair, head)];
+  if (C.beard) headParts.push(bake(part(`beard:${C.beard}`), C.hair, C.hair, head));
+  if (C.glasses) headParts.push(bake(part('glasses'), C.glasses, C.glasses, head));
 
-  const parts = [
-    part(new BoxGeometry(0.34, 0.27, 0.21), C.jacket, 0, 0.13, 0), // 腹部
-    part(new BoxGeometry(0.42, 0.31, 0.25), C.jacket, 0, 0.37, 0), // 胸口
-    part(new CylinderGeometry(0.075, 0.085, 0.08, 12), C.collar, 0, 0.55, 0), // 衣領
-    part(new CylinderGeometry(0.05, 0.056, 0.12, 10), C.skin, 0, 0.61, 0), // 脖子
-    part(new SphereGeometry(0.115, 18, 14), C.skin, 0, 0.75, 0), // 頭
-    ...hairParts(C), // 頭髮
-    part(new BoxGeometry(0.026, 0.032, 0.02), C.eyes, -0.043, 0.765, -0.106), // 眼睛
-    part(new BoxGeometry(0.026, 0.032, 0.02), C.eyes, 0.043, 0.765, -0.106),
-  ];
-  if (C.backpack) parts.push(part(new BoxGeometry(0.3, 0.34, 0.12), C.backpack, 0, 0.3, 0.185)); // 背包（店員沒有）
-  const torso = mergeGeometries(parts);
+  const torsoParts = [bake(part(`top:${top}:${body}`), C.jacket, C.collar, { scale: [shape.shoulder, 1, shape.chest] })];
+  if (C.backpack) torsoParts.push(bake(part('backpack'), C.backpack, C.backpack, { scale: [shape.shoulder, 1, shape.chest] })); // 背包（店員沒有）
 
+  const pelvisParts = [bake(part(`pelvis:${body}`), C.pants, C.pants, { scale: [shape.hip, 1, shape.belly] })];
+  if (C.skirt) pelvisParts.push(bake(part(`skirt:${C.skirt}`), C.pants, C.pants, { scale: [shape.hip, 1, shape.belly] }));
+
+  const thigh = bottom === 'skirt' ? 'bare' : bottom === 'shorts' ? 'shorts' : 'pants';
+  const shin = bottom === 'skirt' || bottom === 'shorts' ? 'bare' : bottom === 'wide' ? 'wide' : 'pants';
+  const sleeve = short ? 'bare' : 'long';
   return {
-    pelvis,
-    torso,
-    upperArm: part(new CapsuleGeometry(0.06, 0.18, 4, 10), C.jacket, 0, -0.15, 0),
-    forearm: mergeGeometries([
-      part(new CapsuleGeometry(0.052, 0.17, 4, 10), C.jacket, 0, -0.125, 0),
-      part(handGeometry, C.skin, 0, -0.29, 0),
-    ]),
-    thigh: part(new CapsuleGeometry(0.078, 0.27, 4, 10), C.pants, 0, -0.21, 0),
-    shin: mergeGeometries([
-      part(new CapsuleGeometry(0.065, 0.27, 4, 10), C.pants, 0, -0.19, 0),
-      part(new BoxGeometry(0.12, 0.06, 0.27), C.shoes, 0, -0.41, -0.045),
-      part(new BoxGeometry(0.125, 0.025, 0.275), C.soles, 0, -0.4475, -0.045),
-    ]),
+    pelvis: mergeGeometries(pelvisParts),
+    torso: mergeGeometries(torsoParts),
+    head: mergeGeometries(headParts),
+    lids: bake(part('lids'), C.skin, C.skin, head),
+    upperArm: bake(part(`upperArm:${short ? 'short' : 'long'}`), arm, C.skin, { scale: limb }),
+    forearmL: bake(part(`forearm:${sleeve}:-1`), arm, C.skin, { scale: limb }),
+    forearmR: bake(part(`forearm:${sleeve}:1`), arm, C.skin, { scale: limb }),
+    thigh: bake(part(`thigh:${thigh}`), thigh === 'bare' ? C.skin : C.pants, C.skin, { scale: limb }),
+    shin: bake(part(`shin:${shin}:${C.shoe ?? 'sneaker'}`, 1, C.soles), shin === 'bare' ? C.skin : C.pants, C.shoes, { scale: limb }),
   };
 }
 
@@ -89,8 +72,10 @@ function createGeometries(C) {
  *
  * 之後要換成美術做的角色模型與動畫，只要保留 update(dt, player) 與 setFacing(yaw) 即可。
  *
- * colors（選用）：換掉部分顏色，例如 { jacket, pants, skin, hair, collar, backpack }；backpack: null 就不背背包；
- *   hairStyle：'short'（原本的）、'buzz' 平頭、'long' 長髮、'bun' 丸子頭。
+ * colors（選用）：換掉部分顏色，例如 { jacket, pants, skin, hair, collar, backpack }；backpack: null 就不背背包。
+ *   款式（零件都在 Anatomy.js）：top 上衣（'zip' 拉鍊外套、'tee'、'shirt'、'suit'…）、sleeves 'long'｜'short'、
+ *   bottom 'pants'｜'wide'｜'shorts'｜'skirt'、skirt、shoe、hairStyle（HAIR_IDS）、beard、glasses；
+ *   woman、face、shape、height：NPC 每個人不一樣（People.js 的 completeLook 抽的）
  * 室內的店員、客人用 setPose('stand' | 'sit') 和 idle(dt)（只有呼吸起伏，不會走動）。
  * setColors(colors)：換衣服（家裡的衣櫃），顏色的寫法和 colors 一樣。
  */
@@ -98,7 +83,7 @@ export class CharacterModel {
   constructor({ colors = null } = {}) {
     const geometry = createGeometries(colors ? { ...COLORS, ...colors } : COLORS);
     this._geometries = Object.values(geometry);
-    const material = addNightFill(new MeshStandardMaterial({ vertexColors: true, roughness: 0.72 }));
+    const material = addNightFill(new MeshStandardMaterial({ vertexColors: true, roughness: 0.72, side: DoubleSide }));
     this._material = material;
     this._parts = []; // { mesh, key }：換衣服時把幾何體換掉
     const mesh = (key) => {
@@ -119,22 +104,38 @@ export class CharacterModel {
     this.torso = new Group();
     this.torso.add(mesh('torso'));
     this.body.add(this.torso);
+    // [人物細緻] 頭可以轉（原點在脖子）；眼皮平常不畫，眨眼時才出現
+    this.head = new Group();
+    this.head.position.set(NECK[0], NECK[1] - HEAD_DROP, NECK[2]);
+    this.headInner = new Group();
+    this.headInner.position.set(...NECK).negate();
+    this.headInner.add(mesh('head'));
+    this._lids = mesh('lids');
+    this._lids.castShadow = false;
+    this._lids.visible = false;
+    this.headInner.add(this._lids);
+    this.head.add(this.headInner);
+    this.torso.add(this.head);
+    this._blink = 1.5;
+    this._glance = 0; // 頭轉向哪裡
+    this._glanceTo = 0;
+    this._glanceTimer = 2;
 
     // 角色面向 -Z，所以右手在 +X、左手在 -X
     const makeArm = (side) => {
       const shoulder = new Group();
-      shoulder.position.set(side * 0.235, 0.49, 0);
+      shoulder.position.set(side * SHOULDER_X, 0.482, 0.005);
       shoulder.add(mesh('upperArm'));
       const elbow = new Group();
       elbow.position.y = -0.29;
-      elbow.add(mesh('forearm'));
+      elbow.add(mesh(side < 0 ? 'forearmL' : 'forearmR'));
       shoulder.add(elbow);
       this.torso.add(shoulder);
       return { shoulder, elbow };
     };
     const makeLeg = (side) => {
       const hip = new Group();
-      hip.position.set(side * 0.1, -0.04, 0);
+      hip.position.set(side * HIP_X, -0.04, 0);
       hip.add(mesh('thigh'));
       const knee = new Group();
       knee.position.y = -0.42;
@@ -148,6 +149,7 @@ export class CharacterModel {
     this.leftLeg = makeLeg(-1);
     this.rightLeg = makeLeg(1);
 
+    this._applyShape(colors);
     this._facing = 0;
     this._phase = 0;
     this.steps = 0; // 走了幾步（每踩一步加一，腳步聲用）
@@ -172,9 +174,35 @@ export class CharacterModel {
     else this._pose();
   }
 
-  /** 不會走動的人物（店員、客人）：只有呼吸起伏 */
+  /** NPC 的身高、肩膀和髖部的寬度 */
+  _applyShape(colors) {
+    const { shape = null, height = 1, width = 1 } = colors ?? {};
+    this.leftArm.shoulder.position.x = -SHOULDER_X * (shape?.shoulder ?? 1);
+    this.rightArm.shoulder.position.x = SHOULDER_X * (shape?.shoulder ?? 1);
+    this.leftLeg.hip.position.x = -HIP_X * (shape?.hip ?? 1);
+    this.rightLeg.hip.position.x = HIP_X * (shape?.hip ?? 1);
+    this.body.scale.set(1, 1, 1);
+    this.root.scale.set(width, height, width);
+  }
+
+  /** [人物細緻] 眨眼、偶爾轉頭看一下旁邊。moving：走路時看前面 */
+  _live(dt, moving) {
+    this._blink -= dt;
+    if (this._blink < 0) this._blink = 1.8 + Math.random() * 3.6;
+    this._lids.visible = this._blink < 0.12;
+    this._glanceTimer -= dt;
+    if (this._glanceTimer < 0) {
+      this._glanceTimer = 1.6 + Math.random() * 4;
+      this._glanceTo = Math.random() < 0.45 ? (Math.random() - 0.5) * 1.1 : 0;
+    }
+    this._glance = damp(this._glance, moving ? 0 : this._glanceTo, 4, dt);
+    this.head.rotation.set(0, this._glance, 0);
+  }
+
+  /** 不會走動的人物（店員、客人）：呼吸起伏、眨眼、偶爾轉頭 */
   idle(dt) {
     this._time += dt;
+    this._live(dt, false);
     if (this._sitting) this._poseSitting();
     else this._pose();
   }
@@ -191,6 +219,7 @@ export class CharacterModel {
     for (const { mesh, key } of this._parts) mesh.geometry = geometry[key];
     for (const old of this._geometries) old.dispose();
     this._geometries = Object.values(geometry);
+    this._applyShape(colors);
   }
 
   get visible() {
@@ -223,6 +252,7 @@ export class CharacterModel {
     this.root.rotation.y = this._facing;
 
     this._time += dt;
+    this._live(dt, speed > 0.4);
     this._move = damp(this._move, clamp(speed / 2, 0, 1), 10, dt);
     this._run = damp(this._run, clamp((speed - 4.8) / 4, 0, 1), 6, dt);
     this._air = damp(this._air, player.onGround ? 0 : 1, player.onGround ? 14 : 8, dt);

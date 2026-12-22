@@ -2,6 +2,7 @@ import { Color, DirectionalLight, Group, HemisphereLight, Mesh, PMREMGenerator, 
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { planInterior } from './InteriorLayouts.js';
 import { CharacterModel } from '../player/CharacterModel.js';
+import { completeLook } from '../player/People.js'; // [人物細緻]
 import { getVehicleModel, getWheelGeometry } from '../vehicles/VehicleModel.js';
 import { nightFill } from '../utils/nightFill.js';
 import { createRandom } from '../utils/random.js';
@@ -133,8 +134,11 @@ export class InteriorSystem {
 
     // 店員和客人：站著或坐著，有呼吸起伏；加上碰撞，玩家不會穿過去
     const rand = createRandom((door.id ?? 0) * 31 + 5);
+    const looks = []; // [人物細緻] 同一間房間裡的人不要長得太像
     for (const person of room.people) {
-      const model = new CharacterModel({ colors: person.colors });
+      const colors = completeLook(person.colors, rand, looks);
+      looks.push(colors);
+      const model = new CharacterModel({ colors });
       model.setPose(person.pose);
       model.root.position.set(person.x, person.y ?? 0, person.z);
       model.setFacing(person.yaw);

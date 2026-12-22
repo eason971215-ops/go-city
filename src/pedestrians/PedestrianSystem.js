@@ -3,6 +3,7 @@ import { clamp, damp, dampAngle } from '../utils/math.js';
 import { createRandom } from '../utils/random.js';
 import { ViewCheck } from '../world/ViewCheck.js';
 import { PedestrianCrowd, randomLook } from './PedestrianModel.js';
+import { distinct } from '../player/People.js'; // [人物細緻]
 import { estimateTemperature, taipeiNow } from '../world/LiveWeather.js';
 import { CURB_LANE, HUB_INSET, INNER_LANE, SidewalkNetwork, WAIT_INSET } from './SidewalkNetwork.js';
 
@@ -18,6 +19,7 @@ const BAND_MAX = 3.65; // 人行道的內側邊界（再進去就是建築）
 const RECYCLE_INTERVAL = 0.5;
 const RECYCLE_BUDGET = 12; // 每次最多搬幾個人（避免一次做太多檢查造成卡頓）
 const FAR_LOD = 70; // 超過這個距離的行人，每 3 格畫面才更新一次姿勢
+const BEHIND = 18; // 在鏡頭後面超過這個距離的行人不畫
 const INWARD = [
   [0, 1],
   [-1, 0],
@@ -644,14 +646,26 @@ export class PedestrianSystem {
 
   _render(camera) {
     const cam = camera?.position;
+    const e = camera?.matrixWorld.elements; // 鏡頭朝 -Z
     for (const ped of this.peds) {
+      // [人物細緻] 在鏡頭後面、離得夠遠（影子也照不進畫面）：先不畫
+      if (cam && ped.active && !ped.act) {
+        const dx = ped.position.x - cam.x;
+        const dz = ped.position.z - cam.z;
+        if (dx * dx + dz * dz > BEHIND * BEHIND && -(dx * e[8] + dz * e[10]) < 0) {
+          if (!ped.hidden) this.crowd.hide(ped.index);
+          ped.hidden = true;
+          continue;
+        }
+      }
       if (!ped.active) {
         if (!ped.hidden) this.crowd.hide(ped.index);
         ped.hidden = true;
         continue;
       }
+      const back = ped.hidden; // 剛轉到畫面裡的人這一格就要畫
       ped.hidden = false;
-      if (cam && !ped.act && ped.mode !== 'down' && (this._frame + ped.index) % 3 !== 0) {
+      if (cam && !back && !ped.act && ped.mode !== 'down' && (this._frame + ped.index) % 3 !== 0) {
         const dx = ped.position.x - cam.x;
         const dz = ped.position.z - cam.z;
         if (dx * dx + dz * dz > FAR_LOD * FAR_LOD) continue;
@@ -678,6 +692,11 @@ export class PedestrianSystem {
     if (!best || far < 15) return null;
     this.takeOver(best, look);
     return best;
+  }
+
+  /** [人物細緻] 抽一個和路上其他人都不像的人 */
+  _newLook(ped) {
+    return distinct(() => randomLook(this.rand, this.temperature), this.peds.map((other) => (other !== ped && other.active ? other.look : null)));
   }
 
   /** 這個人開始由 Boarding 控制 */
@@ -785,7 +804,7 @@ export class PedestrianSystem {
     ped.timer = 0;
     ped.stuck = 0;
     ped.laneJitter = laneJitter;
-    ped.look = randomLook(rand, this.temperature);
+    ped.look = this._newLook(ped);
     ped.walkSpeed = rand.range(cfg.walkSpeed[0], cfg.walkSpeed[1]) * (ped.look.phone ? 0.85 : 1);
     ped.runSpeed = rand.range(cfg.runSpeed[0], cfg.runSpeed[1]);
     ped.alert = rand.range(0.7, 1.4);

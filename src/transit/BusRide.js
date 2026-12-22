@@ -440,7 +440,7 @@ export class BusRide {
       game.view = 'third';
       game._applyView();
     }
-    this.seat = game.jobs.busCabin.board(lookColors(game.life.data) ?? randomLook(this.rand), this.rand);
+    this.seat = game.jobs.busCabin.board(lookColors(game.life.data) ?? {}, this.rand);
     game.life.addStat?.('busRides');
   }
 

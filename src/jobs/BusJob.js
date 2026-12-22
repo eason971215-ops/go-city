@@ -1,3 +1,4 @@
+import { completeLook } from '../player/People.js'; // [人物細緻]
 import { formatDistance } from '../game/Navigation.js';
 import { JOB_COLORS, Job, formatTime, money } from './Job.js';
 
@@ -527,16 +528,20 @@ export class BusJob extends Job {
   }
 }
 
-/** 隨機的一位乘客（衣服顏色，和 Passenger.restyle 同一組顏色） */
+/** 隨機的一位乘客（臉、髮型、衣服都不一樣，見 player/People.js） */
+const recent = []; // 最近抽過的人（新的不要跟他們太像）
 export function randomLook(rand) {
-  return {
+  const look = completeLook({
     jacket: rand.pick(JACKETS),
     pants: rand.pick(PANTS),
     skin: rand.pick(SKINS),
     hair: rand.pick(HAIRS),
     collar: rand.chance(0.5) ? '#f2efe8' : rand.pick(JACKETS),
     backpack: rand.chance(0.3) ? rand.pick(BAGS) : null,
-  };
+  }, rand, recent);
+  recent.push(look);
+  if (recent.length > 24) recent.shift();
+  return look;
 }
 
 const JACKETS = ['#3a6ea5', '#b23a3a', '#2f2f35', '#e0d8c8', '#5f7f3a', '#d9822b', '#7a4f9a', '#8a8f98', '#e6b422', '#2d8a8a', '#c94f7c', '#ffffff'];

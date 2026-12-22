@@ -61,6 +61,7 @@
 - 地圖資料 © [OpenStreetMap](https://www.openstreetmap.org/copyright) 貢獻者，以 [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) 授權。`public/data/xinyi-map.json` 是從 OpenStreetMap 資料轉換出來的資料庫，同樣以 ODbL 1.0 提供。
 - 地形高度：[AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/)（Mapzen／Tilezen）。
 - 即時天氣：[Open-Meteo.com](https://open-meteo.com/) 的天氣資料，以 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 授權。遊戲只送出台北 101 附近的固定座標，不會送出任何玩家的資料；沒有網路時改用遊戲自己的天氣。
+- 每個路人、店員、客人、乘客、機車騎士的臉型、五官、身材、髮型、衣服和配件都是分開抽的，會和附近的人比對，太像就重抽，所以不會看到長得一樣的人。主角可以在美髮店剪 15 種髮型。
 - 遊戲裡的店名、車子、人物都是原創或虛構的，和真實的商家、品牌沒有關係。
 - 所有音效（包括引擎聲）都是程式即時合成的，沒有使用錄音檔。
 

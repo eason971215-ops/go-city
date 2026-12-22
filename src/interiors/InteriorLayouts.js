@@ -13,18 +13,18 @@ import { airportTerminal, airplaneCabin } from '../transit/AirportInteriors.js';
 
 // 店員制服與客人的衣服
 const UNIFORMS = {
-  bank: { jacket: '#1f2f4f', pants: '#1a1f2b', collar: '#ffffff', backpack: null },
-  police: { jacket: '#7fa6d1', pants: '#1c2a44', collar: '#1c2a44', backpack: null, hair: '#141210' },
+  bank: { top: 'suit', jacket: '#1f2f4f', pants: '#1a1f2b', collar: '#ffffff', backpack: null },
+  police: { top: 'shirt', jacket: '#7fa6d1', pants: '#1c2a44', collar: '#1c2a44', backpack: null, hair: '#141210' },
   convenience: { jacket: '#2e9d57', pants: '#2b2f36', collar: '#ffffff', backpack: null },
-  chef: { jacket: '#f4f4f2', pants: '#2f2f2f', collar: '#f4f4f2', backpack: null },
+  chef: { top: 'shirt', jacket: '#f4f4f2', pants: '#2f2f2f', collar: '#f4f4f2', backpack: null },
   cafe: { jacket: '#6b4a33', pants: '#22262c', collar: '#f2e6d8', backpack: null },
-  doctor: { jacket: '#f4f6f8', pants: '#5a7fa8', collar: '#5a7fa8', backpack: null },
-  suit: { jacket: '#2b2b2e', pants: '#1f1f22', collar: '#ffffff', backpack: null },
+  doctor: { top: 'suit', jacket: '#f4f6f8', pants: '#5a7fa8', collar: '#5a7fa8', backpack: null },
+  suit: { top: 'suit', jacket: '#2b2b2e', pants: '#1f1f22', collar: '#ffffff', backpack: null },
   shop: { jacket: '#222428', pants: '#3a3f48', collar: '#d9d9d9', backpack: null },
-  mechanic: { jacket: '#2f5d8a', pants: '#2f5d8a', collar: '#f2b134', backpack: null },
+  mechanic: { top: 'zip', jacket: '#2f5d8a', pants: '#2f5d8a', collar: '#f2b134', backpack: null },
   monk: { jacket: '#c98b2c', pants: '#c98b2c', collar: '#a86d1a', backpack: null, hair: '#2a2420' },
-  fire: { jacket: '#b8862b', pants: '#2b2b2b', collar: '#ffd34a', backpack: null },
-  hotel: { jacket: '#5a1f2a', pants: '#1f1f22', collar: '#ffffff', backpack: null },
+  fire: { top: 'zip', jacket: '#b8862b', pants: '#2b2b2b', collar: '#ffd34a', backpack: null },
+  hotel: { top: 'suit', jacket: '#5a1f2a', pants: '#1f1f22', collar: '#ffffff', backpack: null },
   guard: { jacket: '#3b4a5a', pants: '#26303a', collar: '#c9d1d9', backpack: null },
 };
 const CASUAL = ['#e8613c', '#3c7de8', '#2f9e6a', '#f2c14e', '#ffffff', '#9c5cd4', '#ff8fb1', '#444a55', '#c94c4c', '#7a8b99'];
@@ -37,7 +37,7 @@ function customer(rand) {
 }
 
 function staff(rand, uniform) {
-  return { skin: rand.pick(SKINS), hair: rand.pick(HAIRS), ...uniform };
+  return { skin: rand.pick(SKINS), hair: rand.pick(HAIRS), ...uniform, uniform: true }; // [人物細緻] uniform：衣服照制服，臉和髮型每個人不一樣
 }
 
 /** 房間大小：依照建築占地面積，限制在合理範圍 */
@@ -340,7 +340,7 @@ const LAYOUTS = {
       room.rack(-W / 4 - 0.5, z, 2.0, '+z', colors);
       room.rack(W / 4 - 0.5, z, 2.0, '+z', colors);
     }
-    for (let k = 0; k < 2; k++) room.person(-W / 2 + 1.0, -2.5 - k * 2.2, '+x', { ...customer(rand), skin: '#e8e8e8', hair: '#e8e8e8' }); // 假人模特兒
+    for (let k = 0; k < 2; k++) room.person(-W / 2 + 1.0, -2.5 - k * 2.2, '+x', { ...customer(rand), skin: '#e8e8e8', hair: '#e8e8e8', hairStyle: 'buzz', plain: true }); // 假人模特兒
     room.mirror(W / 2 - 0.02, 0.3, -D / 2, 1.0, 2.0, '-x');
     for (let k = 0; k < 2; k++) {
       const x = -W / 2 + 0.9 + k * 1.3;

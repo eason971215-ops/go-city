@@ -1,6 +1,5 @@
 import { clamp, damp, dampAngle } from '../utils/math.js';
 import { PedestrianSystem } from './PedestrianSystem.js';
-import { randomLook } from './PedestrianModel.js';
 import { WAIT_INSET } from './SidewalkNetwork.js';
 
 const CELL = 40; // 找最近人行道用的格子大小
@@ -674,7 +673,7 @@ export class OsmPedestrianSystem extends PedestrianSystem {
     ped.stuck = 0;
     ped.mode = 'walk';
     ped.laneJitter = laneJitter;
-    ped.look = randomLook(rand, this.temperature);
+    ped.look = this._newLook(ped);
     ped.walkSpeed = rand.range(cfg.walkSpeed[0], cfg.walkSpeed[1]) * (ped.look.phone ? 0.85 : 1);
     ped.runSpeed = rand.range(cfg.runSpeed[0], cfg.runSpeed[1]);
     ped.alert = rand.range(0.7, 1.4);

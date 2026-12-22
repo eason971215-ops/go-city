@@ -38,7 +38,7 @@ export function getVehicleModel(type) {
     spec,
     ...buildParts(raw.parts),
     steer: raw.steer ? buildParts(raw.steer) : null,
-    rider: raw.rider ? { fixed: raw.rider.fixed.build(), shirt: raw.rider.shirt.build(), helmet: raw.rider.helmet.build() } : null,
+    rider: raw.rider ? raw.rider.map((r) => ({ look: r.look, fixed: r.fixed.build(), shirt: r.shirt.build(), helmet: r.helmet.build() })) : null,
     steerPivot: raw.steerPivot ?? null,
     steerAxis: raw.steerAxis ?? null,
     wheels: raw.wheels,

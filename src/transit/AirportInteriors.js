@@ -23,7 +23,7 @@ function traveler(rand) {
 }
 
 function crew(rand, color) {
-  return { jacket: color, pants: '#1f2328', skin: rand.pick(SKINS), hair: rand.pick(HAIRS), collar: '#ffffff', backpack: null };
+  return { jacket: color, pants: '#1f2328', skin: rand.pick(SKINS), hair: rand.pick(HAIRS), collar: '#ffffff', backpack: null, uniform: true, top: 'suit' };
 }
 
 export const AIRLINES = [

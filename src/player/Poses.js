@@ -15,7 +15,7 @@ export const DRIVING = pose({ ...SEATED, armL: 1.05, armR: 1.05, outL: 0.02, out
 export const SCARED_SEAT = pose({ ...SEATED, armL: 1.0, armR: 1.0, outL: -0.1, outR: -0.1, elbowL: 2.0, elbowR: 2.0, lean: -0.12 });
 export const HANDS_UP = pose({ armL: 2.5, armR: 2.5, outL: 0.35, outR: 0.35, elbowL: 0.7, elbowR: 0.7, lean: 0.06 });
 /** 騎機車 */
-export const RIDING = pose({ hipL: 1.33, hipR: 1.33, kneeL: -1.2, kneeR: -1.2, armL: 1.05, armR: 1.05, outL: 0.12, outR: 0.12, elbowL: 0.3, elbowR: 0.3, y: 0.5, lean: -0.24 });
+export const RIDING = pose({ hipL: 1.33, hipR: 1.33, kneeL: -1.2, kneeR: -1.2, armL: 0.98, armR: 0.98, outL: 0.17, outR: 0.17, elbowL: 0.34, elbowR: 0.34, y: 0.5, lean: -0.26 });
 /** 伸手開門、抓人 */
 export const REACH = pose({ armL: 0.5, armR: 1.35, outL: 0.15, outR: 0, elbowL: 0.5, elbowR: 0.25, lean: -0.12 });
 export const GRAB = pose({ armL: 1.4, armR: 1.4, outL: -0.05, outR: -0.05, elbowL: 0.3, elbowR: 0.3, lean: -0.32, hipL: 0.35, kneeL: -0.4 });

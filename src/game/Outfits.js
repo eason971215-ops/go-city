@@ -14,36 +14,36 @@ export const OUTFITS = [
     id: 'tee',
     name: '白 T 恤＋牛仔褲',
     detail: '輕鬆的週末穿搭',
-    colors: { jacket: '#efefea', collar: '#efefea', pants: '#3e5c86', backpack: '#4a4d52' },
+    colors: { top: 'tee', sleeves: 'short', jacket: '#efefea', collar: '#efefea', pants: '#3e5c86', backpack: '#4a4d52' },
     starter: true,
   },
   {
     id: 'sport',
     name: '藍色運動服',
     detail: '運動外套、黑色運動褲、橘色球鞋',
-    colors: { jacket: '#2f6fd6', collar: '#ffffff', pants: '#1d1f24', shoes: '#ff7a45', backpack: '#1d1f24' },
+    colors: { top: 'zip', jacket: '#2f6fd6', collar: '#ffffff', pants: '#1d1f24', shoes: '#ff7a45', backpack: '#1d1f24' },
     starter: true,
   },
   {
     id: 'hoodie',
     name: '黑色連帽外套',
     detail: '晚上逛夜市剛好',
-    colors: { jacket: '#26282d', collar: '#3a3d44', pants: '#454a52', backpack: '#b8322a' },
+    colors: { top: 'hoodie', jacket: '#26282d', collar: '#3a3d44', pants: '#454a52', backpack: '#b8322a' },
     starter: true,
   },
   // 服飾店
-  { id: 'denim', shop: 'street', price: 1280, name: '牛仔外套', detail: '經典水洗牛仔、黑色窄管褲', colors: { jacket: '#46689a', collar: '#f2efe8', pants: '#2b2f36', shoes: '#f3f3f0', backpack: '#8a5a3c' } },
-  { id: 'plaid', shop: 'street', price: 990, name: '紅格紋襯衫', detail: '格紋襯衫配牛仔褲、咖啡色靴子', colors: { jacket: '#b3332b', collar: '#1d1f24', pants: '#3e5c86', shoes: '#3b2b20', backpack: '#2b2b2e' } },
-  { id: 'workwear', shop: 'street', price: 1580, name: '軍綠工作外套', detail: '耐穿的工作外套、卡其工作褲', colors: { jacket: '#5b6b3a', collar: '#d9cfb4', pants: '#3b3426', shoes: '#6b4a2f', backpack: '#3a3f2a' } },
-  { id: 'aloha', shop: 'street', price: 880, name: '夏日花襯衫', detail: '湖水綠襯衫、米色短褲，很有夏天的感覺', colors: { jacket: '#2fb6a8', collar: '#ffd24a', pants: '#d9c7a3', shoes: '#ffffff', backpack: '#e8613c' } },
-  { id: 'raincoat', shop: 'street', price: 690, name: '黃色雨衣', detail: '下雨天騎車、走路都不怕', colors: { jacket: '#ffd21f', collar: '#ffd21f', pants: '#2c3646', shoes: '#1d1f24', backpack: '#2e4b5a' } },
-  { id: 'varsity', shop: 'street', price: 1680, name: '棒球外套', detail: '深藍棒球外套、白色球鞋', colors: { jacket: '#1f3b73', collar: '#f2efe8', pants: '#1d1f24', shoes: '#f3f3f0', backpack: '#b8322a' } },
+  { id: 'denim', shop: 'street', price: 1280, name: '牛仔外套', detail: '經典水洗牛仔、黑色窄管褲', colors: { top: 'zip', arms: '#46689a', jacket: '#46689a', collar: '#f2efe8', pants: '#2b2f36', shoes: '#f3f3f0', backpack: '#8a5a3c' } },
+  { id: 'plaid', shop: 'street', price: 990, name: '紅格紋襯衫', detail: '格紋襯衫配牛仔褲、咖啡色靴子', colors: { top: 'plaid', jacket: '#b3332b', collar: '#1d1f24', pants: '#3e5c86', shoes: '#3b2b20', backpack: '#2b2b2e' } },
+  { id: 'workwear', shop: 'street', price: 1580, name: '軍綠工作外套', detail: '耐穿的工作外套、卡其工作褲', colors: { top: 'zip', jacket: '#5b6b3a', collar: '#d9cfb4', pants: '#3b3426', shoes: '#6b4a2f', backpack: '#3a3f2a' } },
+  { id: 'aloha', shop: 'street', price: 880, name: '夏日花襯衫', detail: '湖水綠襯衫、米色短褲，很有夏天的感覺', colors: { top: 'shirt', sleeves: 'short', bottom: 'shorts', jacket: '#2fb6a8', collar: '#ffd24a', pants: '#d9c7a3', shoes: '#ffffff', backpack: '#e8613c' } },
+  { id: 'raincoat', shop: 'street', price: 690, name: '黃色雨衣', detail: '下雨天騎車、走路都不怕', colors: { top: 'hoodie', jacket: '#ffd21f', collar: '#ffd21f', pants: '#2c3646', shoes: '#1d1f24', backpack: '#2e4b5a' } },
+  { id: 'varsity', shop: 'street', price: 1680, name: '棒球外套', detail: '深藍棒球外套、白色球鞋', colors: { top: 'zip', arms: '#f2efe8', jacket: '#1f3b73', collar: '#f2efe8', pants: '#1d1f24', shoes: '#f3f3f0', backpack: '#b8322a' } },
   // 百貨公司「流行服飾」專櫃
-  { id: 'suit', shop: 'mall', price: 6800, name: '深藍西裝', detail: '正式場合穿（不背背包）', colors: { jacket: '#1f2a44', collar: '#ffffff', pants: '#1f2a44', shoes: '#1b1b1d', soles: '#1b1b1d', backpack: null } },
-  { id: 'whitesuit', shop: 'mall', price: 7800, name: '白色西裝', detail: '白西裝、咖啡色皮鞋（不背背包）', colors: { jacket: '#efeee8', collar: '#1b1b1d', pants: '#efeee8', shoes: '#8a5a3c', backpack: null } },
-  { id: 'camel', shop: 'mall', price: 5200, name: '駝色大衣', detail: '秋冬的大衣、深色長褲', colors: { jacket: '#b08a5a', collar: '#f2efe8', pants: '#2b2b2e', shoes: '#3b2b20', backpack: '#5a3c24' } },
-  { id: 'tracksuit', shop: 'mall', price: 2400, name: '粉紅運動套裝', detail: '上衣、褲子同色的運動套裝', colors: { jacket: '#f08bb4', collar: '#ffffff', pants: '#f08bb4', shoes: '#ffffff', backpack: '#ffffff' } },
-  { id: 'leather', shop: 'mall', price: 8800, name: '黑色皮衣', detail: '帥氣的騎士皮衣、黑色靴子', colors: { jacket: '#151618', collar: '#2b2b2e', pants: '#2c3646', shoes: '#151618', backpack: '#151618' } },
+  { id: 'suit', shop: 'mall', price: 6800, name: '深藍西裝', detail: '正式場合穿（不背背包）', colors: { top: 'suit', shoe: 'leather', jacket: '#1f2a44', collar: '#ffffff', pants: '#1f2a44', shoes: '#1b1b1d', soles: '#1b1b1d', backpack: null } },
+  { id: 'whitesuit', shop: 'mall', price: 7800, name: '白色西裝', detail: '白西裝、咖啡色皮鞋（不背背包）', colors: { top: 'suit', shoe: 'leather', jacket: '#efeee8', collar: '#1b1b1d', pants: '#efeee8', shoes: '#8a5a3c', backpack: null } },
+  { id: 'camel', shop: 'mall', price: 5200, name: '駝色大衣', detail: '秋冬的大衣、深色長褲', colors: { top: 'suit', shoe: 'leather', jacket: '#b08a5a', collar: '#f2efe8', pants: '#2b2b2e', shoes: '#3b2b20', backpack: '#5a3c24' } },
+  { id: 'tracksuit', shop: 'mall', price: 2400, name: '粉紅運動套裝', detail: '上衣、褲子同色的運動套裝', colors: { top: 'zip', jacket: '#f08bb4', collar: '#ffffff', pants: '#f08bb4', shoes: '#ffffff', backpack: '#ffffff' } },
+  { id: 'leather', shop: 'mall', price: 8800, name: '黑色皮衣', detail: '帥氣的騎士皮衣、黑色靴子', colors: { top: 'zip', shoe: 'boot', jacket: '#151618', collar: '#2b2b2e', pants: '#2c3646', shoes: '#151618', backpack: '#151618' } },
 ];
 
 /** 配件（鞋子＋包包）：穿在任何衣服上面 */
@@ -55,12 +55,24 @@ export const GEAR = [
   { id: 'gear-neon', price: 2200, name: '螢光球鞋＋橘色背包', detail: '晚上走路也看得到你', colors: { shoes: '#b6f23a', soles: '#1b1d20', backpack: '#ff7a1a' } },
 ];
 
-/** 髮型（CharacterModel 的 hairStyle） */
+/** 髮型（CharacterModel 的 hairStyle；樣子在 player/Anatomy.js） */
 export const HAIR_STYLES = [
   { id: 'short', name: '短髮', detail: '清爽的短髮（原本的髮型）' },
   { id: 'buzz', name: '平頭', detail: '剪得很短，夏天很涼快' },
   { id: 'long', name: '長髮', detail: '留到肩膀的長髮' },
   { id: 'bun', name: '丸子頭', detail: '頭髮綁成一個丸子' },
+  // [人物細緻]
+  { id: 'part', name: '旁分', detail: '往旁邊梳的上班族髮型' },
+  { id: 'fringe', name: '瀏海', detail: '蓋住額頭的瀏海' },
+  { id: 'undercut', name: '兩側剃短', detail: '兩邊剃短、上面留長' },
+  { id: 'slick', name: '油頭', detail: '往後梳的油頭' },
+  { id: 'spiky', name: '刺蝟頭', detail: '抓得一根一根的' },
+  { id: 'curly', name: '捲髮', detail: '一球一球的捲髮' },
+  { id: 'puff', name: '爆炸頭', detail: '又圓又蓬的大捲髮' },
+  { id: 'bob', name: '鮑伯頭', detail: '到下巴的短髮' },
+  { id: 'wavy', name: '長捲髮', detail: '波浪長捲髮' },
+  { id: 'pony', name: '馬尾', detail: '綁高高的馬尾' },
+  { id: 'braids', name: '雙辮子', detail: '兩條辮子垂在胸前' },
 ];
 
 /** 髮色 */

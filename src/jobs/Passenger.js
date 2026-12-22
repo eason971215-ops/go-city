@@ -1,4 +1,5 @@
 import { CharacterModel } from '../player/CharacterModel.js';
+import { completeLook } from '../player/People.js'; // [人物細緻]
 
 /**
  * [打工] 路邊招手的乘客（計程車）：用玩家角色的模型（CharacterModel）換一套隨機的衣服。
@@ -45,14 +46,15 @@ export class Passenger {
 
   /** 換一個人（隨機的衣服、髮色、有沒有背包） */
   restyle(rand) {
-    this.colors = {
+    const last = this.colors;
+    this.colors = completeLook({
       jacket: rand.pick(JACKETS),
       pants: rand.pick(PANTS),
       skin: rand.pick(SKINS),
       hair: rand.pick(HAIRS),
       collar: rand.chance(0.5) ? '#f2efe8' : rand.pick(JACKETS),
       backpack: rand.chance(0.35) ? rand.pick(BAGS) : null,
-    };
+    }, rand, last ? [last] : []); // [人物細緻] 和上一位不要太像
     this.model.setColors(this.colors);
   }
 
