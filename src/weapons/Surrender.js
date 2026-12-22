@@ -1,4 +1,4 @@
-import { BoxGeometry, Group, Mesh, MeshStandardMaterial } from 'three';
+import { BoxGeometry, Group, Mesh, MeshStandardMaterial, Raycaster, Vector3 } from 'three';
 import { HANDS_UP, SEATED, STAND, applyPose, mixPose, pose } from '../player/Poses.js';
 
 /**
@@ -214,12 +214,11 @@ export class Surrender {
   /** 一疊鈔票：從店員手邊推到櫃台靠你這邊 */
   _makeCash(teller, station) {
     const game = this.game;
-    const p = game.player.position;
-    const tx = station?.x ?? p.x;
-    const tz = station?.z ?? p.z;
-    const dx = tx - teller.x;
-    const dz = tz - teller.z;
-    const len = Math.hypot(dx, dz) || 1;
+    void station;
+    // 店員本來面向櫃台：錢沿著他面前推出去（CharacterModel 面向 −Z）
+    const dx = -Math.sin(teller.yaw0);
+    const dz = -Math.cos(teller.yaw0);
+    const len = 1;
     const geometry = new BoxGeometry(0.17, 0.035, 0.08);
     const bill = new MeshStandardMaterial({ color: '#7fa877', roughness: 0.85 });
     const band = new MeshStandardMaterial({ color: '#f2efe2', roughness: 0.7 });
@@ -235,8 +234,8 @@ export class Surrender {
     }
     group.visible = false;
     game.interiors.scene.add(group);
-    const top = game.interiors.room?.counterTop ?? 1.0;
-    return { group, geometry, materials: [bill, band], from: { x: teller.x + (dx / len) * 0.35, z: teller.z + (dz / len) * 0.35 }, to: { x: teller.x + (dx / len) * 0.85, z: teller.z + (dz / len) * 0.85 }, y: top + 0.02 };
+    const top = counterTop(game.interiors, teller.x + (dx / len) * 0.75, teller.z + (dz / len) * 0.75); // 櫃台的高度（超市的收銀台比較矮）
+    return { group, geometry, materials: [bill, band], from: { x: teller.x + (dx / len) * 0.4, z: teller.z + (dz / len) * 0.4 }, to: { x: teller.x + (dx / len) * 0.8, z: teller.z + (dz / len) * 0.8 }, y: top + 0.02 };
   }
 
   _updateRobbery(dt) {
@@ -297,4 +296,17 @@ function pick(src) {
   const out = {};
   for (const key of ['armL', 'armR', 'outL', 'outR', 'elbowL', 'elbowR']) out[key] = src[key];
   return out;
+}
+
+const _ray = new Raycaster();
+const _from = new Vector3();
+const _down = new Vector3(0, -1, 0);
+
+/** 從上往下找這個位置的櫃台檯面高度（找不到就當 1 公尺） */
+function counterTop(interiors, x, z) {
+  _ray.set(_from.set(x, 1.7, z), _down);
+  _ray.far = 1.4;
+  const hits = _ray.intersectObjects([...(interiors._meshes ?? []), ...(interiors._objects ?? [])], false);
+  for (const hit of hits) if (hit.point.y > 0.5 && hit.point.y < 1.5) return hit.point.y;
+  return 1.0;
 }
