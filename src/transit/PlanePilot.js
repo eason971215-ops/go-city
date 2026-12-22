@@ -138,7 +138,8 @@ export class PlanePilot {
     this.scene?.finish();
     this.scene = null;
     const game = this.game;
-    game.hud.showToast(game.touchMode ? '你劫持了這架飛機！搖桿上下 油門｜左右 轉彎｜按住「抬頭」「壓低」控制機頭｜警察通緝 ★★★★' : '你劫持了這架飛機！W／S 油門｜A／D 轉彎｜滑鼠上下 機頭｜V 換視角｜警察通緝 ★★★★', 6500);
+    const wanted = game.weapons?._delayed?.some((d) => d.id === 'hijack') ? '機組員 30 秒後通報塔台（之後通緝 ★★★★）' : '警察通緝 ★★★★'; // [武器] 持槍劫機
+    game.hud.showToast(game.touchMode ? `你劫持了這架飛機！搖桿上下 油門｜左右 轉彎｜按住「抬頭」「壓低」控制機頭｜${wanted}` : `你劫持了這架飛機！W／S 油門｜A／D 轉彎｜滑鼠上下 機頭｜V 換視角｜${wanted}`, 6500);
   }
 
   _enter(slot, { hijack = false } = {}) {

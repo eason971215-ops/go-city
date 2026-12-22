@@ -368,7 +368,7 @@ export class WeaponSystem {
       this._hitMarker(head);
     } else if (best < def.range - 0.5) this._spark(_hit);
     // 槍聲：附近的人都會嚇到，看到的人是目擊者（打中人的話在 _damage 裡記成傷人、殺人）
-    this.witnesses.incident({ crime: 'gunfire', loud: def.loud, quiet: false });
+    this.witnesses.incident({ crime: target?.officer ? 'none' : 'gunfire', loud: def.loud, quiet: false }); // 打到警察已經算「攻擊警察」了
   }
 
   /** 觸控沒辦法瞄得很準：準心附近有人就幫忙對準 */
@@ -568,6 +568,7 @@ export class WeaponSystem {
       this._copTime = now;
     }
     this.witnesses.clearAll('police'); // 警察已經知道了
+    this.witnesses._copReport = { sev: 9, time: this.witnesses._time ?? 0 }; // 同一槍、接下來幾秒的槍聲不要再多算一次
   }
 
   /** 把路人打倒：往後倒，活著的話過幾秒爬起來逃跑（PedestrianSystem 的 down → getup） */

@@ -141,8 +141,12 @@
 
 /* 觸控：武器面板移到右下按鈕的左邊；武器按鈕 */
 .is-touch .weapon-hud {
-  right: calc(250px + env(safe-area-inset-right));
-  bottom: calc(18px + env(safe-area-inset-bottom));
+  /* 右下角都是按鈕：放到左上角小地圖下面 */
+  top: calc(158px + env(safe-area-inset-top));
+  left: calc(12px + env(safe-area-inset-left));
+  right: auto;
+  bottom: auto;
+  text-align: left;
   min-width: 110px;
   padding: 5px 9px;
 }

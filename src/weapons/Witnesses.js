@@ -23,7 +23,7 @@ const FLEE_MAX = 4.2;
 const CALL_TIME = 5; // 打電話要幾秒
 const SCARE_NEAR = 4.5; // 拿武器靠這麼近會嚇跑
 const SCARE_AIM = 0.11; // 槍口對準（弧度）
-const SCARE_RANGE = 40;
+const SCARE_RANGE = 70; // 用槍指著：這麼遠以內都會嚇到（比看得到的距離遠，看得到你的人都攔得到）
 const SILENT = 60; // 嚇跑的人這麼多秒內不會再當目擊者
 const CALL_POSE = pose({ armR: 1.05, outR: 0.62, elbowR: 2.45, armL: 0.1, elbowL: 0.3, lean: 0.04 });
 
@@ -190,6 +190,7 @@ export class Witnesses {
     }
     for (let i = this.list.length - 1; i >= 0; i--) {
       const w = this.list[i];
+      if (!w) continue; // 前一個人報警時，同一件事的其他目擊者已經一起移走了
       const ped = w.ped;
       // 被行人系統換成別人了：他已經跑遠，照樣會打電話報警（看不到他就攔不到了）
       if (!w.offscreen && (ped.look !== w.look || !ped.active)) {
