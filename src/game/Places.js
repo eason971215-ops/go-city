@@ -43,6 +43,46 @@ export const USES = {
   airport: { label: '機場航廈', icon: '機', color: '#3aa0ff', sign: ['#0d3b66', '#ffffff'], real: true }, // [交通] 松山機場
 };
 
+/**
+ * [車行] 真實地圖上的汽車行都離市中心很遠：在 (x, z) 附近挑兩間夠大的一般商店改成汽車展示中心（每次都一樣）
+ */
+export function addCarDealers(buildings, x, z) {
+  const center = (b) => {
+    let cx = 0;
+    let cz = 0;
+    for (let i = 0; i < b.ring.length; i += 2) {
+      cx += b.ring[i];
+      cz += b.ring[i + 1];
+    }
+    const n = b.ring.length / 2;
+    return { x: cx / n, z: cz / n };
+  };
+  const size = (b) => {
+    let area = 0;
+    const { ring } = b;
+    for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) area += ring[j] * ring[i + 1] - ring[i] * ring[j + 1];
+    return Math.abs(area) / 2;
+  };
+  const list = [];
+  for (const b of buildings) {
+    if (b.part || b.minH >= 3 || b.landmark) continue;
+    const use = buildingUse(b);
+    if (use !== 'store' && use !== 'clothes' && use !== 'electronics') continue;
+    const c = center(b);
+    const d = Math.hypot(c.x - x, c.z - z);
+    if (d < 1100 && size(b) > 110) list.push({ b, d, ...c });
+  }
+  list.sort((p, q) => p.d - q.d);
+  const picked = [];
+  for (const item of list) {
+    if (picked.length >= 3) break;
+    if (picked.some((other) => Math.hypot(other.x - item.x, other.z - item.z) < 180)) continue;
+    item.b.use = 'car_dealer';
+    picked.push(item);
+  }
+  return picked.length;
+}
+
 /** 門口有招牌的種類（招牌貼圖上每一格的順序） */
 export const SIGN_USES = Object.keys(USES).filter((use) => USES[use].sign);
 
@@ -115,7 +155,7 @@ const NAMES = {
   books: [['書蟲', '紙本', '小島', '燈塔'], ['書店', '文具']],
   store: [['好物', '生活', '小日子', '巷仔內', '雜貨'], ['商店', '生活館', '雜貨店', '五金行']],
   car_dealer: [['GO', '飛馳', '極速', '城市', '星辰'], ['汽車', '汽車展示中心']],
-  scooter_dealer: [['風火輪', '小綿羊', '城市', '阿明', '順風'], ['機車行', '車業']],
+  scooter_dealer: [['風火輪', '小綿羊', '城市', '阿明', '順風'], ['機車行', '機車專賣店']],
   hotel: [['晨曦', '星光', '城市', '雲頂', '旅人'], ['旅館', '飯店', '商旅']],
   cinema: [['星光', '銀河', '城市'], ['影城', '電影院']],
   gym: [['活力', '鋼鐵', '城市', '跑跑'], ['健身房', '運動中心']],

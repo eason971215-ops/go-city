@@ -4,6 +4,7 @@ import { Terrain } from '../Terrain.js';
 import { loadMapData } from './MapData.js';
 import { RoadGraph } from './RoadGraph.js';
 import { RoadArea } from './RoadWidening.js';
+import { addCarDealers } from '../../game/Places.js';
 import { FootprintIndex } from './FootprintIndex.js';
 import { buildOsmRoads } from './OsmRoads.js';
 import { buildOsmBuildings } from './OsmBuildings.js';
@@ -64,6 +65,8 @@ export async function buildXinyiWorld(world, report) {
   // 建築不能蓋到馬路上：和車道重疊的牆往後推，被道路穿過的低矮建築拿掉
   const clearance = clearBuildingsFromRoads(map.buildings, graph);
   map.buildings = map.buildings.filter((b) => !b.removed);
+  const downtown = findTaipei101(map);
+  addCarDealers(map.buildings, downtown?.cx ?? 0, downtown?.cz ?? 0); // [車行] 市中心附近要有汽車展示中心
   const footprints = new FootprintIndex(map.buildings);
   world.footprints = footprints;
   markRoadsThroughBuildings(graph, footprints);
@@ -100,6 +103,8 @@ export async function buildXinyiWorld(world, report) {
   const groundAt = (x, z) => heightAt(x, z) + Math.max(0, roads.surface.topOffset(x, z));
   const trees = [];
   const roadArea = new RoadArea(graph.edges); // [路寬]
+  // [路寬] 路變寬以後，站在別條路上的路燈不要（裝在牆上的除外）
+  roads.lamps = roads.lamps.filter((lamp) => lamp.wall || roadArea.depth(lamp.x, lamp.z).depth < -0.15);
   let treesMoved = 0;
   let treesDropped = 0;
   for (const t of roads.streetTrees) {

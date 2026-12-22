@@ -141,7 +141,6 @@ const GYM_PASS_PRICE = 1200; // 健身房的十次卡
 const GYM_PASS_COUNT = 10;
 const GYM_HEAL = 20;
 const GYM_HOURS = 1;
-const HOME_RESALE = 0.8; // 搬家時，用錢買的房子用八成賣掉（一開始分配的家是租的）
 const OBSERVATORY_PRICE = 600; // 台北 101 觀景台門票
 
 /** 101 觀景台的望遠鏡：那個方向看得到什麼（真實的地理位置） */
@@ -235,7 +234,7 @@ export class Shops {
 
   /** 這裡是不是玩家的家 */
   isHome(place) {
-    return Boolean(place) && this.life.home != null && place.id === this.life.home;
+    return Boolean(place) && this.life.ownsHome(place.id); // [我的房子] 名下每一間都算
   }
 
   /** 門口按 E 的提示文字（純文字，呼叫的人要自己處理 HTML 跳脫） */
@@ -299,6 +298,11 @@ export class Shops {
     const police = this.hooks.police?.();
     if (!build || !police) return build;
     return () => [...build(), ...police.robItems(place, station)];
+  }
+
+  /** [我的東西] 不在店裡的選單（走路時按 B） */
+  openCustom(title, build) {
+    this._openMenu(title, { name: title, address: '' }, build);
   }
 
   _openMenu(title, place, build) {
@@ -734,12 +738,13 @@ export class Shops {
     const owned = this.life.data.items[goods.label] ?? 0;
     return {
       label: goods.label,
-      detail: [goods.detail, owned > 0 ? `家裡已經有 ${owned} 個` : ''].filter(Boolean).join('；'),
+      detail: [goods.detail, owned > 0 ? `你已經有 ${owned} 個` : ''].filter(Boolean).join('；'),
       price: goods.price,
       action: () => {
         if (!this._pay(goods.price, goods.label)) return 'keep';
         this.life.addItem(goods.label);
-        this._done(`買了${goods.label}（放在家裡的置物櫃）`);
+        const auto = this.hooks.belongings?.()?.bought(goods.label); // [我的東西] 可以戴的直接戴上
+        this._done(auto ?? `買了${goods.label}（按 B 或手機的「我的東西」拿出來用）`);
         return 'keep';
       },
     };
@@ -774,7 +779,7 @@ export class Shops {
           this.life.addClothes(outfit.id);
         }
         this.hooks.wear?.(outfit.id);
-        this._done(owned ? `換上了${outfit.name}` : `買了${outfit.name}，已經穿上了（家裡的衣櫃也有）`);
+        this._done(owned ? `換上了${outfit.name}` : `買了${outfit.name}，已經穿上了（按 B 隨時可以換）`);
         return 'keep';
       },
     };
@@ -934,31 +939,25 @@ export class Shops {
   /** 別人的公寓（大廳的電梯）：看房子、買下來搬進來住 */
   _houseItems(door) {
     const price = door.price;
-    const refund = Math.round((this.life.data.homePaid ?? 0) * HOME_RESALE);
-    const cost = price - refund;
     const about = `${door.levels} 層樓的公寓，房價 ${formatMoney(price)}`;
     return [
       {
         label: '買下這裡，搬進來住',
-        detail: refund > 0 ? `${about}；賣掉現在的家可以拿回 ${formatMoney(refund)}` : `${about}；現在的家是租的，搬走就退租`,
-        price: Math.max(0, cost),
-        note: cost < 0 ? `+${formatMoney(-cost)}` : undefined,
-        action: () => this._sub(() => this._confirmHouse(door, price, refund)),
+        detail: `${about}；原本的房子還是你的`,
+        price,
+        action: () => this._sub(() => this._confirmHouse(door, price)),
       },
     ];
   }
 
-  _confirmHouse(door, price, refund) {
-    const cost = price - refund;
+  _confirmHouse(door, price) {
     return [
       {
         label: `確定買下 ${door.address || '這間房子'}`,
-        detail: '搬家之後，每次打開遊戲都從新家出發，昏倒也會在新家醒來',
-        price: Math.max(0, cost),
-        note: cost < 0 ? `+${formatMoney(-cost)}` : undefined,
+        detail: '這裡會變成主要的家（打開遊戲、昏倒醒來的地方）；原本的房子還在，在「我的東西 → 我的房子」可以換回去',
+        price,
         action: () => {
-          if (cost > 0 && !this._pay(cost, '買房子')) return 'keep';
-          if (cost < 0) this.life.earn(-cost);
+          if (!this._pay(price, '買房子')) return 'keep';
           this.life.buyHome(door.id, price);
           this.life.addStat('homes');
           this.audio?.chime('success');
@@ -1121,6 +1120,8 @@ export class Shops {
     if (owned.length === 0) {
       return [{ label: '置物櫃是空的', detail: '在書店、3C、生活用品店、百貨公司、101 觀景台買的東西會放在這裡', note: '', disabled: true }];
     }
+    const belongings = this.hooks.belongings?.();
+    if (belongings) return belongings.menuItems(); // [我的東西] 拿出來用、戴上
     return owned.map(([name, count]) => ({
       label: name,
       detail: `家裡有 ${count} 個`,

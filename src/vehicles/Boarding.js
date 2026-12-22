@@ -64,6 +64,7 @@ class Actor {
       return;
     }
     const { character } = game;
+    if (character._umbrella) character._umbrella.visible = false; // [我的東西] 上下車時收傘
     applyPose(game.boarding.playerRig, this.pose);
     character.root.position.set(this.x, this.y, this.z);
     if (this.quaternion) character.root.quaternion.copy(this.quaternion);

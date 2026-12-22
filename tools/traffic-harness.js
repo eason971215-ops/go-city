@@ -11,6 +11,9 @@
  * 玩家站在附近的人行道上（不擋車），鏡頭不動。車流的亂數每次重新設定（同一個地點起始狀態一樣）。
  */
 import { createRandom } from '/src/utils/random.js';
+import { RoadArea } from '/src/world/xinyi/RoadWidening.js';
+
+let roadArea = null;
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // 讓出主執行緒一下：用 MessageChannel，不用 setTimeout（Browser 窗格藏起來超過 5 分鐘時，
@@ -179,12 +182,14 @@ function nearestNode(g, x, z) {
 export function sidewalkNear(g, x, z) {
   const surface = g.world.sidewalks;
   if (!surface) return { x, z };
+  roadArea ??= new RoadArea(g.world.graph.edges);
   for (let r = 0; r <= 40; r += 1) {
     for (let a = 0; a < 16; a++) {
       const px = x + Math.cos((a / 16) * Math.PI * 2) * r;
       const pz = z + Math.sin((a / 16) * Math.PI * 2) * r;
       // 站在人行道裡面一點（四周 1.3 公尺都是人行道），NPC 才不會把玩家當成路上的行人停下來
-      const deep = [[0, 0], [1.3, 0], [-1.3, 0], [0, 1.3], [0, -1.3]].every(([ox, oz]) => surface.topOffset(px + ox, pz + oz) >= 0);
+      // 沒有寬人行道的地方：離路邊 1.2 公尺以上也可以
+      const deep = roadArea.depth(px, pz).depth < -1.2;
       if (deep && !g.world.footprints?.blocked(px, pz, 0.6)) return { x: px, z: pz };
     }
   }

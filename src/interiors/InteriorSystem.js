@@ -110,9 +110,9 @@ export class InteriorSystem {
    * variant：同一棟建築裡的其他房間（'observatory' 101 觀景台，見 InteriorLayouts 的 planInterior）。
    * 建房間失敗會丟出錯誤，呼叫的人要處理。
    */
-  enter(door, { night = 0, isHome = false, wake = false, variant = null } = {}) {
+  enter(door, { night = 0, isHome = false, wake = false, variant = null, items = null } = {}) {
     if (this.room) this.leave();
-    const room = planInterior(door, { night, isHome, variant });
+    const room = planInterior(door, { night, isHome, variant, items });
     this.door = door;
     this.room = room;
     this.variant = variant;

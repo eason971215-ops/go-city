@@ -1,4 +1,4 @@
-import { Polyline, lanesPerDirection } from '../world/xinyi/RoadGraph.js';
+import { Polyline, lanesPerDirection, travelSpan } from '../world/xinyi/RoadGraph.js';
 import { clamp } from '../utils/math.js';
 import { FootprintIndex } from '../world/xinyi/FootprintIndex.js';
 
@@ -316,7 +316,8 @@ export class OsmRoadNetwork {
       }
       // 車道數和寬度跟路面標線一模一樣（標線把路面平均分成幾條）
       const perDirection = lanesPerDirection(e);
-      const w = (e.oneway ? 2 * e.half : e.half) / perDirection;
+      const span = travelSpan(e); // [路寬] 扣掉路邊停車格
+      const w = (e.oneway ? span.max - span.min : (span.max - span.min) / 2) / perDirection;
       for (const forward of e.oneway ? [true] : [true, false]) {
         const center = forward ? e.line.slice(s0, s1) : e.line.slice(s1, s0);
         if (center.length < 0.3) continue;
@@ -325,7 +326,7 @@ export class OsmRoadNetwork {
         const group = [];
         for (let k = 0; k < perDirection; k++) {
           // 雙向道路：從中線往右數；單行道：從左邊路緣往右數
-          const offset = e.oneway ? -e.half + (k + 0.5) * w : (k + 0.5) * w;
+          const offset = e.oneway ? span.min + (k + 0.5) * w : (forward ? span.mid : -span.mid) + (k + 0.5) * w;
           const line = filletLine(offsetLine(center, offset), FILLET_RADIUS); // [車流] 折角修圓
           const n = line.count;
           let minX = Infinity;
@@ -363,7 +364,7 @@ export class OsmRoadNetwork {
             minZ,
             maxZ,
             width: w,
-            curbGap: (perDirection - 1 - k) * w + w / 2,
+            curbGap: (perDirection - 1 - k) * w + w / 2 + ((forward ? e.parkRight : e.parkLeft) ?? 0),
             speed: SPEED[e.rank] ?? 1,
             rank: e.rank,
             // NPC 車會不會開進來（沒名字的服務道路多半是車道出入口、公園道路；穿過建築的窄巷會撞牆）
@@ -531,7 +532,7 @@ export class OsmRoadNetwork {
       weight *= first.rank >= 3 ? 1 : first.rank === 2 ? 0.45 : 0.12;
       if (first.deadEnd) weight *= 0.03;
       if (!first.core) weight *= 0.05;
-      if (big && (first.rank <= 1 || first.width < 3)) weight *= 0.03; // 卡車、公車不進窄巷
+      if (big && (first.rank <= 1 || first.width < 3 || (first.rank === 2 && first.count === 1))) weight *= 0.03; // 卡車、公車不進窄巷
       if (big && turn !== 'straight') weight *= 0.35; // 大車轉彎不方便，盡量直走
       const parked = group.every((l) => l.blocked); // 整個方向都被路邊停車擋住
       if (parked) weight *= 0.02;

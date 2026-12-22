@@ -182,11 +182,29 @@ export class PlayerLife {
 
   setHome(id) {
     this.data.home = id;
+    this.addHome(id, 0);
     this.save.markDirty();
   }
 
-  /** 買房子：記住花了多少錢（之後搬家時可以賣掉） */
+  /** [我的房子] 這間是不是玩家的 */
+  ownsHome(id) {
+    return id != null && (id === this.data.home || (this.data.homes ?? []).some((home) => home.id === id));
+  }
+
+  addHome(id, paid) {
+    this.data.homes ??= [];
+    if (!this.data.homes.some((home) => home.id === id)) this.data.homes.push({ id, paid: Math.max(0, Math.round(paid)) });
+    this.save.markDirty();
+  }
+
+  removeHome(id) {
+    this.data.homes = (this.data.homes ?? []).filter((home) => home.id !== id);
+    this.save.markDirty();
+  }
+
+  /** 買房子：原本的房子還是你的；記住花了多少錢（之後可以賣掉） */
   buyHome(id, price) {
+    this.addHome(id, price);
     this.data.home = id;
     this.data.homePaid = Math.max(0, Math.round(price));
     this.save.markDirty();

@@ -1,17 +1,16 @@
 import { createRandom, pickWeighted } from '../../utils/random.js';
+import { bayTaken } from '../../traffic/ParkedCars.js';
 import { CAR_TYPES, pickPaint, typeWeights } from '../../vehicles/carTypes.js';
 
-const SLOT_SPACING = 6.8; // 路邊停車格間距
-const CURB_GAP = 0.3; // 車身和路邊的距離
 const SCOOTER_GAP = 0.86; // 機車一台挨著一台
 
 /**
  * 真實道路上的路邊停車（純資料）：
- *   汽車：停在巷子（住宅區道路）兩旁，順著那一側的車流方向
+ *   汽車：停在路邊停車格（RoadGraph 的 bays），順著那一側的車流方向；玩家走遠後由 ParkedCars 搬到附近
  *   機車：大馬路人行道外側一整排（台灣街頭最常見的景象），和道路垂直
  * starter：一定要有的車（玩家出生點旁邊那台），放在清單第一個
  */
-export function planOsmParking(graph, footprints, { count, seed, starter = null, scooterRows = 0, keepClear = [] }) {
+export function planOsmParking(graph, footprints, { count, seed, starter = null, scooterRows = 0, keepClear = [], center = null }) {
   const rand = createRandom(seed);
   const types = typeWeights('parked');
   const cars = [];
@@ -20,34 +19,17 @@ export function planOsmParking(graph, footprints, { count, seed, starter = null,
   const blocked = (x, z) => clear.some((c) => Math.hypot(c.x - x, c.z - z) < (c.radius ?? 9));
   const p = { x: 0, z: 0, tx: 1, tz: 0 };
 
-  // 1) 汽車停車位：巷子兩旁
-  const slots = [];
-  for (const e of graph.edges) {
-    if (e.internal || e.rank !== 2 || e.half < 2.6 || e.length < 26 || e.oneway) continue;
-    for (const side of e.half >= 3.4 ? ['right', 'left'] : ['right']) {
-      const s0 = graph.trim(e, true, side) + 8;
-      const s1 = e.length - graph.trim(e, false, side) - 8;
-      for (let s = s0; s < s1; s += SLOT_SPACING) {
-        if (e.crosswalks.some((c) => Math.abs(c.s - s) < 7)) continue;
-        slots.push({ e, side, s, key: rand.next() });
-      }
-    }
-  }
-  slots.sort((a, b) => a.key - b.key);
+  // 1) 汽車：停在路邊停車格裡（[路寬]），先停出生點附近的；哪些格子有車是固定的（ParkedCars.bayTaken）
+  const bays = graph.bays.filter(bayTaken);
+  if (center) bays.sort((a, b) => Math.hypot(a.x - center.x, a.z - center.z) - Math.hypot(b.x - center.x, b.z - center.z));
   const total = count + cars.length;
-  for (const slot of slots) {
+  for (const bay of bays) {
     if (cars.length >= total) break;
-    const type = pickWeighted(rand, types);
-    const { e, side } = slot;
-    const sign = side === 'right' ? 1 : -1;
-    e.line.at(slot.s + rand.range(-0.5, 0.5), p);
-    const offset = sign * (e.half - CURB_GAP - CAR_TYPES[type].width / 2);
-    const x = p.x - p.tz * offset;
-    const z = p.z + p.tx * offset;
-    if (blocked(x, z) || footprints.blocked(x, z, CAR_TYPES[type].width / 2 + 0.1)) continue;
-    // 右側順著路段方向、左側反方向（各自順著那一側的車流）
-    const yaw = Math.atan2(-p.tx * sign, -p.tz * sign) + rand.range(-0.02, 0.02);
-    cars.push({ type, color: pickPaint(rand, type), x, z, yaw });
+    let type = pickWeighted(rand, types);
+    if (CAR_TYPES[type].length > 5) type = 'mpv'; // 小貨車停不進一格
+    const { x, z } = bay;
+    if (blocked(x, z) || footprints.blocked(x, z, CAR_TYPES[type].width / 2 + 0.05)) continue;
+    cars.push({ type, color: pickPaint(rand, type), x, z, yaw: bay.yaw + rand.range(-0.02, 0.02), bay });
   }
 
   // 2) 機車：大馬路人行道外側，一排 5～9 台

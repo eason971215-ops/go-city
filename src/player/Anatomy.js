@@ -705,6 +705,33 @@ function helmetGeometry(d) {
   return b.build();
 }
 
+/** [我的東西] 戴在身上的東西：headphones 耳罩式耳機、earrings 耳環（頭）；necklace 項鍊（上半身）；watch 手錶（左前臂）；ring 戒指（右前臂） */
+const WEAR = {
+  headphones: (b) => {
+    b.tube(range(-1, 1, 18).map((k) => [sin(k * 1.5) * 0.108, 0.768 + cos(k * 1.5) * 0.124, 0.008]), range(-1, 1, 18).map(() => [0.0095, 0.0045]), MAIN(), { seg: 10, up: [0, 0, 1] });
+    for (const s of [-1, 1]) {
+      b.ellipsoid([s * 0.102, 0.756, 0.01], [0.0145, 0.034, 0.03], MAIN(0.9), { seg: 18, rows: 12 });
+      b.ellipsoid([s * 0.092, 0.756, 0.01], [0.012, 0.036, 0.032], FIX('#15161a'), { seg: 18, rows: 12 });
+      b.ellipsoid([s * 0.1155, 0.756, 0.01], [0.003, 0.012, 0.012], FIX('#c9ced4'), { seg: 12, rows: 8 });
+    }
+  },
+  earrings: (b) => {
+    for (const s of [-1, 1]) b.ellipsoid([s * 0.092, 0.7265, 0.006], [0.0042, 0.0042, 0.0042], MAIN(), { seg: 6, rows: 4 });
+  },
+  necklace: (b) => {
+    b.tube(range(0, TAU, 30).map((a) => [sin(a) * 0.082, 0.535 - 0.05 * max(0, cos(a)), 0.012 - cos(a) * (0.082 + 0.028 * max(0, cos(a)))]), 0.0026, MAIN(), { seg: 6, caps: false, up: [0, 1, 0] });
+    b.ellipsoid([0, 0.474, -0.104], [0.008, 0.011, 0.004], MAIN(1.1), { seg: 10, rows: 8 });
+  },
+  watch: (b) => {
+    b.loft([-0.246, -0.228], () => ({ rx: 0.0262, rz: 0.0315 }), MAIN(0.8), { seg: 22 });
+    b.ellipsoid([-0.0275, -0.237, 0], [0.0065, 0.0165, 0.0165], MAIN(), { seg: 16, rows: 10 });
+    b.ellipsoid([-0.0315, -0.237, 0], [0.0035, 0.0135, 0.0135], FIX('#9fe8ff'), { seg: 16, rows: 10 });
+  },
+  ring: (b) => {
+    b.tube(range(0, TAU, 14).map((a) => [-0.0015 + sin(a) * 0.0102, -0.324, 0.0088 + cos(a) * 0.0102]), 0.0021, MAIN(), { seg: 6, caps: false, up: [0, 1, 0] });
+  },
+};
+
 /** 棒球帽：帽身、帽簷、頂扣 */
 function capGeometry(d) {
   const b = new Builder();
@@ -1069,11 +1096,6 @@ function forearmGeometry(d, kind, side) {
   if (kind === 'bare') {
     b.ellipsoid([0, 0.004, 0], [0.041, 0.036, 0.0425], ALT(), { seg, rows: hi ? 8 : 4 });
     b.loft(range(-0.245, 0.0, hi ? 12 : 5), (y) => ({ rx: r(y)[0] * 0.95, rz: r(y)[0] }), ALT(), { seg });
-    if (hi && side < 0) {
-      // 左手戴手錶
-      b.loft([-0.232, -0.214], () => ({ rx: 0.0285, rz: 0.031 }), FIX('#1c1d20'), { seg });
-      b.ellipsoid([-0.029, -0.223, 0], [0.006, 0.015, 0.015], FIX('#d5d9dd'), { seg: 12, rows: 8 });
-    }
   } else {
     b.ellipsoid([0, 0.004, 0], [0.0425 + thick, 0.036 + thick, 0.044 + thick], MAIN(), { seg, rows: hi ? 8 : 4 });
     b.loft(range(-0.226, 0.0, hi ? 16 : 6), (y) => ({ rx: r(y)[0] + thick + 0.003 * ss(-0.12, -0.22, y), rz: r(y)[0] + thick + 0.003 * ss(-0.12, -0.22, y) }), (a, y) => (y < -0.205 ? MAIN(0.82) : MAIN()), {
@@ -1294,6 +1316,9 @@ export function part(name, detail = 1, option = undefined) {
       break;
     case 'jacket':
       geometry = from(JACKETS);
+      break;
+    case 'wear':
+      geometry = from(WEAR);
       break;
     case 'glasses':
       geometry = glassesGeometry(detail);

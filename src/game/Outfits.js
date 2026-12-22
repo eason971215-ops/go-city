@@ -1,3 +1,5 @@
+import { wornLook } from './Belongings.js'; // [我的東西]
+
 /**
  * 衣服、配件、髮型（家裡的衣櫃、服飾店、百貨公司、美髮店）。
  *
@@ -38,6 +40,8 @@ export const OUTFITS = [
   { id: 'aloha', shop: 'street', price: 880, name: '夏日花襯衫', detail: '湖水綠襯衫、米色短褲，很有夏天的感覺', colors: { top: 'shirt', sleeves: 'short', bottom: 'shorts', jacket: '#2fb6a8', collar: '#ffd24a', pants: '#d9c7a3', shoes: '#ffffff', backpack: '#e8613c' } },
   { id: 'raincoat', shop: 'street', price: 690, name: '黃色雨衣', detail: '下雨天騎車、走路都不怕', colors: { top: 'hoodie', jacket: '#ffd21f', collar: '#ffd21f', pants: '#2c3646', shoes: '#1d1f24', backpack: '#2e4b5a' } },
   { id: 'varsity', shop: 'street', price: 1680, name: '棒球外套', detail: '深藍棒球外套、白色球鞋', colors: { top: 'zip', arms: '#f2efe8', jacket: '#1f3b73', collar: '#f2efe8', pants: '#1d1f24', shoes: '#f3f3f0', backpack: '#b8322a' } },
+  // [我的東西] 101 觀景台的紀念品（買了才會出現在衣櫃，不在服飾店賣）
+  { id: 'souvenir101', shop: 'souvenir', price: 690, name: '觀景台紀念 T 恤', detail: '胸前有圖案的紀念 T 恤', colors: { top: 'print', sleeves: 'short', jacket: '#1f5f6b', collar: '#7fe0d0', pants: '#3e5c86', backpack: '#2e4b5a' } },
   // 百貨公司「流行服飾」專櫃
   { id: 'suit', shop: 'mall', price: 6800, name: '深藍西裝', detail: '正式場合穿（不背背包）', colors: { top: 'suit', shoe: 'leather', jacket: '#1f2a44', collar: '#ffffff', pants: '#1f2a44', shoes: '#1b1b1d', soles: '#1b1b1d', backpack: null } },
   { id: 'whitesuit', shop: 'mall', price: 7800, name: '白色西裝', detail: '白西裝、咖啡色皮鞋（不背背包）', colors: { top: 'suit', shoe: 'leather', jacket: '#efeee8', collar: '#1b1b1d', pants: '#efeee8', shoes: '#8a5a3c', backpack: null } },
@@ -132,5 +136,7 @@ export function lookColors(data) {
     colors.hair = color.color;
     colors.hairStyle = style.id;
   }
+  const wear = wornLook(data); // [我的東西] 耳機、手錶、飾品、雨傘
+  if (Object.keys(wear).length > 0) colors.wear = wear;
   return Object.keys(colors).length > 0 ? colors : null;
 }

@@ -31,6 +31,7 @@ import { RedeemPanel } from '../ui/RedeemPanel.js'; // [兌換碼] 開始／暫�
 import { SettingsPanel } from '../ui/SettingsPanel.js'; // [設定] 開始／暫停畫面的「設定」：音量、畫質、FPS 上限、視野、靈敏度、兌換碼
 import { Phone } from '../ui/Phone.js'; // [手機] GO Phone（K）：打工、短片、地圖、電話、兌換碼、設定
 import { LiveWeather, WEATHER_CREDIT, taipeiNow } from '../world/LiveWeather.js'; // [即時天氣] 台北現在的時間和天氣
+import { ParkedCars } from '../traffic/ParkedCars.js';
 import { planOsmParking } from '../world/xinyi/OsmParking.js';
 import { drawXinyiMinimap } from '../world/xinyi/OsmMinimap.js';
 import { CURB, ROAD_SURFACE_Y } from '../world/xinyi/OsmRoads.js';
@@ -50,6 +51,7 @@ import { InteriorSystem } from '../interiors/InteriorSystem.js';
 import { findHome, pickHome, isApartment, HOME_RULE } from '../game/Home.js';
 import { findOutfit, lookColors } from '../game/Outfits.js';
 import { Garage } from '../game/Garage.js'; // [消費] 車行、機車行買的車
+import { Belongings } from '../game/Belongings.js'; // [我的東西]
 import { Boarding } from '../vehicles/Boarding.js'; // [上下車] 上車、下車、搶車、綁架的動作
 import { PoliceSystem } from '../police/PoliceSystem.js'; // [警察] 通緝星等、罰單簡訊、警車追捕、搶劫、綁架
 import { seatsFor, seatLabel, seatEye } from '../vehicles/Seats.js'; // [座位] 駕駛座、副駕駛座、後座
@@ -192,6 +194,7 @@ export class Game {
         restyle: () => this._applyLook(),
         garage: () => this.garage,
         moveHome: (door) => this._moveHome(door),
+        belongings: () => this.belongings, // [我的東西]
         enterRoom: (door, variant) => this._enterRoom(door, variant),
         transit: () => this.transit, // [交通] 捷運站裡的加值機、月台、車廂
         police: () => this.police, // [警察] 銀行、商店的櫃台可以「搶劫」
@@ -264,6 +267,7 @@ export class Game {
         starter: spawn.starter ? { type: STARTER_CAR_TYPE, color: STARTER_CAR_COLOR, ...spawn.starter } : null,
         keepClear: this._home ? [spawn, start] : [spawn], // 出生點、家門口不停車
         scooterRows: traffic.parkedScooterRows ?? 0,
+        center: start, // [路寬] 先停滿玩家附近的停車格
       });
     } else {
       parked = planParkedCars(world.layout, {
@@ -297,9 +301,13 @@ export class Game {
       const onSidewalk = (x, z) => onWalk(x, z) && onWalk(x + 0.4, z) && onWalk(x - 0.4, z) && onWalk(x, z + 0.4) && onWalk(x, z - 0.4);
       this.roads = new OsmRoadNetwork(world.graph, { onSidewalk, isWalk: onWalk });
       this.roads.markParked(parked); // 被路邊停車擋住的車道，AI 不開進去
+      this.parkedCars = new ParkedCars({ graph: world.graph, vehicles: this.vehicles, footprints: world.footprints, collision, seed: config.seed + 311 }); // [路寬] 路邊停車格
+      parked.forEach((entry, k) => entry.bay && this.parkedCars.add(this.vehicles.cars[k], entry.bay));
+      this._clearParking = () => this.vehicles.cars.forEach((car) => (car.custom || car.pool === 'owned') && this.parkedCars.clearAhead(car));
       if (this._home) this.playerCar.respawnNear(start.x, start.z); // 超跑停到家門口附近的路邊（用 [V12 超跑] 的重生方法）
       this.p1Car.respawnNear(start.x, start.z, false); // [P1 超跑] 油電超跑也停到附近的路邊（V12 超跑先停）
       this.garage.attach(start); // [消費] 買過的車也停到家門口附近（超跑先停）
+      this._clearParking(); // [路寬] 自己的車前面一格空著，才開得出來
       this.trafficLights = new TrafficLights({
         scene: this.scene,
         network: this.roads,
@@ -407,7 +415,7 @@ export class Game {
 
     await step(0.86, '畫小地圖、安排任務…');
     this.minimap = new Minimap({ canvas: hud.el.minimap, layout: world.layout, cityMap: xinyi ? drawXinyiMinimap(world.map, world.graph) : null });
-    if (this._home) this.minimap.home = { x: this._home.ax, z: this._home.az, color: '#ffb02e', label: '家' };
+    this._refreshHomeMarkers(); // [我的房子]
     this.jobs = xinyi ? new JobSystem(this) : null; // [打工] 信義區：打工（J）＋沿真實道路的送貨、街頭競速任務
     hud.setJobsAvailable(Boolean(this.jobs)); // [打工] 有打工的地圖才顯示 J 鍵說明
     this.transit = xinyi ? new TransitSystem(this) : null; // [交通] 信義區：捷運出入口、站、列車
@@ -504,6 +512,7 @@ export class Game {
     this.redeem = new RedeemPanel(this); // [兌換碼] 暫停畫面多一個「兌換碼」按鈕（兌換碼寫在 src/game/RedeemCodes.js）
     this.settings = new SettingsPanel(this); // [設定] 暫停畫面的「設定」按鈕（要在鏡頭、畫質、聲音、兌換碼都建好之後）
     this.boarding = new Boarding(this); // [上下車]
+    this.belongings = new Belongings(this); // [我的東西] 穿戴、使用買的東西
     this.police = new PoliceSystem(this); // [警察] 要在手機之前（手機的「簡訊」App 用 police.messages）
     this.messages = this.police.messages; // [警察] 手機簡訊
     this.phone = new Phone(this); // [手機] GO Phone（要在兌換碼、設定之後）
@@ -576,6 +585,7 @@ export class Game {
         if (input.wasPressed('KeyY')) this._toggleLiveSync(); // [即時天氣] Y：時間和天氣跟著台北現在（開／關）
         if (input.wasPressed('KeyM')) this._openMap(); // [地圖導航] M：全螢幕地圖
         if (input.wasPressed('KeyP')) this.autopilot?.toggle(); // [自動駕駛] P：自動駕駛開／關（要先在地圖選好目的地）
+        if (input.wasPressed('KeyB') && this.mode === 'onFoot') this.belongings?.open(); // [我的東西] B：穿戴、使用買的東西
         if (input.wasPressed('KeyJ')) this._onJobKey(); // [打工] J：打工選單
         if (input.wasPressed('KeyK')) this.phone.open(); // [手機] K：拿出手機
         if (input.wasPressed('KeyN')) {
@@ -589,6 +599,7 @@ export class Game {
       if (!inside) {
         this.clock += dt;
         this.trafficLights.update(this.clock);
+        this.parkedCars?.update(dt, this._worldPosition(), this.camera); // [路寬] 路邊停車格的車跟著玩家
         this.traffic.update(dt, this._getTrafficContext()); // AI 司機先決定油門方向盤，再一起跑車輛物理
       }
       if (!inside) this.boarding.hold(); // [上下車] 正在上下車的車子停著等
@@ -622,6 +633,7 @@ export class Game {
     this.environment.update(dt, this._shadowFocus);
     this.quality.update(rawDt, this.playing);
     this._updateHud(dt);
+    this.belongings?.update(dt); // [我的東西] 耳機的音樂、手錶
     this.phone?.update(dt); // [手機] 狀態列、短片、地圖；觸控的「手機」按鈕再按一次收起來（要在 input.endFrame 之前）
     this.touch?.update(); // [手機觸控] 走路／開車換一組按鈕，依照畫面下方的提示顯示「上車」「互動」
     input.endFrame();
@@ -1060,10 +1072,10 @@ export class Game {
    * [消費] variant：同一棟建築裡的其他房間（'observatory' 台北 101 的 89 樓觀景台）。
    */
   _enterInterior(door, { wake = false, variant = null } = {}) {
-    const isHome = !variant && door.id === this._home?.id;
+    const isHome = !variant && this.life.ownsHome(door.id); // [我的房子] 名下每一間都進得去
     let spot;
     try {
-      spot = this.interiors.enter(door, { night: this.dayNight.lights, isHome, wake, variant });
+      spot = this.interiors.enter(door, { night: this.dayNight.lights, isHome, wake, variant, items: this.life.data.items }); // items：家裡的擺飾
     } catch (error) {
       console.error('室內建立失敗', error);
       this.interiors.leave();
@@ -1282,8 +1294,9 @@ export class Game {
       return door;
     };
     const saved = findHome(world, this.life.home);
+    this._sortHomes(saved, near);
     if (saved && (data.homeRule === HOME_RULE || isApartment(saved))) {
-      this._welcome = welcomeBack(saved);
+      this._welcome = this._homeReturned ?? welcomeBack(saved);
       return settle(saved);
     }
     const stored = this.save.stored();
@@ -1318,6 +1331,43 @@ export class Game {
     return home;
   }
 
+  /**
+   * [我的房子] 舊存檔：以前買新房子時，原本的房子會被拿走。名下只剩一間、而且是用買的，
+   * 就補一間出生點附近的公寓還給玩家（只做一次；不一定是原本那一間）
+   */
+  _sortHomes(saved, near) {
+    const { data } = this.life;
+    if (data.homes || !saved) return;
+    data.homes = [];
+    this.life.addHome(saved.id, data.homePaid ?? 0);
+    if (!(data.homePaid > 0)) return;
+    const starter = pickHome(this.world, near, { fits: () => true, apartmentsOnly: true });
+    if (!starter || starter.id === saved.id) return;
+    this.life.addHome(starter.id, 0);
+    this._homeReturned = `還給你一間原本的房子：${starter.address || '出生點附近的公寓'}（按 B → 我的房子）`;
+  }
+
+  /** [我的房子] 換主要的家：打開遊戲、昏倒醒來、叫車都在這裡 */
+  _setMainHome(door) {
+    this._home = door;
+    this.life.data.home = door.id;
+    this._refreshHomeMarkers();
+    this.save.flush();
+  }
+
+  /** [我的房子] 小地圖、大地圖上的家 */
+  _refreshHomeMarkers() {
+    if (!this.minimap) return;
+    const home = this._home;
+    this.minimap.home = home ? { x: home.ax, z: home.az, color: '#ffb02e', label: '家' } : null;
+    const doors = this.world.doors ?? [];
+    this.minimap.homes = (this.life.data.homes ?? [])
+      .filter((item) => item.id !== home?.id)
+      .map((item) => doors.find((door) => door.id === item.id))
+      .filter(Boolean)
+      .map((door) => ({ id: door.id, x: door.ax, z: door.az, color: '#d9a441', label: '房', address: door.address }));
+  }
+
   /** 家裡的衣櫃：換衣服（記在存檔裡，下次打開遊戲還是穿這套） */
   _wear(id) {
     const outfit = findOutfit(id);
@@ -1332,13 +1382,11 @@ export class Game {
 
   /** [消費] 買了房子：新家變成小地圖上的「家」、昏倒醒來和下次打開遊戲的地方，然後直接走進新家 */
   _moveHome(door) {
-    this._home = door;
-    if (this.minimap) this.minimap.home = { x: door.ax, z: door.az, color: '#ffb02e', label: '家' };
-    this.save.flush();
+    this._setMainHome(door);
     this._startTransition(() => {
       this._leaveInterior();
       if (!this._enterInterior(door)) this._placePlayer(this._doorSpot(door));
-      this.hud.showToast(`搬進新家了！${door.address || ''}（小地圖上的「家」）`, 4800);
+      this.hud.showToast(`搬進新家了！${door.address || ''}。原本的房子還是你的（按 B → 我的房子）`, 4800);
     });
   }
 

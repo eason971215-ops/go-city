@@ -723,3 +723,23 @@ kbd {
 .overlay.is-real-map .only-grid {
   display: none;
 }
+
+/* [我的東西] 智慧手錶 */
+.smart-watch {
+  position: absolute;
+  left: 24px;
+  top: 76px;
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  padding: 6px 12px;
+  border-radius: 12px;
+  background: rgba(10, 14, 20, 0.72);
+  border: 1px solid rgba(159, 232, 255, 0.4);
+  color: #dff6ff;
+  font: 600 13px/1.4 "Microsoft JhengHei", "Noto Sans TC", sans-serif;
+  pointer-events: none;
+}
+.smart-watch[hidden] { display: none; }
+.smart-watch b { color: #9fe8ff; font-size: 15px; }
+.is-touch .smart-watch { top: 130px; }

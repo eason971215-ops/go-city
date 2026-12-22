@@ -841,7 +841,7 @@ export class TrafficSystem {
     for (const lane of this.network.lanes) {
       if (!lane.core) continue;
       if (px < lane.minX - READOPT_AHEAD || px > lane.maxX + READOPT_AHEAD || pz < lane.minZ - READOPT_AHEAD || pz > lane.maxZ + READOPT_AHEAD) continue;
-      if (lane.line && (car.spec.kind === 'truck' || car.spec.kind === 'bus') && (lane.rank <= 1 || lane.width < 3)) continue;
+      if (lane.line && (car.spec.kind === 'truck' || car.spec.kind === 'bus') && (lane.rank <= 1 || lane.width < 3 || (lane.rank === 2 && lane.count === 1))) continue;
       const line = lane.line;
       for (let i = 0; i < line.count - 1; i++) {
         const ax = line.x[i];
@@ -1446,7 +1446,7 @@ export class TrafficSystem {
     if (grid.length === 0) return false;
     for (let attempt = 0; attempt < 40; attempt++) {
       const lane = grid[Math.floor(this.rand.next() * grid.length)];
-      if (lane.line && (car.spec.kind === 'truck' || car.spec.kind === 'bus') && (lane.rank <= 1 || lane.width < 3)) continue; // 大車不放在窄巷
+      if (lane.line && (car.spec.kind === 'truck' || car.spec.kind === 'bus') && (lane.rank <= 1 || lane.width < 3 || (lane.rank === 2 && lane.count === 1))) continue; // 大車不放在窄巷
       const along = this.rand.range(3, lane.length - 10);
       const p = this._lanePoint(lane, along);
       const distance = Math.hypot(p.x - focus.x, p.z - focus.z);

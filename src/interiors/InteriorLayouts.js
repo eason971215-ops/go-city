@@ -1,3 +1,4 @@
+import { decorFor } from '../game/Belongings.js'; // [我的東西]
 import { RoomBuilder } from './InteriorKit.js';
 import { createRandom } from '../utils/random.js';
 import { clamp } from '../utils/math.js';
@@ -31,6 +32,40 @@ const CASUAL = ['#e8613c', '#3c7de8', '#2f9e6a', '#f2c14e', '#ffffff', '#9c5cd4'
 const PANTS = ['#2c3646', '#1f2328', '#4a5568', '#6b5b4b', '#2f4f6f', '#c2b280'];
 const SKINS = ['#e2b48d', '#d9a27a', '#f0c8a4', '#c68e62', '#e8bf9a'];
 const HAIRS = ['#2a201b', '#1a1410', '#4a3426', '#6b4a2f', '#8a8a8a', '#2b2b2b'];
+
+/** [我的東西] 買的擺飾：擺在電視旁邊的展示架上（盆栽、玩偶、模型車、101 模型、明信片、鑰匙圈） */
+function homeDecor(room, decor) {
+  if (!Object.keys(decor).length) return;
+  const x0 = -5.35;
+  room.box(x0, 0, -6.35, x0 + 0.4, 0.95, -4.95, '#8a6a4a', { solid: true });
+  const top = 0.95;
+  const x = x0 + 0.2;
+  if (decor.plant) {
+    room.box(x - 0.07, top, -6.27, x + 0.07, top + 0.13, -6.13, '#c4703f');
+    for (const [dx, h, dz] of [[-0.05, 0.16, 0], [0.05, 0.2, 0.03], [0, 0.24, -0.04]]) room.box(x + dx - 0.035, top + 0.13, -6.2 + dz - 0.035, x + dx + 0.035, top + 0.13 + h, -6.2 + dz + 0.035, '#3f8f4a');
+  }
+  if (decor.doll) {
+    room.box(x - 0.09, top, -5.99, x + 0.09, top + 0.2, -5.83, '#c98f5a');
+    room.box(x - 0.08, top + 0.2, -5.98, x + 0.08, top + 0.35, -5.84, '#d9a46c');
+    for (const z of [-5.985, -5.875]) room.box(x - 0.025, top + 0.35, z, x + 0.025, top + 0.4, z + 0.04, '#c98f5a');
+    for (const z of [-5.95, -5.89]) room.box(x + 0.08, top + 0.28, z, x + 0.088, top + 0.3, z + 0.02, '#1b1b1d');
+  }
+  if (decor.car) {
+    room.box(x - 0.06, top + 0.02, -5.72, x + 0.06, top + 0.07, -5.46, '#c41e1e', { mat: 'gloss' });
+    room.box(x - 0.05, top + 0.07, -5.65, x + 0.05, top + 0.11, -5.53, '#17181b', { mat: 'gloss' });
+    for (const z of [-5.68, -5.53]) room.box(x - 0.065, top, z, x + 0.065, top + 0.04, z + 0.04, '#17181b');
+  }
+  if (decor.tower) {
+    room.box(x - 0.06, top, -5.36, x + 0.06, top + 0.1, -5.24, '#4f8f8a', { mat: 'gloss' });
+    for (let k = 0; k < 8; k++) room.box(x - 0.045, top + 0.1 + k * 0.05, -5.345, x + 0.045, top + 0.143 + k * 0.05, -5.255, k % 2 ? '#5fa39c' : '#6fb5ad', { mat: 'gloss' });
+    room.box(x - 0.012, top + 0.5, -5.312, x + 0.012, top + 0.64, -5.288, '#c9d1d6', { mat: 'gloss' });
+  }
+  if (decor.card) room.box(x - 0.01, top, -5.17, x, top + 0.13, -4.99, '#7fb2dd');
+  if (decor.keyring) {
+    room.box(x + 0.08, top, -5.12, x + 0.13, top + 0.012, -5.05, '#d8b15a', { mat: 'gloss' });
+    room.box(x + 0.09, top, -5.05, x + 0.12, top + 0.012, -4.98, '#3d7cc9');
+  }
+}
 
 function customer(rand) {
   return { jacket: rand.pick(CASUAL), pants: rand.pick(PANTS), skin: rand.pick(SKINS), hair: rand.pick(HAIRS), collar: '#f2efe8', backpack: rand.chance(0.3) ? rand.pick(['#2e4b5a', '#5a2e2e', '#333333']) : null };
@@ -815,7 +850,7 @@ const LAYOUTS = {
   },
 
   /** 你的家：客廳、臥室、廚房 */
-  home(door, rand, { night = 0 } = {}) {
+  home(door, rand, { night = 0, decor = {} } = {}) {
     const room = new RoomBuilder({ width: 11, depth: 9, height: 3.0, seed: door.id, floor: 'wood', wallColor: '#f5f0e6', lights: 'panel', lightColor: '#fff2dc', doorColor: '#6b3a2a' });
     const sky = night > 0.5 ? '#1c2a4a' : '#cfe8ff';
     // 客廳
@@ -840,6 +875,7 @@ const LAYOUTS = {
     // 置物櫃：在書店、3C、生活用品店、百貨公司買的東西放在這裡
     room.shelf(5.25, -2.9, 1.6, 0.45, 1.8, '-x', { frame: '#c8b49a', items: ['#c94c4c', '#3c7de8', '#f2c14e', '#2f9e6a', '#9c5cd4', '#f4f4f2'] });
     room.addStation({ x: 4.3, z: -2.9, radius: 1.1, label: '置物櫃（我買的東西）', action: 'cabinet' });
+    homeDecor(room, decor); // [我的東西] 買的擺飾
     // 窗戶、植物、鑰匙架（叫出自己的車）
     room.window(-5.48, 1.0, -4.0, 2.0, 1.5, '+x', sky);
     room.window(2.0, 1.0, -8.98, 1.6, 1.4, '+z', sky);
@@ -855,13 +891,13 @@ const LAYOUTS = {
  * 依照門（建築）的用途做出室內；night：外面的天色（0 白天～1 晚上），窗戶的顏色用；
  * variant：同一棟建築裡的其他房間（'observatory' 台北 101 的 89 樓觀景台）。
  */
-export function planInterior(door, { isHome = false, night = 0, variant = null } = {}) {
+export function planInterior(door, { isHome = false, night = 0, variant = null, items = null } = {}) {
   const rand = createRandom(door.id * 13 + 7);
   RoomBuilder.night = night;
   if (variant === 'observatory') return LAYOUTS.observatory(door, rand);
   if (door.flight) return airplaneCabin(door, rand); // [交通] 觀光飛行
   if (door.mrt) return variant === 'train' ? metroTrain(door, rand) : metroStation(door, rand, variant === 'arrive'); // [交通] 捷運
-  if (isHome) return LAYOUTS.home(door, rand, { night });
+  if (isHome) return LAYOUTS.home(door, rand, { night, decor: decorFor(items) });
   const use = door.use;
   if (use === 'home') return LAYOUTS.lobby(door, rand);
   if (use === 'temple' && isChurch(door)) return LAYOUTS.church(door, rand);

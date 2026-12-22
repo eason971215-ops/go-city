@@ -28,6 +28,7 @@ const APPS = [
   { id: 'map', name: '地圖', glyph: '🧭', bg: 'linear-gradient(150deg, #3fd18b, #1b8ee6)' },
   { id: 'phone', name: '電話', glyph: '📞', bg: 'linear-gradient(150deg, #5ee07a, #1fa64a)' },
   { id: 'sms', name: '簡訊', glyph: '💬', bg: 'linear-gradient(150deg, #6fd3ff, #2f6bff)' }, // [警察] 警察局的罰單、通緝簡訊
+  { id: 'items', name: '我的東西', glyph: '🎒', bg: 'linear-gradient(150deg, #b58cff, #6a4bd8)' }, // [我的東西]
   { id: 'redeem', name: '兌換碼', glyph: '🎁', bg: 'linear-gradient(150deg, #ffd84d, #f08a1c)' },
   { id: 'settings', name: '設定', glyph: '⚙', bg: 'linear-gradient(150deg, #9aa6b8, #59647a)' },
 ];
@@ -301,6 +302,11 @@ export class Phone {
 
   _launch(id) {
     const game = this.game;
+    if (id === 'items') {
+      this.close();
+      if (!game.belongings?.open()) game.hud.showToast('現在不能拿東西', 1800);
+      return;
+    }
     if (id === 'redeem') {
       this.close({ resume: false });
       game.redeem.open();

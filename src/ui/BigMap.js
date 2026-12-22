@@ -46,7 +46,8 @@ const GROUPS = [
   { id: 'health', label: '醫院／診所／藥局', uses: ['hospital', 'clinic', 'pharmacy'], show: true, minZoom: 0 },
   { id: 'safety', label: '警察局／消防局', uses: ['police', 'fire'], show: true, minZoom: 0 },
   { id: 'money', label: '銀行／郵局', uses: ['bank', 'post'], show: true, minZoom: 0 },
-  { id: 'car', label: '汽車／機車行', uses: ['car_dealer', 'scooter_dealer'], show: true, minZoom: 0 },
+  { id: 'car', label: '汽車行（買車）', uses: ['car_dealer'], show: true, minZoom: 0 },
+  { id: 'scooter', label: '機車行（只賣機車）', uses: ['scooter_dealer'], show: true, minZoom: 0 },
   { id: 'daily', label: '便利商店／超市', uses: ['convenience', 'supermarket'], show: true, minZoom: 0.45 },
   { id: 'mrt', label: '捷運出入口', uses: ['station'], show: true, minZoom: 0.45 },
   { id: 'shop', label: '購物', uses: ['mall', 'clothes', 'electronics', 'books', 'store'], show: true, minZoom: 0.6 },
@@ -565,6 +566,7 @@ export class BigMap {
     if (home) {
       list.push({ kind: 'home', key: 'home', x: home.x, z: home.z, name: '我的家', type: '你的家', address: game._home?.address ?? '', icon: home.label || '家', color: home.color || '#ffb02e' });
     }
+    for (const other of minimap.homes ?? []) list.push({ kind: 'home', key: `home:${other.id}`, x: other.x, z: other.z, name: '我的房子', type: '你的另一間房子', address: other.address ?? '', icon: other.label, color: other.color }); // [我的房子]
     const car = game.playerCar?.car;
     if (car && !(game.mode === 'driving' && game.vehicle === car)) {
       list.push({ kind: 'car', key: 'car', x: car.position.x, z: car.position.z, name: '我的車（V12 超跑）', type: '你的車停在這裡', icon: 'V12', color: '#8fdc32', follow: () => car.position });

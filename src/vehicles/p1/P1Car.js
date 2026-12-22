@@ -707,6 +707,7 @@ export class P1Car {
     Object.assign(this.model, { pitch: 0, pitchVel: 0, roll: 0, rollVel: 0, nod: 0 });
     game.vehicles.refresh(car);
     if (spot !== car._home) game.roads?.markParked?.([{ type: 'p1', x: spot.x, z: spot.z }]); // AI 司機不會開進這個車道撞上去
+    game.parkedCars?.clearAhead(car); // [路寬] 前面一格空著，才開得出來
     // V12 超跑的提示先出現，這個晚一點
     if (announce) this._later(game.world.mapName === 'xinyi' ? '你的 V8 油電超跑也停在附近（小地圖上的橘色標記）' : '你的 V8 油電超跑停在出生點附近', 6.4, 3600);
   }

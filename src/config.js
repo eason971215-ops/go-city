@@ -74,7 +74,7 @@ export const CONFIG = {
   },
 
   traffic: {
-    parkedCars: 64, // 路邊停放的車輛數量（另外出生點旁邊固定有一台）
+    parkedCars: 110, // 路邊停放的車輛數量（另外出生點旁邊固定有一台）
     drivewayCars: 40, // 郊區住宅車道上停的車
     carCount: 56, // 路上行駛的汽車數量（只在玩家附近出現，離太遠的會被移到玩家附近）
     scooterCount: 30, // 路上行駛的機車數量（靠車道右側騎，不上高速公路）

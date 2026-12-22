@@ -471,7 +471,22 @@ export class Autopilot {
     const wheel = Math.atan2(2 * (spec.wheelbase ?? 2.6) * Math.sin(alpha), distance);
     car.controls.steer = clamp(-wheel / limit, -1, 1); // 方向盤往左為正
     let target = align > 0.85 ? Math.max(MERGE_SPEED, Math.min(v, 9)) : MERGE_SPEED * clamp(1.2 - Math.abs(alpha), 0.4, 1);
-    const blocked = this._pilot._carNear(car, 0.3, 3 + Math.max(0, v) * 1.2);
+    let blocked = this._pilot._carNear(car, 0.3, 3 + Math.max(0, v) * 1.2);
+    // [路寬] 前面是停在停車格裡的車：方向盤打多一點繞出去；真的過不去就先直直倒車一點
+    const parked = this._parkedAhead(car);
+    if (parked.length && align > 0.3) {
+      const steer = this._pullOut(car, parked, lane, look, limit);
+      if (steer !== null) {
+        car.controls.steer = steer;
+        target = Math.min(target, 2.5);
+        if (blocked) blocked = this._movingAhead(car, 3 + Math.max(0, v) * 1.2);
+      } else if (Math.abs(v) < 0.5 && this._backs < BACK_TRIES) {
+        this._backs++;
+        this._backing = BACK_TIME;
+        this._backSteer = 0;
+        return;
+      }
+    }
     if (blocked || this._personAhead(car, 4 + Math.max(0, v))) target = 0;
     this._pilot._applySpeed(car, v, target, 0.4);
     // 前面的 NPC 車也在等我（例如斜斜地停在旁邊車道的卡車）：互相等會卡死，先倒車讓一下
@@ -491,6 +506,75 @@ export class Autopilot {
       this._backing = BACK_TIME;
       this._backSteer = -Math.sign(car.controls.steer || 1);
     }
+  }
+
+  /** [路寬] 車頭前方 12 公尺內停著、沒有人開的車 */
+  _parkedAhead(car) {
+    const p = car.position;
+    return this.game.vehicles.cars.filter((other) => {
+      if (other === car || other.pool === 'traffic' || other.speed > 0.3 || Math.abs(other.position.y - p.y) > 2.5) return false;
+      const dx = other.position.x - p.x;
+      const dz = other.position.z - p.z;
+      const along = dx * car.fx + dz * car.fz;
+      return along > 0 && along < 12 + car.halfLength && Math.abs(dx * car.rx + dz * car.rz) < 6;
+    });
+  }
+
+  /** [路寬] 前面路上有會動的（NPC 在開的）車嗎：停車格裡的車不算 */
+  _movingAhead(car, distance) {
+    const p = car.position;
+    return this.game.vehicles.cars.some((other) => {
+      if (other === car || other.pool !== 'traffic' || Math.abs(other.position.y - p.y) > 2.5) return false;
+      const dx = other.position.x - p.x;
+      const dz = other.position.z - p.z;
+      const along = dx * car.fx + dz * car.fz;
+      return along > 0 && along < car.halfLength + distance + other.halfLength && Math.abs(dx * car.rx + dz * car.rz) < car.halfWidth + other.halfWidth + 0.3;
+    });
+  }
+
+  /** [路寬] 從停車格開出來：瞄得越近、方向盤打得越多。找一個整段開過去都不會碰到停著的車的，回傳方向盤；都不行回傳 null */
+  _pullOut(car, parked, lane, look, limit) {
+    for (const reach of [look, 6, 5, 4, 3.2]) {
+      if (reach > look) continue;
+      const steer = this._mergePath(car, parked, lane, reach, limit);
+      if (steer !== null) return steer;
+    }
+    return null;
+  }
+
+  /** [路寬] 模擬用這個瞄準距離併進車道的 12 公尺；車身會碰到停著的車就回傳 null，不會就回傳現在的方向盤 */
+  _mergePath(car, parked, lane, reach, limit) {
+    const base = car.spec.wheelbase ?? 2.6;
+    const step = 0.6;
+    let { x, z } = car.position;
+    let { fx, fz } = car;
+    let first = null;
+    for (let d = 0; d < 12; d += step) {
+      const hit = projectLine(lane.line, x, z);
+      const aim = lane.line.at(Math.min(lane.length, Math.max(0, hit.s) + reach));
+      const dx = aim.x - x;
+      const dz = aim.z - z;
+      const angle = Math.atan2(fx * dz - fz * dx, fx * dx + fz * dz); // 目標在右邊為正
+      const wheel = clamp(Math.atan2(2 * base * Math.sin(angle), Math.hypot(dx, dz) || 1), -limit, limit);
+      first ??= -wheel / limit;
+      const turn = (Math.tan(wheel) / base) * step; // 往右為正
+      // 繞著後輪轉：車子中心先往前走，再跟著車頭轉
+      const bx = x - (fx * base) / 2 + fx * step;
+      const bz = z - (fz * base) / 2 + fz * step;
+      const c = Math.cos(turn);
+      const n = Math.sin(turn);
+      [fx, fz] = [fx * c - fz * n, fz * c + fx * n];
+      x = bx + (fx * base) / 2;
+      z = bz + (fz * base) / 2;
+      for (const along of [0, car.halfLength * 0.5, car.halfLength]) {
+        for (const across of [-car.halfWidth, 0, car.halfWidth]) {
+          const px = x + fx * along - fz * across;
+          const pz = z + fz * along + fx * across;
+          if (parked.some((other) => distanceToObb(other, px, pz) < 0.2)) return null;
+        }
+      }
+    }
+    return first;
   }
 
   /**

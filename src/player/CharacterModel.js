@@ -1,4 +1,4 @@
-import { BoxGeometry, CylinderGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial } from 'three';
+import { BoxGeometry, ConeGeometry, CylinderGeometry, DoubleSide, Euler, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, Quaternion } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp, damp, dampAngle, lerp } from '../utils/math.js';
 import { addNightFill } from '../utils/nightFill.js';
@@ -8,6 +8,9 @@ const HIP_HEIGHT = 0.92; // 骨盆離地高度（公尺）
 const SIT_HIP_HEIGHT = 0.58; // 坐在椅子上時骨盆的高度
 const SHOULDER_X = 0.196; // 肩膀、髖部的關節離身體中間多遠
 const HIP_X = 0.084;
+const UMBRELLA_TILT = new Quaternion().setFromEuler(new Euler(0.3, 0, -0.25)); // 傘柄往後、往內各斜一點，傘面在頭頂上
+const _q = new Quaternion();
+const _q2 = new Quaternion();
 const STEP_MARKS = [Math.PI / 2, Math.PI * 1.5]; // 步伐循環中兩隻腳各踩地一次的位置
 
 /** 角色配色：GO CITY 的探險者，橘色外套、深藍褲子、白色球鞋 */
@@ -41,8 +44,12 @@ function createGeometries(C) {
   if (C.beard) headParts.push(bake(part(`beard:${C.beard}`), C.hair, C.hair, head));
   if (C.glasses) headParts.push(bake(part('glasses'), C.glasses, C.glasses, head));
 
+  const wear = C.wear ?? {}; // [我的東西] 耳機、手錶、飾品
+  for (const name of ['headphones', 'earrings']) if (wear[name]) headParts.push(bake(part(`wear:${name}`), wear[name], wear[name], head));
   const torsoParts = [bake(part(`top:${top}:${body}`), C.jacket, C.collar, { scale: [shape.shoulder, 1, shape.chest] })];
   if (C.backpack) torsoParts.push(bake(part('backpack'), C.backpack, C.backpack, { scale: [shape.shoulder, 1, shape.chest] })); // 背包（店員沒有）
+
+  if (wear.necklace) torsoParts.push(bake(part('wear:necklace'), wear.necklace));
 
   const pelvisParts = [bake(part(`pelvis:${body}`), C.pants, C.pants, { scale: [shape.hip, 1, shape.belly] })];
   if (C.skirt) pelvisParts.push(bake(part(`skirt:${C.skirt}`), C.pants, C.pants, { scale: [shape.hip, 1, shape.belly] }));
@@ -50,14 +57,15 @@ function createGeometries(C) {
   const thigh = bottom === 'skirt' ? 'bare' : bottom === 'shorts' ? 'shorts' : 'pants';
   const shin = bottom === 'skirt' || bottom === 'shorts' ? 'bare' : bottom === 'wide' ? 'wide' : 'pants';
   const sleeve = short ? 'bare' : 'long';
+  const withWear = (geometry, name) => (wear[name] ? mergeGeometries([geometry, bake(part(`wear:${name}`), wear[name], wear[name], { scale: limb })]) : geometry);
   return {
     pelvis: mergeGeometries(pelvisParts),
     torso: mergeGeometries(torsoParts),
     head: mergeGeometries(headParts),
     lids: bake(part('lids'), C.skin, C.skin, head),
     upperArm: bake(part(`upperArm:${short ? 'short' : 'long'}`), arm, C.skin, { scale: limb }),
-    forearmL: bake(part(`forearm:${sleeve}:-1`), arm, C.skin, { scale: limb }),
-    forearmR: bake(part(`forearm:${sleeve}:1`), arm, C.skin, { scale: limb }),
+    forearmL: withWear(bake(part(`forearm:${sleeve}:-1`), arm, C.skin, { scale: limb }), 'watch'),
+    forearmR: withWear(bake(part(`forearm:${sleeve}:1`), arm, C.skin, { scale: limb }), 'ring'),
     thigh: bake(part(`thigh:${thigh}`), thigh === 'bare' ? C.skin : C.pants, C.skin, { scale: limb }),
     shin: bake(part(`shin:${shin}:${C.shoe ?? 'sneaker'}`, 1, C.soles), shin === 'bare' ? C.skin : C.pants, C.shoes, { scale: limb }),
   };
@@ -176,6 +184,8 @@ export class CharacterModel {
 
   /** NPC 的身高、肩膀和髖部的寬度 */
   _applyShape(colors) {
+    this._umbrellaColor = colors?.wear?.umbrella ?? null; // [我的東西] 撐著的雨傘
+    if (this._umbrella) this._umbrella.visible = false;
     const { shape = null, height = 1, width = 1 } = colors ?? {};
     this.leftArm.shoulder.position.x = -SHOULDER_X * (shape?.shoulder ?? 1);
     this.rightArm.shoulder.position.x = SHOULDER_X * (shape?.shoulder ?? 1);
@@ -262,6 +272,16 @@ export class CharacterModel {
       this.rightArm.elbow.add(this._phoneMesh);
     }
     if (this._phoneMesh) this._phoneMesh.visible = this._phoneHold > 0.5;
+    // [我的東西] 撐傘：左手舉在胸前，傘柄保持直立
+    this._umbrellaHold = damp(this._umbrellaHold ?? 0, this._umbrellaColor ? 1 : 0, 9, dt);
+    if (this._umbrellaColor && !this._umbrella) {
+      this._umbrella = createUmbrella();
+      this.leftArm.elbow.add(this._umbrella);
+    }
+    if (this._umbrella) {
+      if (this._umbrellaColor) this._umbrella.userData.canopy.material.color.set(this._umbrellaColor);
+      this._umbrella.visible = this._umbrellaHold > 0.4;
+    }
 
     // 速度越快，步伐頻率越高
     const cyclesPerSecond = 0.9 + 0.11 * speed;
@@ -322,14 +342,25 @@ export class CharacterModel {
       spreadR = lerp(spread, 0.22, hold);
     }
 
+    const umbrella = (this._umbrellaHold ?? 0) * (1 - air);
+    let spreadL = spread;
+    if (umbrella > 0.01) {
+      shoulderL = lerp(shoulderL, 0.25, umbrella);
+      elbowL = lerp(elbowL, 2.2, umbrella);
+      spreadL = lerp(spread, -0.12, umbrella);
+    }
     this.leftLeg.hip.rotation.x = hipL;
     this.rightLeg.hip.rotation.x = hipR;
     this.leftLeg.knee.rotation.x = kneeL;
     this.rightLeg.knee.rotation.x = kneeR;
-    this.leftArm.shoulder.rotation.set(shoulderL, 0, -spread);
+    this.leftArm.shoulder.rotation.set(shoulderL, 0, -spreadL);
     this.rightArm.shoulder.rotation.set(shoulderR, 0, spreadR); // [手機] spreadR：拿手機時手往內收
     this.leftArm.elbow.rotation.x = elbowL;
     this.rightArm.elbow.rotation.x = elbowR;
+    if (this._umbrella?.visible) {
+      _q.setFromEuler(this.leftArm.shoulder.rotation).multiply(_q2.setFromEuler(this.leftArm.elbow.rotation));
+      this._umbrella.quaternion.copy(_q.invert()).multiply(UMBRELLA_TILT);
+    }
 
     // 身體：每一步上下起伏，跑步時往前傾，上半身隨手臂輕微扭轉；站著時有呼吸起伏
     const bob = move * (0.02 + 0.045 * run) * s * s * (1 - air);
@@ -351,6 +382,24 @@ export class CharacterModel {
     this.body.position.y = SIT_HIP_HEIGHT + breath * 0.003;
     this.torso.rotation.set(0.04 + breath * 0.01, 0, 0);
   }
+}
+
+/** [我的東西] 手上的雨傘：傘柄從手掌往上，傘面在頭頂上 */
+function createUmbrella() {
+  const group = new Group();
+  group.name = 'PlayerUmbrella';
+  group.position.y = -0.3;
+  const dark = new MeshStandardMaterial({ color: '#2e2e30', roughness: 0.5 });
+  const shaft = new Mesh(new CylinderGeometry(0.009, 0.009, 0.94, 8), dark);
+  shaft.position.y = 0.38;
+  const grip = new Mesh(new CylinderGeometry(0.017, 0.017, 0.12, 10), dark);
+  grip.position.y = -0.06;
+  const canopy = new Mesh(new ConeGeometry(0.62, 0.24, 8, 1, true), new MeshStandardMaterial({ color: '#24407a', roughness: 0.45, side: DoubleSide, flatShading: true }));
+  canopy.position.y = 0.74;
+  canopy.castShadow = true;
+  group.add(shaft, grip, canopy);
+  group.userData.canopy = canopy;
+  return group;
 }
 
 /** [手機] 玩家手上的 GO Phone：大螢幕、細邊框、背面三顆鏡頭（和路人的手機同一款，見 PedestrianModel.js） */

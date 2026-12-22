@@ -1,4 +1,5 @@
 import { obbVsAabb, obbVsObb } from '../physics/obb.js';
+import { nearMine } from '../traffic/ParkedCars.js';
 import { CAR_TYPES } from '../vehicles/carTypes.js';
 
 /** 車行、機車行賣的車（虛構的車款名稱，不用真實品牌；price：新車價，照交接文件 9.5 定好的車價） */
@@ -248,6 +249,7 @@ export class Garage {
     car.wake();
     vehicles.refresh(car);
     roads?.markParked?.([{ type: car.type, x: spot.x, z: spot.z }]);
+    this.game.parkedCars?.clearAhead(car); // [路寬]
   }
 
   /**
@@ -258,6 +260,7 @@ export class Garage {
     const graph = this.game.world.graph;
     if (!graph) return null;
     const p = this._point;
+    for (const bay of graph.baysNear(x, z, CURB_RANGE).slice(0, 160)) if (!nearMine(this.game.vehicles, car, bay) && this._fits(bay, car)) return bay; // [路寬] 先找停車格
     const candidates = [];
     const offsetFromEdge = 0.3 + car.spec.width / 2;
     for (const e of graph.edges) {

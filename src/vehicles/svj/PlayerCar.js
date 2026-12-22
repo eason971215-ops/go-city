@@ -1,3 +1,4 @@
+import { nearMine } from '../../traffic/ParkedCars.js';
 import { V12Engine } from '../../audio/V12Engine.js';
 import { obbVsAabb, obbVsObb } from '../../physics/obb.js';
 import { approach, clamp, damp } from '../../utils/math.js';
@@ -500,6 +501,7 @@ export class PlayerCar {
     Object.assign(this.model, { pitch: 0, pitchVel: 0, roll: 0, rollVel: 0, nod: 0 });
     game.vehicles.refresh(car);
     if (spot !== car._home) game.roads?.markParked?.([{ type: 'svj', x: spot.x, z: spot.z }]); // AI 司機不會開進這個車道撞上去
+    game.parkedCars?.clearAhead(car); // [路寬] 前面一格空著，才開得出來
     this._later(game.world.mapName === 'xinyi' ? '你的 V12 超跑停在附近的路邊（小地圖上的綠色標記）' : '你的 V12 超跑停在出生點旁邊', 2.4, 3600);
   }
 
@@ -509,6 +511,7 @@ export class PlayerCar {
     if (!graph) return null;
     const spec = this.car.spec;
     const p = { x: 0, z: 0, tx: 1, tz: 0 };
+    for (const bay of graph.baysNear(x, z, 170).slice(0, 120)) if (!nearMine(this.game.vehicles, this.car, bay) && this._fits(bay)) return bay; // [路寬] 先找停車格
     const candidates = [];
     const offsetFromEdge = 0.3 + spec.width / 2;
     for (const e of graph.edges) {
