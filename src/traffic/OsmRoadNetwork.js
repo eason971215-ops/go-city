@@ -107,6 +107,11 @@ function turnAngle(ax, az, bx, bz) {
   return Math.atan2(ax * bz - az * bx, ax * bx + az * bz);
 }
 
+/** [車流] 路名去掉「一段、二段…」（忠孝東路四段接五段也算同一條路）；沒有名字回傳空字串 */
+function roadName(edge) {
+  return (edge?.name ?? '').replace(/[一二三四五六七八九十]+段$/, '');
+}
+
 /**
  * [車流] 直走過路口、出口能開的車道比較少（例如信義路五段往西 3 線過松智路剩 2 線，外側那條又被路邊停車擋住）：
  * 決定哪幾條車道接到出口（回傳出口的第 k 條），其他的是被擠掉的車道（extra：盡量不要直走，
@@ -510,12 +515,47 @@ export class OsmRoadNetwork {
     return k === null ? null : group[clamp(k, 0, group.length - 1)];
   }
 
+  /**
+   * [車流] 雙向道路在這個有紅綠燈的路口轉彎、沒有直走的出口時，同一條路接下去的那個方向（出口車道不比自己少、轉不到 MERGE_ANGLE）；
+   * 不是這種路口回傳 null。chooseNext 把這個方向當成直走：兩條車道都可以開（外側接外側、內側接內側，見 merge），權重也和直走一樣，
+   * 回傳的 turn 也是 straight（讓車、路權都照直走）。
+   * 以前照「內側車道不右轉、外側車道不左轉」：莊敬路在莊敬路325巷口往左彎 36 度，外側車道的車順著莊敬路開算是左轉、幾乎不開，
+   * 九成五轉進 28 公尺的吳興街225巷，對向內側車道也一樣，225巷塞滿、莊敬路跟著排隊等 1～2 分鐘。
+   * 單行道不算：圓環裡的車要靠換車道開出去（NPC 不會在路段中間換車道），所有車道都順著圓環開的話會一直繞圈。
+   * 沒有紅綠燈的路口也不算：松智路 × 松智路39巷試過，小巷轉出來的車常常沒讓順著路開的車，擦撞變多
+   *（那時候順著路開的車還算轉彎、沒有照直走算路權，之後沒有再試）。公車、卡車也不算（見 chooseNext）
+   */
+  _bendExit(lane) {
+    const node = lane.to;
+    if (!node?.signalized || lane.count < 2 || lane.edge?.oneway) return null;
+    const name = roadName(lane.edge);
+    if (!name) return null;
+    let best = null;
+    let bestAngle = Infinity;
+    for (const group of node.exitGroups) {
+      const first = group[0];
+      if (first.edge === lane.edge || (lane.core && !first.core)) continue;
+      const angle = Math.abs(turnAngle(lane.tx1, lane.tz1, first.tx0, first.tz0));
+      if (angle > UTURN) continue;
+      if (angle < STRAIGHT) return null; // 有直走的出口
+      if (angle < bestAngle) {
+        bestAngle = angle;
+        best = group;
+      }
+    }
+    if (!best || bestAngle >= MERGE_ANGLE || best.length < lane.count || roadName(best[0].edge) !== name) return null;
+    return best;
+  }
+
   chooseNext(lane, rand, avoidRight = false, big = false) {
     const node = lane.to;
     const options = [];
     let total = 0;
     let sharp = null;
     let sharpAngle = 0;
+    // [車流] 路在這個路口轉彎：順著路開的那個方向。公車、卡車照舊（12 公尺的公車從內側車道順著彎開，
+    // 車頭會掃到對向停在路口裡等左轉的車：莊敬路 × 莊敬路325巷試過，撞了好幾次）
+    const along = big ? null : this._bendExit(lane);
     for (const group of node.exitGroups) {
       const first = group[0];
       if (first.edge === lane.edge) continue; // 同一條路掉頭
@@ -528,7 +568,8 @@ export class OsmRoadNetwork {
         continue;
       }
       const turn = Math.abs(angle) < STRAIGHT ? 'straight' : angle > 0 ? 'right' : 'left';
-      let weight = turn === 'straight' ? 1 : turn === 'right' ? 0.45 : 0.3;
+      const bend = group === along; // [車流] 順著路轉彎：權重和直走一樣，兩條車道都能開（見 _bendExit）
+      let weight = turn === 'straight' || bend ? 1 : turn === 'right' ? 0.45 : 0.3;
       weight *= first.rank >= 3 ? 1 : first.rank === 2 ? 0.45 : 0.12;
       if (first.deadEnd) weight *= 0.03;
       if (!first.core) weight *= 0.05;
@@ -541,8 +582,8 @@ export class OsmRoadNetwork {
       // [車流] 0.15 → 0.04（大車 0.005）：NPC 不會在路段中間換車道，從內側車道硬切右轉會橫越外側車道、
       // 車頭還會甩到對向車道，松智路 × 39 巷這類路口的車禍幾乎都是這樣
       const offLane = big ? 0.005 : 0.04;
-      if (lane.count > 1 && turn === 'right' && lane.k < lane.count - 1) weight *= offLane;
-      if (lane.count > 1 && turn === 'left' && lane.k > 0) weight *= offLane;
+      if (!bend && lane.count > 1 && turn === 'right' && lane.k < lane.count - 1) weight *= offLane;
+      if (!bend && lane.count > 1 && turn === 'left' && lane.k > 0) weight *= offLane;
       if (turn === 'straight' && lane.count > 1 && !this._joint(lane, group) && straightTarget(lane, group)?.extra) weight *= offLane; // [車流] 被擠掉的車道
       // [車流] 這個方向的路線都會撞到房子；或整個方向都被路邊停車擋住（開進去會排在停的車後面出不來）
       const walled = parked || (lane.walled !== undefined && group.every((l) => lane.walled.has(l.index)));
@@ -601,7 +642,9 @@ export class OsmRoadNetwork {
         }
       }
     }
-    return { turn, lane: group[k] };
+    // [車流] 順著路轉彎的車照直走算路權（車道已經照轉彎的方向接好了）。試過回傳 left／right：對向左轉的車也是 left，
+    // 有紅綠燈的路口「左轉讓對向直行、右轉」對它不成立，兩台一起開進路口，擦撞、卡在路口裡（莊敬路 × 莊敬路325巷塞死 4 分鐘）
+    return { turn: group === along ? 'straight' : turn, lane: group[k] };
   }
 
   /**

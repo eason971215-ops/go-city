@@ -183,6 +183,21 @@ export function sidewalkNear(g, x, z) {
   const surface = g.world.sidewalks;
   if (!surface) return { x, z };
   roadArea ??= new RoadArea(g.world.graph.edges);
+  // 車道離這一點夠遠：道路拓寬之後，地圖的路面範圍和車道的位置不一定一樣，
+  // 只看路面範圍的話，基隆路一段380巷會讓玩家站在車道邊上，騎在路邊的機車一直停著等玩家
+  const lanes = (g.roads?.lanes ?? []).filter((l) => l.line && x > l.minX - 45 && x < l.maxX + 45 && z > l.minZ - 45 && z < l.maxZ + 45);
+  const clearOfLanes = (px, pz) => {
+    for (const l of lanes) {
+      const { x: lx, z: lz, count } = l.line;
+      for (let i = 0; i + 1 < count; i++) {
+        const dx = lx[i + 1] - lx[i];
+        const dz = lz[i + 1] - lz[i];
+        const u = Math.max(0, Math.min(1, ((px - lx[i]) * dx + (pz - lz[i]) * dz) / (dx * dx + dz * dz || 1e-9)));
+        if (Math.hypot(lx[i] + u * dx - px, lz[i] + u * dz - pz) < l.width / 2 + 2.5) return false; // 機車騎在車道右邊 1 公尺多
+      }
+    }
+    return true;
+  };
   for (let r = 0; r <= 40; r += 1) {
     for (let a = 0; a < 16; a++) {
       const px = x + Math.cos((a / 16) * Math.PI * 2) * r;
@@ -190,7 +205,7 @@ export function sidewalkNear(g, x, z) {
       // 站在人行道裡面一點（四周 1.3 公尺都是人行道），NPC 才不會把玩家當成路上的行人停下來
       // 沒有寬人行道的地方：離路邊 1.2 公尺以上也可以
       const deep = roadArea.depth(px, pz).depth < -1.2;
-      if (deep && !g.world.footprints?.blocked(px, pz, 0.6)) return { x: px, z: pz };
+      if (deep && !g.world.footprints?.blocked(px, pz, 0.6) && clearOfLanes(px, pz)) return { x: px, z: pz };
     }
   }
   return { x, z };
