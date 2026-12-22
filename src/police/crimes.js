@@ -13,6 +13,13 @@ export const CRIMES = [
   { id: 'kidnap', stars: 3, jail: 150, parole: 15000, name: '綁架路人', how: '開車停在路人旁邊按 U，把人拉上車（再按 U 放人）' },
   { id: 'plane', stars: 3, jail: 180, parole: 20000, name: '偷開飛機', how: '坐進松山機場停機坪上的飛機（按 F）' },
   { id: 'hijack', stars: 4, jail: 240, parole: 30000, name: '劫機', how: '搭觀光飛行時走到客艙最前面按 E，闖進駕駛艙選「劫機」' }, // [劫機]
+  // [武器] 要有目擊者報警才會通緝；攻擊警察馬上通緝
+  { id: 'gunfire', stars: 1, jail: 40, parole: 2500, name: '當街開槍', how: '在路上開槍，被路人看到而且報警' },
+  { id: 'assault', stars: 2, jail: 75, parole: 6000, name: '持械傷人', how: '用刀、球棒、槍打傷路人，被看到而且報警（受傷的人自己也會報警）' },
+  { id: 'murder', stars: 3, jail: 200, parole: 25000, name: '殺人', how: '用武器打死路人，被看到而且報警' },
+  { id: 'armedRob', stars: 3, jail: 120, parole: 12000, name: '持械搶劫', how: '身上有武器時，在櫃台選「持械搶劫」（搶得比較多）' },
+  { id: 'attackCop', stars: 3, jail: 160, parole: 20000, name: '持械攻擊警察', how: '用武器攻擊警察（馬上通緝，已經被通緝再加重）' },
+  { id: 'killCop', stars: 4, jail: 280, parole: 45000, name: '殺害警察', how: '用武器打死警察' },
 ];
 
 export const CRIME = Object.fromEntries(CRIMES.map((c) => [c.id, c]));

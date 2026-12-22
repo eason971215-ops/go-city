@@ -43,7 +43,7 @@ export class Officers {
   get grabbing() {
     const game = this.game;
     const p = game.player.position;
-    if (game.interiors.active) return Boolean(this.raid?.men.some((m) => Math.hypot(m.body.position.x - p.x, m.body.position.z - p.z) < GRAB));
+    if (game.interiors.active) return Boolean(this.raid?.men.some((m) => !m.down && Math.hypot(m.body.position.x - p.x, m.body.position.z - p.z) < GRAB)); // [武器] 被打倒的不算
     if (game.mode === 'driving') {
       const car = game.vehicle;
       return Math.abs(car.forwardSpeed) < 2.5 && this.list.some((o) => !o.down && distanceToObb(car, o.body.position.x, o.body.position.z) < DOOR_GRAB);
@@ -252,6 +252,7 @@ export class Officers {
     }
     const target = game.player.position;
     for (const man of raid.men) {
+      if (man.down) continue; // [武器] 被打倒了（WeaponSystem 控制倒下、爬起來）
       man.think -= dt;
       if (man.think <= 0) {
         man.think = 0.1;

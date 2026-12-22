@@ -41,6 +41,7 @@ export const USES = {
   home: { label: '住宅', icon: '', color: '#9aa4b2' },
   station: { label: '捷運站', icon: 'M', color: '#1e90ff', sign: ['#0b4f9c', '#ffffff'], real: true },
   airport: { label: '機場航廈', icon: '機', color: '#3aa0ff', sign: ['#0d3b66', '#ffffff'], real: true }, // [交通] 松山機場
+  weapons: { label: '武器行', icon: '武', color: '#ff7a2a', sign: ['#151515', '#ff8a2a'] }, // [武器] 刀、球棒、槍、子彈（addWeaponShops 從一般商店挑幾間）
 };
 
 /**
@@ -78,6 +79,38 @@ export function addCarDealers(buildings, x, z) {
     if (picked.length >= 3) break;
     if (picked.some((other) => Math.hypot(other.x - item.x, other.z - item.z) < 180)) continue;
     item.b.use = 'car_dealer';
+    picked.push(item);
+  }
+  return picked.length;
+}
+
+/**
+ * [武器] 在 (x, z) 附近挑幾間一般商店改成「武器行」（賣刀、球棒、槍、子彈；每次都一樣）。
+ * 只改遊戲執行時的用途，不改地圖資料檔。回傳挑了幾間
+ */
+export function addWeaponShops(buildings, x, z, count = 4) {
+  const list = [];
+  for (const b of buildings) {
+    if (b.part || b.minH >= 3 || b.landmark || b.name) continue;
+    if (buildingUse(b) !== 'store') continue;
+    let cx = 0;
+    let cz = 0;
+    const n = b.ring.length / 2;
+    for (let i = 0; i < b.ring.length; i += 2) {
+      cx += b.ring[i];
+      cz += b.ring[i + 1];
+    }
+    cx /= n;
+    cz /= n;
+    const d = Math.hypot(cx - x, cz - z);
+    if (d < 1600) list.push({ b, d, x: cx, z: cz });
+  }
+  list.sort((p, q) => p.d - q.d);
+  const picked = [];
+  for (const item of list) {
+    if (picked.length >= count) break;
+    if (picked.some((other) => Math.hypot(other.x - item.x, other.z - item.z) < 350)) continue;
+    item.b.use = 'weapons';
     picked.push(item);
   }
   return picked.length;
@@ -156,6 +189,7 @@ const NAMES = {
   store: [['好物', '生活', '小日子', '巷仔內', '雜貨'], ['商店', '生活館', '雜貨店', '五金行']],
   car_dealer: [['GO', '飛馳', '極速', '城市', '星辰'], ['汽車', '汽車展示中心']],
   scooter_dealer: [['風火輪', '小綿羊', '城市', '阿明', '順風'], ['機車行', '機車專賣店']],
+  weapons: [['鐵衛', '黑岩', '獵鷹', '北辰', '鋼盾'], ['武器行', '防身用品社', '射擊用品店']], // [武器]
   hotel: [['晨曦', '星光', '城市', '雲頂', '旅人'], ['旅館', '飯店', '商旅']],
   cinema: [['星光', '銀河', '城市'], ['影城', '電影院']],
   gym: [['活力', '鋼鐵', '城市', '跑跑'], ['健身房', '運動中心']],

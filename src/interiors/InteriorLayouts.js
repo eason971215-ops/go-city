@@ -390,6 +390,17 @@ const LAYOUTS = {
     return room;
   },
 
+  /** [武器] 武器行：深色貨架（刀、球棒、護具）、玻璃櫃台、店員；櫃台買武器和子彈 */
+  weapons(door, rand) {
+    const room = LAYOUTS.store(door, rand, { kind: 'weapons', bg: '#151515', label: '刀具・球棒・槍械・子彈', items: ['#2b2f36', '#3a3f46', '#b8c2cc', '#ff8a2a', '#1d1f24', '#6b4a33'] });
+    const station = room.stations?.find?.((s) => s.action === 'shop' && s.data === 'weapons');
+    if (station) {
+      station.action = 'weapons';
+      station.label = '櫃台（買武器、子彈）';
+    }
+    return room;
+  },
+
   /** 一般商店：貨架、櫃台、店員 */
   store(door, rand, { kind = 'store', bg = '#555555', label = '生活用品', items = null, floor = 'tile' } = {}) {
     const { width, depth } = roomSize(door, 8, 12, 9, 12, rand);

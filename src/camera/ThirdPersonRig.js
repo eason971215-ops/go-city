@@ -23,6 +23,7 @@ export class ThirdPersonRig {
     this.baseFov = fov;
     this.runFovBoost = runFovBoost;
     this.walkSpeed = walkSpeed;
+    this.shoulder = 0; // [武器] 拿槍時往右肩移（0～1）
     this.reset();
   }
 
@@ -65,6 +66,17 @@ export class ThirdPersonRig {
 
     const d = this._distance;
     this.camera.position.set(p.x + backX * d, pivotY + backY * d, p.z + backZ * d);
+    // [武器] 拿槍時鏡頭移到右肩後面（shoulder 0～1，WeaponSystem 設定），角色才不會擋住準心
+    if (this.shoulder > 0.001) {
+      const rx = Math.cos(player.yaw);
+      const rz = -Math.sin(player.yaw);
+      const c = this.camera.position;
+      const side = Math.max(0, this.collision.raycast(c.x, c.y, c.z, rx, 0, rz, 0.75, IGNORE_FOR_CAMERA) - WALL_PADDING);
+      const off = Math.min(0.55 * this.shoulder, side);
+      c.x += rx * off;
+      c.z += rz * off;
+      c.y += 0.12 * this.shoulder;
+    }
     this.camera.rotation.set(player.pitch, player.yaw, 0);
 
     // 奔跑時視野稍微變寬

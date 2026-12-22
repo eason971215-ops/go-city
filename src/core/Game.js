@@ -55,6 +55,7 @@ import { Belongings } from '../game/Belongings.js'; // [我的東西]
 import { Boarding } from '../vehicles/Boarding.js'; // [上下車] 上車、下車、搶車、綁架的動作
 import { PoliceSystem } from '../police/PoliceSystem.js'; // [警察] 通緝星等、罰單簡訊、警車追捕、搶劫、綁架
 import { seatsFor, seatLabel, seatEye } from '../vehicles/Seats.js'; // [座位] 駕駛座、副駕駛座、後座
+import { WeaponSystem } from '../weapons/WeaponSystem.js'; // [武器] 刀、球棒、手槍、衝鋒槍；目擊者報警才通緝
 
 const MAX_FRAME_TIME = 0.1; // 單格畫面最多模擬 0.1 秒，避免卡頓後角色瞬移
 const PAUSED_FRAME_INTERVAL = 1 / 30; // 暫停時降低繪製頻率，節省電力
@@ -198,6 +199,7 @@ export class Game {
         enterRoom: (door, variant) => this._enterRoom(door, variant),
         transit: () => this.transit, // [交通] 捷運站裡的加值機、月台、車廂
         police: () => this.police, // [警察] 銀行、商店的櫃台可以「搶劫」
+        weapons: () => this.weapons, // [武器] 武器行的櫃台
       },
     });
 
@@ -515,6 +517,7 @@ export class Game {
     this.belongings = new Belongings(this); // [我的東西] 穿戴、使用買的東西
     this.police = new PoliceSystem(this); // [警察] 要在手機之前（手機的「簡訊」App 用 police.messages）
     this.messages = this.police.messages; // [警察] 手機簡訊
+    this.weapons = new WeaponSystem(this); // [武器] 要在警察之後
     this.phone = new Phone(this); // [手機] GO Phone（要在兌換碼、設定之後）
     this.police.jail.resume(); // [監獄] 上次還沒關完：回到牢房
 
@@ -615,6 +618,7 @@ export class Game {
       if (!inside) this.boarding.tick(dt); // [上下車] 車上的人跟著車子（要在行人更新之前）
       if (!inside) this.pedestrians.update(dt, this._getPedestrianContext()); // 車子動完之後，行人才知道有沒有被撞到
       this.police.update(dt); // [警察] 通緝、罰單期限、警車追捕（車子動完之後才知道有沒有撞車）
+      this.weapons.update(dt); // [武器] 攻擊、目擊者報警、警察還擊（要在警察之後：小地圖標記加在警察的後面）
       this.life.update(dt); // 很久沒受傷會慢慢回血
       if (this._wasted) this._updateWasted(dt);
       if (this._transition) this._updateTransition(dt);
@@ -1517,6 +1521,7 @@ export class Game {
       this.cockpit.mirrorsOn = this.config.camera.vehicle.mirrors !== false && this.quality.level.shadows;
     }
     info.passenger = this.passenger; // [座位] 乘客：方向盤上沒有玩家的手
+    info.handsOff = this.autopilot?.tickHands(dt) ?? 0; // [自動駕駛] 自動駕駛中：手離開方向盤（第三人稱的姿勢也用這個）
     this.cockpit.update(dt, this.vehicle, active, info);
   }
 
@@ -1524,6 +1529,7 @@ export class Game {
     const onFoot = this.mode === 'onFoot';
     this.character.visible = onFoot && this.view === 'third' && this.thirdPersonRig.currentDistance > HIDE_CHARACTER_DISTANCE;
     if (onFoot && !this.boarding?.active) this.character.update(dt, this.player);
+    this.weapons?.poseCharacter(dt); // [武器] 舉槍、揮刀；第一人稱手上的武器
     this._updateSeat(); // [座位] 乘客的眼睛、機車後座的自己
     this.boarding?.updateCharacter(); // [上下車] 動作中的玩家、坐在車裡的自己
   }

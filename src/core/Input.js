@@ -7,6 +7,7 @@ const GAME_KEYS = new Set([
   'KeyY', // [即時天氣] Y：台北現在的時間和天氣（同步開／關）
   'KeyJ', // [打工] J：打工選單
   'KeyK', // [手機] K：GO Phone
+  'KeyQ', 'KeyX', 'KeyC', 'KeyG', // [武器] Q 換武器、X 收起、C 換彈匣、G 攻擊
 ]);
 
 /** 部分瀏覽器偶爾會回報異常巨大的滑鼠位移，超過這個值就忽略 */
@@ -43,7 +44,7 @@ export class Input {
       [window, 'keydown', (e) => this._onKeyDown(e)],
       [window, 'keyup', (e) => this.keys.delete(e.code)],
       [window, 'blur', () => this._clear()],
-      [window, 'mouseup', () => (this._dragging = false)],
+      [window, 'mouseup', (e) => this._onMouseUp(e)],
       [document, 'mousemove', (e) => this._onMouseMove(e)],
       [document, 'pointerlockchange', () => this._onLockChange()],
       [document, 'pointerlockerror', (e) => this._reportLockError(e)],
@@ -124,6 +125,17 @@ export class Input {
 
   _onMouseDown(event) {
     if (this.dragLook && event.button === 0) this._dragging = true;
+    // [武器] 鎖定滑鼠時：左鍵 = 'Mouse0'（攻擊）、右鍵 = 'Mouse2'，和按鍵一樣用 isDown／wasPressed
+    if (this.isLocked && (event.button === 0 || event.button === 2)) {
+      const code = `Mouse${event.button}`;
+      this.pressed.add(code);
+      this.keys.add(code);
+    }
+  }
+
+  _onMouseUp(event) {
+    this._dragging = false;
+    this.keys.delete(`Mouse${event.button}`); // [武器]
   }
 
   _onMouseMove(event) {

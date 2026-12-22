@@ -334,10 +334,13 @@ Airport.prototype.items = function items(door, kind) {
   if (kind === 'cockpit') {
     const tour = this.tour;
     if (!tour || tour.done) return [];
+    const armed = Boolean(this.game.weapons?.hasGun); // [武器] 身上有槍：機組員馬上投降，過一陣子才通報塔台
     return [
       {
-        label: '劫機：闖進駕駛艙，自己開這架飛機',
-        detail: '機長被你請出去，飛機從現在的位置交給你開（會被警察通緝 ★★★★）',
+        label: armed ? '持槍劫機：亮出槍闖進駕駛艙，自己開這架飛機' : '劫機：闖進駕駛艙，自己開這架飛機',
+        detail: armed
+          ? '機組員被槍指著馬上投降，30 秒後才有辦法通報塔台（之後通緝 ★★★★）'
+          : '機長被你請出去，飛機從現在的位置交給你開（會被警察通緝 ★★★★；身上有槍的話機組員會嚇得沒辦法馬上通報）',
         action: () => {
           this.hijack();
           return undefined;
@@ -512,7 +515,9 @@ Airport.prototype.hijack = function hijack() {
       this._endTour();
       game._leaveInterior();
       pilot.takeOver(slot, { speed, pitch, airborne });
-      game.police?.report('hijack', { where: '松山機場上空' });
+      // [武器] 持槍劫機：機組員被槍指著，30 秒後才通報塔台（警察那時才通緝）
+      if (game.weapons?.hasGun) game.weapons.delayReport('hijack', 30, '松山機場上空', '機組員通報塔台了：你因為「劫機」被通緝！');
+      else game.police?.report('hijack', { where: '松山機場上空' });
     });
   });
   return true;

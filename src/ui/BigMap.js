@@ -48,6 +48,7 @@ const GROUPS = [
   { id: 'money', label: '銀行／郵局', uses: ['bank', 'post'], show: true, minZoom: 0 },
   { id: 'car', label: '汽車行（買車）', uses: ['car_dealer'], show: true, minZoom: 0 },
   { id: 'scooter', label: '機車行（只賣機車）', uses: ['scooter_dealer'], show: true, minZoom: 0 },
+  { id: 'weapons', label: '武器行（刀、槍、子彈）', uses: ['weapons'], show: true, minZoom: 0 }, // [武器]
   { id: 'daily', label: '便利商店／超市', uses: ['convenience', 'supermarket'], show: true, minZoom: 0.45 },
   { id: 'mrt', label: '捷運出入口', uses: ['station'], show: true, minZoom: 0.45 },
   { id: 'shop', label: '購物', uses: ['mall', 'clothes', 'electronics', 'books', 'store'], show: true, minZoom: 0.6 },

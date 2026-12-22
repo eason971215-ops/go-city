@@ -190,6 +190,7 @@ const VERBS = {
   store: '買東西',
   station: '搭捷運', // [交通]
   airport: '觀光飛行、報到櫃台', // [交通]
+  weapons: '買武器、子彈', // [武器]
 };
 
 /** 地圖資料裡「宗教場所」也包含教會：教會不拜拜、不求籤，改成禱告和奉獻 */
@@ -352,6 +353,8 @@ export class Shops {
         return isChurch(place) ? () => this._churchItems() : () => this._templeItems();
       case 'hotel':
         return () => this._hotelItems();
+      case 'weapons': // [武器] 進不去時在門口買
+        return this.hooks.weapons ? () => this.hooks.weapons().shopItems(this) : null;
       default:
         return null;
     }
@@ -361,6 +364,8 @@ export class Shops {
   _stationServices(station, door) {
     const { action, data } = station;
     switch (action) {
+      case 'weapons': // [武器] 武器行的櫃台
+        return this.hooks.weapons ? () => this.hooks.weapons().shopItems(this) : null;
       case 'jail': // [監獄] 牢房的鐵門：付假釋金
         return () => this.hooks.police?.()?.jail.items() ?? [];
       case 'shop':

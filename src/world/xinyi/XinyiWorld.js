@@ -4,7 +4,7 @@ import { Terrain } from '../Terrain.js';
 import { loadMapData } from './MapData.js';
 import { RoadGraph } from './RoadGraph.js';
 import { RoadArea } from './RoadWidening.js';
-import { addCarDealers } from '../../game/Places.js';
+import { addCarDealers, addWeaponShops } from '../../game/Places.js'; // [武器] addWeaponShops
 import { FootprintIndex } from './FootprintIndex.js';
 import { buildOsmRoads } from './OsmRoads.js';
 import { buildOsmBuildings } from './OsmBuildings.js';
@@ -67,6 +67,7 @@ export async function buildXinyiWorld(world, report) {
   map.buildings = map.buildings.filter((b) => !b.removed);
   const downtown = findTaipei101(map);
   addCarDealers(map.buildings, downtown?.cx ?? 0, downtown?.cz ?? 0); // [車行] 市中心附近要有汽車展示中心
+  addWeaponShops(map.buildings, downtown?.cx ?? 0, downtown?.cz ?? 0); // [武器] 幾間一般商店改成武器行
   const footprints = new FootprintIndex(map.buildings);
   world.footprints = footprints;
   markRoadsThroughBuildings(graph, footprints);

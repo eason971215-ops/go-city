@@ -91,8 +91,9 @@ export class CabinScene {
     this.t += dt;
     const t = this.t;
     const game = this.game;
-    this._say(0, '你：「讓開！我要進駕駛艙！」', 1600);
-    this._say(0.7, '空服員：「請、請不要衝動！」', 1800);
+    const armed = Boolean(game.weapons?.hasGun); // [武器] 亮出槍
+    this._say(0, armed ? '你（亮出槍）：「不准動！打開駕駛艙門！」' : '你：「讓開！我要進駕駛艙！」', 1600);
+    this._say(0.7, armed ? '空服員：「好、好！不要開槍……」' : '空服員：「請、請不要衝動！」', 1800);
     this._say(1.9, '空服員：「好……我幫你開門……」', 1800);
     const a = this.attendant;
     if (a) {

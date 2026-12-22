@@ -34,6 +34,7 @@ const GRAB_RATE = 2; // [警察追人] 被警察抓住時快幾倍
 const BUSTED_SWAP = 1.1; // 被逮捕：畫面變黑後幾秒換到警察局
 const BUSTED_END = 1.5;
 const KIDNAP_REACH = 5.5; // 路人離車子多近才拉得上車
+const KIDNAP_GUN_REACH = 9; // [武器] 身上有槍時
 const STATION = '信義分局';
 
 export class PoliceSystem {
@@ -386,7 +387,25 @@ export class PoliceSystem {
     const today = game.day ?? 0;
     const done = data.robbed[key] === today;
     const bank = kind === 'bank';
+    // [武器] 身上有武器：可以亮出武器搶，店員不敢拖延，搶得比較多（罪比較重 ★★★）
+    const weapons = game.weapons;
+    const armed = weapons?.hasWeapon ? [
+      {
+        label: bank ? '持械搶銀行' : '持械搶劫',
+        detail: done ? '今天已經搶過了，錢都鎖起來了' : `亮出${(weapons.drawn ?? weapons.ownedList.at(-1)).short}逼店員把錢交出來：搶得比較多，會被通緝 ★★★`,
+        note: bank ? '約 $6,000～11,000' : '約 $800～1,800',
+        disabled: done,
+        action: () => {
+          const amount = bank ? 6000 + Math.round(Math.random() * 50) * 100 : 800 + Math.round(Math.random() * 100) * 10;
+          data.robbed[key] = today;
+          game.life.earn(amount);
+          this.report('armedRob', { where: place.name });
+          game.hud.showToast(`店員嚇得把錢都交出來：${formatMoney(amount)}！警鈴響了，快逃！`, 3200);
+        },
+      },
+    ] : [];
     return [
+      ...armed,
       {
         label: bank ? '搶銀行' : '搶劫',
         detail: done ? '今天已經搶過了，錢都鎖起來了' : `搶走${bank ? '櫃台' : '收銀台'}的現金，會被通緝 ★★（警察馬上就到）`,
@@ -431,7 +450,7 @@ export class PoliceSystem {
       return;
     }
     if (!driving) {
-      game.hud.showToast('綁架要開車：停在路人旁邊再按 U', 2400);
+      game.hud.showToast(game.weapons?.hasGun ? '綁架要開車：停在路人旁邊按 U（身上有槍，9 公尺內的路人都不敢跑）' : '綁架要開車：停在路人旁邊再按 U', 2400); // [武器]
       return;
     }
     if (car.spec.kind === 'scooter') {
@@ -455,6 +474,7 @@ export class PoliceSystem {
     // [上下車] 玩家下車抓住路人、押進車裡；抓到的那一刻開始通緝
     const grabbed = () => {
       this.hostage = { look: ped.look };
+      if (game.weapons?.hasGun) game.hud.showToast('你亮出槍：路人嚇得不敢反抗，乖乖上車', 2400); // [武器]
       this.report('kidnap', { where: game.navigation?.roadNameAt?.(car.position.x, car.position.z) || null });
     };
     if (!game.boarding.kidnap(car, ped, grabbed)) game.hud.showToast('這裡太擠了，沒辦法下車抓人', 2200);
@@ -462,7 +482,7 @@ export class PoliceSystem {
 
   _nearestPed(car) {
     let best = null;
-    let bestD = KIDNAP_REACH + car.halfWidth;
+    let bestD = (this.game.weapons?.hasGun ? KIDNAP_GUN_REACH : KIDNAP_REACH) + car.halfWidth; // [武器] 有槍：比較遠的路人也不敢跑，乖乖過來
     for (const ped of this.game.pedestrians?.peds ?? []) {
       if (!ped.active || ped.mode === 'down' || ped.mode === 'getup') continue;
       const d = Math.hypot(ped.position.x - car.position.x, ped.position.z - car.position.z);

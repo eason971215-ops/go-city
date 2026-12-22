@@ -44,6 +44,10 @@ const BUTTONS = [
   { id: 'planeExit', key: 'KeyF', label: '下飛機', mode: 'fly', slot: 'c' },
   { id: 'autopilot', key: 'KeyP', label: '自動', mode: 'drive', slot: 'd', when: 'autopilot' }, // [自動駕駛] 導航中才出現，和 P 一樣：自動駕駛開／關
   { id: 'kidnap', key: 'KeyU', label: '綁架', mode: 'drive', slot: 'e', when: 'kidnap' }, // [警察] 停在路人旁邊才出現，和 U 一樣：綁架／放人
+  // [武器] 有武器才出現：換武器（＝Q）；拿著武器時「攻擊」（按住＝G，衝鋒槍連發）；拿著槍時「換彈」（＝C）
+  { id: 'weapon', key: 'KeyQ', label: '武器', mode: 'foot', slot: 'w2', when: 'weapons' },
+  { id: 'attack', key: 'KeyG', label: '攻擊', mode: 'foot', slot: 'w1', when: 'armed', hold: true },
+  { id: 'reload', key: 'KeyC', label: '換彈', mode: 'foot', slot: 'w3', when: 'gun' },
   { id: 'map', key: 'KeyM', label: '地圖', bar: true },
   { id: 'view', key: 'KeyV', label: '視角', bar: true },
   { id: 'time', key: 'KeyT', label: '快轉', bar: true, hold: true },
@@ -153,6 +157,9 @@ export class TouchControls {
       let show = !def.mode || def.mode === (flying ? 'fly' : driving ? 'drive' : 'foot'); // [飛機] 'fly'
       if (show && def.when === 'autopilot') show = Boolean(autopilot?.available && (autopilot.active || game.navigation?.target)); // [自動駕駛] 信義區、導航中（或已經在自動駕駛）
       else if (show && def.when === 'kidnap') show = Boolean(game.police?.kidnapReady); // [警察] 停在路人旁邊、或車上有人質
+      else if (show && def.when === 'weapons') show = Boolean(game.weapons?.hasWeapon); // [武器]
+      else if (show && def.when === 'armed') show = Boolean(game.weapons?.drawn); // [武器]
+      else if (show && def.when === 'gun') show = game.weapons?.drawn?.kind === 'gun'; // [武器]
       else if (show && def.when) show = def.when === 'jobs' ? Boolean(game.jobs) : def.when === 'svj' ? Boolean(car?.custom) : this._promptKeys.has(def.when); // [打工] 'jobs'
       if (this._shown.get(el) !== show) {
         this._shown.set(el, show);
