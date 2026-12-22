@@ -1,0 +1,424 @@
+/* [娛樂場] GO Phone 的「GO 娛樂場」App（見 CasinoApp.js）。大小用 em，跟著手機縮放 */
+
+.casino {
+  position: relative;
+  background: radial-gradient(circle at 50% 0, #3b1450, #120a1e 60%);
+}
+
+.casino-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  touch-action: pan-y;
+}
+
+.casino-warning,
+.casino-foot {
+  flex: none;
+  margin: 0 0 0.6em;
+  padding: 0.55em 0.7em;
+  border: 1px solid rgba(255, 196, 80, 0.55);
+  border-radius: 0.8em;
+  background: rgba(255, 170, 40, 0.14);
+  font-size: 0.74em;
+  line-height: 1.45;
+  color: #ffd99a;
+}
+
+.casino-foot {
+  margin: 0.6em 0 0;
+  font-size: 0.66em;
+}
+
+.casino-wallet {
+  flex: none;
+  margin-bottom: 0.6em;
+  font-size: 0.8em;
+  line-height: 1.5;
+  color: #d8cfe8;
+}
+
+.casino-wallet .is-loss,
+.casino-result.is-loss {
+  color: #ff8a9b;
+}
+.casino-wallet .is-win,
+.casino-result.is-win {
+  color: #7ee787;
+}
+
+.casino-game {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  padding: 0.6em 0.7em;
+  border-radius: 1em;
+  background: rgba(255, 255, 255, 0.08);
+}
+.casino-game-icon {
+  flex: none;
+  font-size: 1.8em;
+}
+.casino-game-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.15em;
+  min-width: 0;
+}
+.casino-game-main small {
+  font-size: 0.74em;
+  color: #c9bedc;
+}
+.casino-game-main .casino-edge {
+  color: #ffb3c0;
+}
+.casino-game-btns {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 0.3em;
+}
+.casino-game-btns .gophone-btn {
+  padding: 0.4em 0.6em;
+  font-size: 0.75em;
+}
+.casino-warning-again {
+  margin-top: 0.4em;
+}
+
+/* 第一次打開：警語 */
+.casino-gate {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6em;
+  text-align: center;
+}
+.casino-gate-icon {
+  font-size: 2.6em;
+}
+.casino-gate h3 {
+  margin: 0;
+}
+.casino-gate-text {
+  padding: 0.2em 0.8em;
+  border-radius: 1em;
+  background: rgba(255, 170, 40, 0.12);
+  font-size: 0.82em;
+  line-height: 1.55;
+  text-align: left;
+  color: #ffe2b0;
+}
+.casino-gate-text p {
+  margin: 0.6em 0;
+}
+
+/* 說明書 */
+.casino-manual {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  padding: 0.6em 0.8em 2.2em;
+  background: rgba(8, 6, 14, 0.9);
+}
+.casino-manual[hidden] {
+  display: none;
+}
+.casino-manual-card {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  border-radius: 1em;
+  background: #1d1530;
+}
+.casino-manual-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.7em 0.8em;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+.casino-manual-text {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 0.9em 0.8em;
+  font-size: 0.82em;
+  line-height: 1.55;
+  color: #e4dcf2;
+  touch-action: pan-y;
+}
+.casino-manual-text h4 {
+  margin: 0.9em 0 0.3em;
+  color: #ffd27a;
+}
+.casino-manual-text ol {
+  margin: 0;
+  padding-left: 1.3em;
+}
+.casino-manual-text p {
+  margin: 0.4em 0;
+}
+.casino-manual-text table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.casino-manual-text td {
+  padding: 0.3em 0.2em;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+.casino-manual-text td:last-child {
+  text-align: right;
+  white-space: nowrap;
+  color: #ffd27a;
+}
+.casino-manual-warn {
+  margin-top: 1em !important;
+  font-size: 0.9em;
+  color: #ffd99a;
+}
+
+/* 遊戲畫面 */
+.casino-top {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5em;
+  margin-bottom: 0.5em;
+  font-size: 0.85em;
+}
+.casino-top .gophone-btn {
+  font-size: 0.9em;
+}
+.casino-table {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6em;
+  min-height: 9em;
+  padding: 0.8em;
+  border-radius: 1.2em;
+  background: radial-gradient(circle at 50% 40%, #1f7a4a, #0d3d25);
+  box-shadow: inset 0 0 0 0.25em rgba(120, 70, 20, 0.8);
+}
+.casino-result {
+  flex: none;
+  min-height: 2.6em;
+  margin: 0.5em 0;
+  font-size: 0.88em;
+  font-weight: 700;
+  line-height: 1.4;
+  text-align: center;
+}
+.casino-chips {
+  display: flex;
+  flex: none;
+  gap: 0.35em;
+  justify-content: center;
+  margin-bottom: 0.5em;
+}
+.casino-chips button {
+  width: 3.1em;
+  height: 3.1em;
+  padding: 0;
+  border: 0.22em dashed rgba(255, 255, 255, 0.7);
+  border-radius: 50%;
+  background: #8a2b45;
+  font-size: 0.75em;
+  font-weight: 800;
+}
+.casino-chips button:nth-child(2) { background: #2b5f8a; }
+.casino-chips button:nth-child(3) { background: #2f7a3a; }
+.casino-chips button:nth-child(4) { background: #6b3a99; }
+.casino-chips button:nth-child(5) { background: #1f1f24; }
+.casino-chips button.is-active {
+  outline: 0.2em solid #ffd27a;
+  transform: scale(1.1);
+}
+.casino-chips button:disabled {
+  opacity: 0.5;
+}
+.casino-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 0.4em;
+  justify-content: center;
+}
+.casino-actions .gophone-btn {
+  min-width: 4.5em;
+}
+.casino-actions.is-grid .gophone-btn {
+  min-width: 0;
+  flex: 1 1 22%;
+  padding: 0.5em 0.3em;
+  font-size: 0.78em;
+}
+.casino-actions .gophone-btn.is-active {
+  background: #ffd27a;
+  color: #241400;
+}
+.casino-actions .gophone-btn:disabled {
+  opacity: 0.45;
+}
+
+/* 拉霸機 */
+.slots-machine {
+  position: relative;
+  padding: 0.6em;
+  border-radius: 1em;
+  background: linear-gradient(#c43b3b, #7a1d2c);
+}
+.slots-reels {
+  display: flex;
+  gap: 0.4em;
+}
+.slots-reel {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.2em;
+  height: 2.6em;
+  border-radius: 0.4em;
+  background: #fffaf0;
+  font-size: 1.9em;
+  font-weight: 900;
+  color: #d4142c;
+}
+.slots-reel.is-spinning {
+  filter: blur(0.04em);
+  opacity: 0.8;
+}
+.slots-line {
+  position: absolute;
+  top: 50%;
+  left: 0.2em;
+  right: 0.2em;
+  height: 0.12em;
+  background: rgba(255, 210, 122, 0.8);
+  pointer-events: none;
+}
+
+/* 撲克牌（21 點、百家樂） */
+.bj-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  width: 100%;
+}
+.bj-label {
+  flex: none;
+  width: 4.2em;
+  font-size: 0.85em;
+  font-weight: 700;
+}
+.cards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3em;
+  min-height: 3.1em;
+}
+.card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 2.2em;
+  height: 3.1em;
+  border-radius: 0.35em;
+  background: #fff;
+  font-size: 0.95em;
+  font-weight: 800;
+  line-height: 1;
+  color: #1a1a22;
+  box-shadow: 0 0.1em 0.3em rgba(0, 0, 0, 0.4);
+}
+.card small {
+  font-size: 1em;
+}
+.card.is-red {
+  color: #d4142c;
+}
+.card.is-back {
+  background: repeating-linear-gradient(45deg, #6b3a99 0 0.25em, #4a2370 0.25em 0.5em);
+}
+
+/* 輪盤 */
+.rl-wheel {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 3.4em;
+  height: 3.4em;
+  border: 0.25em solid #d9b45a;
+  border-radius: 50%;
+  font-size: 1.6em;
+  font-weight: 900;
+  background: #333;
+}
+.rl-wheel.is-red { background: #c0192d; }
+.rl-wheel.is-black { background: #15151a; }
+.rl-wheel.is-green { background: #11843f; }
+.rl-history {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2em;
+  justify-content: center;
+  font-size: 0.75em;
+}
+.rl-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.8em;
+  height: 1.8em;
+  border-radius: 50%;
+  font-weight: 700;
+}
+.rl-dot.is-red { background: #c0192d; }
+.rl-dot.is-black { background: #15151a; }
+.rl-dot.is-green { background: #11843f; }
+.rl-number {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  font-size: 0.9em;
+}
+.rl-number[hidden] {
+  display: none;
+}
+.rl-number button {
+  width: 1.8em;
+  height: 1.8em;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.2);
+}
+.rl-number b {
+  min-width: 1.6em;
+  font-size: 1.3em;
+  text-align: center;
+}
+
+/* 骰寶 */
+.sb-dice {
+  display: flex;
+  gap: 0.25em;
+  font-size: 3em;
+  line-height: 1;
+}
+.sb-dice span {
+  min-width: 1em;
+  text-align: center;
+}
+.sb-sum {
+  min-height: 1.2em;
+  font-weight: 700;
+}

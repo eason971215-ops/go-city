@@ -1,6 +1,7 @@
 import { PerspectiveCamera, Vector2, Vector3 } from 'three';
 import { formatDistance } from '../game/Navigation.js';
 import './phone.css';
+import { CasinoApp } from './CasinoApp.js'; // [娛樂場] 拉霸機、21 點、輪盤、百家樂、骰寶（有警語和說明書）
 
 /**
  * [手機] GO Phone：遊戲裡的手機（按 K，觸控模式右上角「手機」）。
@@ -29,6 +30,7 @@ const APPS = [
   { id: 'phone', name: '電話', glyph: '📞', bg: 'linear-gradient(150deg, #5ee07a, #1fa64a)' },
   { id: 'sms', name: '簡訊', glyph: '💬', bg: 'linear-gradient(150deg, #6fd3ff, #2f6bff)' }, // [警察] 警察局的罰單、通緝簡訊
   { id: 'items', name: '我的東西', glyph: '🎒', bg: 'linear-gradient(150deg, #b58cff, #6a4bd8)' }, // [我的東西]
+  { id: 'casino', name: 'GO 娛樂場', glyph: '🎲', bg: 'linear-gradient(150deg, #ff5f6d, #8e2de2)' }, // [娛樂場] 遊戲裡的假錢；作者不支持賭博
   { id: 'redeem', name: '兌換碼', glyph: '🎁', bg: 'linear-gradient(150deg, #ffd84d, #f08a1c)' },
   { id: 'settings', name: '設定', glyph: '⚙', bg: 'linear-gradient(150deg, #9aa6b8, #59647a)' },
 ];
@@ -123,6 +125,7 @@ export class Phone {
     if (!this.isOpen) return;
     this.root.hidden = true;
     this._hideNotice();
+    this.casino?.leave(); // [娛樂場] 收起手機：轉到一半的馬上開出結果
     window.removeEventListener('keydown', this._onKey, true);
     const game = this.game;
     if (!resume || !game.playing) return;
@@ -184,6 +187,8 @@ export class Phone {
     this.views.videos = this._buildVideos();
     this.views.map = this._buildMap();
     this.views.phone = this._buildCalls();
+    this.casino = new CasinoApp(this); // [娛樂場]
+    this.views.casino = this.casino.build();
     if (this.game.messages) this.views.sms = this.game.messages.buildView(this); // [警察]
     for (const [id, el] of Object.entries(this.views)) {
       el.dataset.view = id;
@@ -248,6 +253,8 @@ export class Phone {
       this._fillMapBar();
     }
     if (view === 'phone') this._showCallTab('contacts');
+    if (view === 'casino') this.casino.fill(); // [娛樂場]
+    else this.casino?.leave(); // [娛樂場] 離開 App：轉到一半的馬上開出結果
     if (view === 'sms') this.game.messages?.fill(); // [警察]
     this._updateStatus();
   }
