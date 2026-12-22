@@ -42,12 +42,13 @@ const PAN_KEYS = {
 
 /** 標誌分類（左邊可以開關）：越前面越重要，太擠時先畫；地圖縮得比 minZoom 小就先不畫 */
 const GROUPS = [
+  { id: 'airport', label: '松山機場', uses: ['airport'], show: true, minZoom: 0 }, // [機場] 航廈和停機坪（開飛機）：地圖縮到最小也看得到
   { id: 'health', label: '醫院／診所／藥局', uses: ['hospital', 'clinic', 'pharmacy'], show: true, minZoom: 0 },
   { id: 'safety', label: '警察局／消防局', uses: ['police', 'fire'], show: true, minZoom: 0 },
   { id: 'money', label: '銀行／郵局', uses: ['bank', 'post'], show: true, minZoom: 0 },
   { id: 'car', label: '汽車／機車行', uses: ['car_dealer', 'scooter_dealer'], show: true, minZoom: 0 },
   { id: 'daily', label: '便利商店／超市', uses: ['convenience', 'supermarket'], show: true, minZoom: 0.45 },
-  { id: 'mrt', label: '捷運出入口／機場', uses: ['station', 'airport'], show: true, minZoom: 0.45 },
+  { id: 'mrt', label: '捷運出入口', uses: ['station'], show: true, minZoom: 0.45 },
   { id: 'shop', label: '購物', uses: ['mall', 'clothes', 'electronics', 'books', 'store'], show: true, minZoom: 0.6 },
   { id: 'fun', label: '旅館／電影院／美髮', uses: ['hotel', 'cinema', 'gym', 'salon'], show: true, minZoom: 0.6 },
   { id: 'food', label: '餐廳／咖啡／酒吧', uses: ['restaurant', 'cafe', 'bar'], show: true, minZoom: 0.8 },
@@ -340,7 +341,8 @@ export class BigMap {
       const focused = place.key === hover || place.key === selected;
       if (!focused && this._crowded(x, y)) continue;
       this._reserve(x, y);
-      this._marker(x, y, place.color, place.icon, focused ? 1.3 : 1);
+      this._marker(x, y, place.color, place.icon, (focused ? 1.3 : 1) * (group.id === 'airport' ? 1.25 : 1)); // [機場] 大一點
+      if (place.caption) this._caption(x, y, place.caption); // [機場] 標誌下面寫名字
       this._drawn.push({ x, y, item: place });
     }
   }
@@ -368,6 +370,19 @@ export class BigMap {
     let list = this._cells.get(key);
     if (!list) this._cells.set(key, (list = []));
     list.push(x, y);
+  }
+
+  /** [機場] 標誌下面的名字（白字黑邊） */
+  _caption(x, y, text) {
+    const { ctx } = this;
+    ctx.font = `800 12px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.7)';
+    ctx.strokeText(text, x, y + MARKER_R + 3);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(text, x, y + MARKER_R + 3);
   }
 
   /** 圓形標誌：底色＋白框＋圖示文字 */
@@ -940,8 +955,9 @@ export class BigMap {
   /** 畫面中心不要跑出地圖外 */
   _clampView() {
     const m = this._image;
-    this.cx = clamp(this.cx, m.x, m.x + m.width);
-    this.cz = clamp(this.cz, m.z, m.z + m.height);
+    // 地圖整張放得進畫面的方向就置中（縮到最小時看得到整張地圖，包括最北邊的松山機場）
+    this.cx = m.width * this.zoom <= this._w ? m.x + m.width / 2 : clamp(this.cx, m.x, m.x + m.width);
+    this.cz = m.height * this.zoom <= this._h ? m.z + m.height / 2 : clamp(this.cz, m.z, m.z + m.height);
   }
 }
 
@@ -988,6 +1004,28 @@ function collectPlaces(world) {
         rank: groupOf.station.rank,
       });
     }
+  }
+  // [機場] 停機坪：走到飛機旁邊按 F 可以開飛機（標在登機門那一排中間）
+  const gates = world.map?.aeroways?.gates;
+  const airport = USES.airport;
+  if (gates?.length >= 4 && airport && groupOf.airport) {
+    const k = Math.floor(gates.length / 8) * 4;
+    places.push({
+      kind: 'place',
+      key: 'apron',
+      x: gates[k],
+      z: gates[k + 1],
+      tx: gates[k],
+      tz: gates[k + 1],
+      name: '松山機場 停機坪',
+      type: '可以開飛機（走到飛機旁邊按 F）',
+      address: '',
+      icon: '✈',
+      color: airport.color,
+      caption: '松山機場',
+      group: groupOf.airport.group,
+      rank: groupOf.airport.rank - 1,
+    });
   }
   places.sort((a, b) => a.rank - b.rank);
   return places;
