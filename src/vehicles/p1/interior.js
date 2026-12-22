@@ -153,7 +153,6 @@ function buildClusterPod(b) {
   const up = normalize(cross(n, right));
   const hw = CLUSTER.width / 2 + 0.018;
   const hh = CLUSTER.height / 2 + 0.014;
-  const back = sub(c, scale(n, 0.035));
   // 背板
   b.obox('cabinCarbon', sub(c, scale(n, 0.012)), scale(right, hw), scale(up, hh), scale(n, 0.008));
   // 上方的遮光罩（往駕駛那邊伸出來，弧形）
@@ -170,8 +169,10 @@ function buildClusterPod(b) {
     const e = add(c, scale(right, side * hw));
     b.polygon('cabinCarbon', [add(e, scale(up, -hh)), add(e, scale(up, hh + 0.008)), add(add(e, scale(up, hh + 0.008)), scale(n, 0.045)), add(add(e, scale(up, -hh * 0.3)), scale(n, 0.02))], scale(right, side));
   }
-  // 罩子接到轉向柱
-  b.beam('cabinCarbon', back, [DRIVER_X, STEERING.center[1] + 0.02, STEERING.center[2] - 0.12], 0.07, 0.05, [0, 1, 0]);
+  // 罩子接到轉向柱：支架從儀表「下緣的後面」往下接，整根都在駕駛看儀表的視線下面。
+  // （以前從背板中間接出來，斜斜經過螢幕前面，會擋住儀表中間）
+  const stalk = [DRIVER_X, c[1] - CLUSTER.height / 2 - 0.045, c[2] - 0.03];
+  b.beam('cabinCarbon', stalk, [DRIVER_X, STEERING.center[1] + 0.02, STEERING.center[2] - 0.12], 0.06, 0.05, [0, 1, 0]);
 }
 
 /** 中控台：從螢幕下面往後往下到中央通道的碳纖維斜面，上面有啟動鈕、模式鍵、檔位鍵、空調旋鈕、扶手 */
