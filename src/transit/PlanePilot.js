@@ -1,4 +1,5 @@
 import { Euler, Quaternion, Vector3 } from 'three';
+import { PlaneEngine } from './PlaneEngine.js';
 
 /**
  * [飛機] 自己開飛機：走到停機坪上的飛機旁邊按 F 坐進駕駛艙（Game 的 mode = 'flying'）。
@@ -41,6 +42,7 @@ export class PlanePilot {
     this.nearby = null;
     this.speed = 0;
     this.throttle = 0;
+    this.engine = new PlaneEngine(game.audio); // 噴射引擎聲
     this.yaw = 0;
     this.pitch = 0;
     this.roll = 0;
@@ -118,7 +120,8 @@ export class PlanePilot {
     game.hud.setPrompt(null);
     game._prompt = null;
     game.audio?.door();
-    game.hud.showToast('W／S 油門｜A／D 傾斜轉彎｜滑鼠上下 機頭｜時速 230 公里以上拉機頭起飛｜V 換視角', 6000);
+    this.engine.start();
+    game.hud.showToast(game.touchMode ? '搖桿上下 油門｜左右 傾斜轉彎｜時速 230 公里以上按住「抬頭」起飛' : 'W／S 油門｜A／D 傾斜轉彎｜滑鼠上下 機頭｜時速 230 公里以上拉機頭起飛｜V 換視角', 6000); // [手機觸控] 手機的說明不一樣
     this.panel.hidden = false;
     this._syncPlayer();
   }
@@ -127,6 +130,7 @@ export class PlanePilot {
     const game = this.game;
     const o = this.plane.object;
     this.airport.parkSlot(this.plane); // 停在這裡（重新加碰撞）
+    this.engine.stop();
     this.plane = null;
     this.panel.hidden = true;
     game.mode = 'onFoot';
@@ -146,6 +150,8 @@ export class PlanePilot {
     const game = this.game;
     const o = this.plane.object;
     this.airport.wreckSlot(this.plane);
+    this.engine.stop();
+    game.audio?.crash?.(14);
     this.plane = null;
     this.panel.hidden = true;
     game.mode = 'onFoot';
@@ -182,6 +188,7 @@ export class PlanePilot {
     const pitchIn = Math.max(-1, Math.min(1, pitchKeys - (mouse?.y ?? 0) * 0.02));
     const brake = key('Space');
     if (brake && !this.airborne) this.throttle = Math.max(0, this.throttle - dt * 2); // 地上踩煞車：油門一起收掉
+    this.engine.update(dt, { throttle: this.throttle, speed: this.speed, cockpit: game.view === 'first' });
 
     // ---- 速度 ----
     let accel = THRUST * this.throttle - DRAG * this.speed * this.speed - G * Math.sin(this.pitch);

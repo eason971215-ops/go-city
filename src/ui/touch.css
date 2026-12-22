@@ -165,6 +165,12 @@
   display: none;
 }
 
+/* [飛機] 開飛機的按鈕只在開飛機時出現；開飛機時開車的按鈕收起來 */
+.touch-ui:not(.is-flying) .touch-act[data-mode='fly'],
+.touch-ui.is-flying .touch-act[data-mode='drive'] {
+  display: none;
+}
+
 /* V12 超跑熄火時，「發動」按鈕閃一下提醒 */
 .touch-act.is-attention {
   border-color: #7dff9b;

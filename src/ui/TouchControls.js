@@ -37,6 +37,11 @@ const BUTTONS = [
   { id: 'horn', key: 'KeyH', label: '喇叭', mode: 'drive', slot: 'a', hold: true },
   { id: 'exit', key: 'KeyF', label: '下車', mode: 'drive', slot: 'b' },
   { id: 'engine', key: 'KeyI', label: '引擎', mode: 'drive', slot: 'c', when: 'svj' },
+  // [飛機] 開飛機時的按鈕（搖桿：上下 = 油門、左右 = 傾斜轉彎）
+  { id: 'planeBrake', key: 'Space', label: '煞車', mode: 'fly', slot: 'big', hold: true },
+  { id: 'planeUp', key: 'ArrowUp', label: '抬頭', mode: 'fly', slot: 'b', hold: true },
+  { id: 'planeDown', key: 'ArrowDown', label: '壓低', mode: 'fly', slot: 'a', hold: true },
+  { id: 'planeExit', key: 'KeyF', label: '下飛機', mode: 'fly', slot: 'c' },
   { id: 'map', key: 'KeyM', label: '地圖', bar: true },
   { id: 'view', key: 'KeyV', label: '視角', bar: true },
   { id: 'time', key: 'KeyT', label: '快轉', bar: true, hold: true },
@@ -122,10 +127,13 @@ export class TouchControls {
   update() {
     if (!this.enabled) return;
     const game = this.game;
-    const driving = game.mode === 'driving';
-    if (driving !== this._driving) {
+    const flying = game.mode === 'flying'; // [飛機]
+    const driving = game.mode === 'driving' || flying; // [飛機] 開飛機也算「在交通工具上」（走路的按鈕收起來）
+    if (driving !== this._driving || flying !== this._flying) {
       this._driving = driving;
+      this._flying = flying; // [飛機]
       this.root.classList.toggle('is-driving', driving);
+      this.root.classList.toggle('is-flying', flying); // [飛機]
       this.releaseButtons(); // 上下車的瞬間按著的按鈕（跳、手煞車）放開
       this._applyStick();
     }
@@ -139,12 +147,19 @@ export class TouchControls {
 
     const car = driving ? game.vehicle : null;
     for (const { def, el } of this._buttons) {
-      let show = !def.mode || def.mode === (driving ? 'drive' : 'foot');
+      let show = !def.mode || def.mode === (flying ? 'fly' : driving ? 'drive' : 'foot'); // [飛機] 'fly'
       if (show && def.when) show = def.when === 'jobs' ? Boolean(game.jobs) : def.when === 'svj' ? Boolean(car?.custom) : this._promptKeys.has(def.when); // [打工] 'jobs'
       if (this._shown.get(el) !== show) {
         this._shown.set(el, show);
         el.hidden = !show;
       }
+    }
+
+    // [飛機] 停機坪的飛機旁邊：「上車」按鈕改成「開飛機」
+    const plane = Boolean(!driving && game.transit?.pilot?.nearby && !game._nearbyVehicle);
+    if (plane !== this._planeNear && this._byId.enter) {
+      this._planeNear = plane;
+      this._byId.enter.querySelector('.touch-btn-label').textContent = plane ? '開飛機' : '上車';
     }
 
     // V12 超跑的引擎按鈕：熄火時顯示「發動」並且閃一下提醒
@@ -344,7 +359,7 @@ export class TouchControls {
         if (ny > DIAGONAL) keys.add('KeyS');
         if (nx < -DIAGONAL) keys.add('KeyA');
         if (nx > DIAGONAL) keys.add('KeyD');
-        if (m > RUN_AT && this.game.mode !== 'driving') keys.add('ShiftLeft');
+        if (m > RUN_AT && this.game.mode === 'onFoot') keys.add('ShiftLeft'); // [飛機] 開飛機時也不加 Shift
       }
     }
     for (const key of STICK_KEYS) {
