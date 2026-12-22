@@ -1,3 +1,4 @@
+import { BackSide, BoxGeometry, Mesh, MeshBasicMaterial, MeshStandardMaterial } from 'three';
 import { RoomBuilder } from '../interiors/InteriorKit.js';
 
 /**
@@ -114,8 +115,20 @@ export function airplaneCabin(door, rand) {
   const wall = '#eef0f2';
   // 前後的牆（機頭是 −Z，機尾是門那一頭）
   room.box(-W / 2, 0, -0.14, W / 2, H, 0, '#d6d9dd', { solid: true });
-  room.box(-W / 2, 0, -D, W / 2, H, -D + 0.14, '#d6d9dd', { solid: true });
-  room.box(-0.5, 0, -D + 0.15, 0.5, 2.0, -D + 0.17, '#9aa1a8', { mat: 'gloss' }); // 駕駛艙的門
+  // [劫機] 前牆中間留駕駛艙門的洞（門是會開的物件；門關著時有看不到的牆擋著）
+  room.box(-W / 2, 0, -D, -0.5, H, -D + 0.14, '#d6d9dd', { solid: true });
+  room.box(0.5, 0, -D, W / 2, H, -D + 0.14, '#d6d9dd', { solid: true });
+  room.box(-0.5, 2.0, -D, 0.5, H, -D + 0.14, '#d6d9dd', { solid: true });
+  room.block(-0.5, -D, 0.5, -D + 0.14, 2.0);
+  const cockpitDoor = new Mesh(new BoxGeometry(1.0, 2.0, 0.04).translate(0.5, 1.0, 0), new MeshStandardMaterial({ color: '#9aa1a8', metalness: 0.4, roughness: 0.35 }));
+  cockpitDoor.name = 'CockpitDoor'; // 鉸鏈在左邊（HijackScene 的 CabinScene 轉 rotation.y 把門打開）
+  cockpitDoor.position.set(-0.5, 0, -D + 0.16);
+  room.objects.push(cockpitDoor);
+  const lock = new Mesh(new BoxGeometry(0.12, 0.2, 0.03).translate(0.86, 1.05, 0.03), new MeshBasicMaterial({ color: '#c8242a' }));
+  cockpitDoor.add(lock); // 門鎖（刷卡的地方）
+  // 門後面的小走道（暗暗的，遠處有駕駛艙的光）
+  room.objects.push(new Mesh(new BoxGeometry(1.1, 2.1, 1.4).translate(0, 1.05, -D - 0.7), new MeshBasicMaterial({ color: '#20252d', side: BackSide })));
+  room.objects.push(new Mesh(new BoxGeometry(0.9, 0.5, 0.02).translate(0, 1.55, -D - 1.38), new MeshBasicMaterial({ color: '#9fc2e6' })));
   room.sign(['GO 航空 觀光飛行', '請繫好安全帶'], 0, 2.05, -D + 0.18, 1.6, 0.3, '+z', { bg: '#0d3b66', fg: '#e8c66a' });
   // 兩邊的機身：窗戶（小小的、一格一格）
   for (const side of [-1, 1]) {
@@ -141,7 +154,9 @@ export function airplaneCabin(door, rand) {
   }
   // 乘客（看窗外的人坐靠窗）
   for (const seat of seats) if (rand.chance(0.45)) room.person(seat.x, seat.z - 0.05, '-z', traveler(rand), 'sit');
-  room.person(0, -D + 1.2, '+z', crew(rand, '#0d3b66'));
+  room.person(-1.15, -D + 0.75, '+x', crew(rand, '#0d3b66')); // [劫機] 空服員站到旁邊，駕駛艙門前的走道空出來
+  room.people[room.people.length - 1].tag = 'attendant'; // [劫機] HijackScene 找得到她
+  room.addStation({ x: 0, z: -D + 0.9, radius: 1.4, label: '駕駛艙（可以劫機）', action: 'flight', data: 'cockpit' }); // [劫機]
   room.addStation({ x: 0, z: -D / 2, radius: 40, label: '快轉（直接到降落前）', action: 'flight', data: 'skip' });
   room.startSpot = { x: 0, z: -3, yaw: 0 };
   room.lightLevel = 0.95;

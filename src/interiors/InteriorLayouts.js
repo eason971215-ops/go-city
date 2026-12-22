@@ -939,7 +939,7 @@ export function planInterior(door, { isHome = false, night = 0, variant = null, 
   if (variant === 'jail') return LAYOUTS.jail(door, rand); // [監獄] 警察局的拘留室
   if (variant === 'observatory') return LAYOUTS.observatory(door, rand);
   if (door.flight) return airplaneCabin(door, rand); // [交通] 觀光飛行
-  if (door.mrt) return variant === 'train' ? metroTrain(door, rand) : metroStation(door, rand, variant === 'arrive'); // [交通] 捷運
+  if (door.mrt) return variant === 'train' ? metroTrain(door, rand) : metroStation(door, rand, variant); // [交通] 捷運（[捷運逼卡] variant：'arrive' 下車、'transfer' 轉乘）
   if (isHome) return LAYOUTS.home(door, rand, { night, decor: decorFor(items) });
   const use = door.use;
   if (use === 'home') return LAYOUTS.lobby(door, rand);

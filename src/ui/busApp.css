@@ -1,0 +1,95 @@
+/* [公車到站] GO Phone 的「公車到站」App（見 BusApp.js） */
+
+.busapp-here {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.5em;
+  margin: 0 0 0.7em;
+  padding: 0.6em 0.8em;
+  border-radius: 0.9em;
+  background: linear-gradient(135deg, rgba(47, 155, 255, 0.35), rgba(47, 155, 255, 0.12));
+  font-size: 0.85em;
+  line-height: 1.4;
+}
+
+.busapp-pin {
+  flex: none;
+  font-size: 1.2em;
+}
+
+.busapp-row.is-nearest {
+  background: rgba(47, 155, 255, 0.22);
+  box-shadow: inset 0 0 0 0.1em rgba(110, 190, 255, 0.6);
+}
+
+.busapp-arrow {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 2em;
+  height: 2em;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.12);
+  color: #8fd0ff;
+  font-size: 0.95em;
+  transition: transform 0.3s ease-out;
+}
+
+.busapp-eta {
+  color: #d9e2ef !important;
+}
+
+.busapp-eta.is-live {
+  color: #7ff0a8 !important;
+  font-weight: 700;
+}
+
+.busapp-next {
+  opacity: 0.85;
+}
+
+.busapp-foot {
+  flex: none;
+  margin: 0.7em 0 0;
+  font-size: 0.75em;
+  line-height: 1.45;
+  color: #9fb0c8;
+}
+
+/* [捷運刷卡] 公車站牌、捷運站兩個清單一起捲動 */
+.busapp-scroll {
+  flex: 1;
+}
+
+.busapp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5em;
+}
+
+.busapp-title {
+  margin: 0.4em 0 0.1em;
+  font-size: 0.9em;
+  color: #cfe3ff;
+}
+
+.busapp-title:first-child {
+  margin-top: 0;
+}
+
+.busapp-line {
+  display: inline-block;
+  width: 0.65em;
+  height: 0.65em;
+  margin-left: 0.35em;
+  border-radius: 50%;
+  vertical-align: 0.05em;
+}
+
+.busapp-empty {
+  margin: 0;
+  font-size: 0.8em;
+  color: #9fb0c8;
+}

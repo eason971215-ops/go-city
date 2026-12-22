@@ -15,7 +15,7 @@ export class BusTap {
     root.className = 'bustap';
     root.hidden = true;
     root.innerHTML = `
-      <div class="bustap-reader"><span class="bustap-reader-light"></span><b>GO 公車</b><small>感應區</small></div>
+      <div class="bustap-reader"><span class="bustap-reader-light"></span><b class="bustap-reader-name">GO 公車</b><small>感應區</small></div>
       <div class="bustap-phone">
         <div class="bustap-screen">
           <div class="bustap-island"></div>
@@ -29,13 +29,16 @@ export class BusTap {
     this.root = root;
     this.title = root.querySelector('.bustap-title');
     this.detail = root.querySelector('.bustap-detail');
+    this.reader = root.querySelector('.bustap-reader-name');
   }
 
   get visible() {
     return !this.root.hidden;
   }
 
-  show(fare) {
+  /** reader：讀卡機上的字（[捷運刷卡] 捷運是「GO 捷運」） */
+  show(fare, reader = 'GO 公車') {
+    this.reader.textContent = reader;
     this.root.hidden = false;
     this.root.classList.remove('is-ok', 'is-fail');
     this.root.classList.add('is-reading');

@@ -167,6 +167,13 @@ export class TouchControls {
       this._byId.enter.querySelector('.touch-btn-label').textContent = plane ? '開飛機' : '上車';
     }
 
+    // [劫機] 觀光飛行客艙的駕駛艙門前：「互動」按鈕改成「劫機」
+    const cockpitDoor = game.interiors?.nearest?.data === 'cockpit';
+    if (cockpitDoor !== this._cockpitDoor && this._byId.interact) {
+      this._cockpitDoor = cockpitDoor;
+      this._byId.interact.querySelector('.touch-btn-label').textContent = cockpitDoor ? '劫機' : '互動';
+    }
+
     // V12 超跑的引擎按鈕：熄火時顯示「發動」並且閃一下提醒
     const off = car?.custom ? (car.spec.custom === 'p1' ? !car.drivetrain.ready : ['off', 'stopping'].includes(car.drivetrain?.state)) : null; // [P1 超跑] 油電超跑看 READY（純電模式引擎不轉也算發動）
     if (off !== this._engineOff) {

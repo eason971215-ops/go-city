@@ -255,6 +255,7 @@ export class Shops {
 
   /** 在室內的站點按 E：打開對應的選單。回傳有沒有打開 */
   openStation(station, door) {
+    if (station.action === 'mrt' && station.data && typeof station.data === 'object' && this.hooks.transit?.().useStation?.(station, door)) return true; // [捷運逼卡] 月台門上車、車門下車、轉乘、快轉
     const build = this._withCrime(this._stationServices(station, door), door, station); // [警察] 櫃台多一個「搶劫」
     if (!build) return false;
     if (station.action === 'telescope') {
@@ -276,7 +277,7 @@ export class Shops {
   /** 顯示地點的名稱、種類和地址（走進建築時） */
   describe(place, variant = null) {
     if (variant === 'jail') return; // [監獄] 被關進來：畫面上已經有刑期
-    if (variant === 'flight') this.hud.showToast('GO 航空 觀光飛行｜從窗戶看出去：起飛、飛過台北 101、再降落｜按 E 可以快轉', 5200); // [交通]
+    if (variant === 'flight') this.hud.showToast('GO 航空 觀光飛行｜從窗戶看出去：起飛、飛過台北 101、再降落｜按 E 可以快轉｜走到最前面的駕駛艙門按 E 可以劫機', 6000); // [交通] [劫機]
     else if (variant === 'observatory') this.hud.showToast('台北 101 觀景台（89 樓・382 公尺）｜走到窗邊看看台北，望遠鏡可以看四個方向', 5200);
     else if (this.isHome(place)) this.hud.showToast(['我的家', place.address].filter(Boolean).join('｜'), 3200);
     else if (place.mrt && this.hooks.transit) this.hud.showToast(this.hooks.transit().describe(place, variant), 4600); // [交通]

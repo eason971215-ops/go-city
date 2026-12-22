@@ -729,6 +729,7 @@ export class Game {
     if (this.phone?.isOpen) return true; // [手機] 拿著手機：角色不動、按鍵不觸發
     if (this.police?.busy) return true; // [警察] 被逮捕的畫面中
     if (this.boarding?.active) return true; // [上下車]
+    if (this.transit?.airport?.hijackScene) return true; // [劫機] 客艙裡空服員讓開、開門的劇情
     return this.menu.isOpen || this._wasted !== null || this._transition !== null;
   }
 

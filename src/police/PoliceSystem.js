@@ -117,7 +117,7 @@ export class PoliceSystem {
     this._updateFines(dt);
     // [飛機] 坐進停機坪的飛機（Game.mode 變成 'flying'）= 偷開飛機，3 星
     const flying = game.mode === 'flying';
-    if (flying && !this._wasFlying) this.report('plane', { where: '松山機場' });
+    if (flying && !this._wasFlying && !game.transit?.pilot?.hijacked) this.report('plane', { where: '松山機場' }); // [劫機] 劫機已經用「劫機」通報過了，不要再報一次
     this._wasFlying = flying;
     if (!inside && !this.busted) this._checkCrash();
     this._checkStolenCop();

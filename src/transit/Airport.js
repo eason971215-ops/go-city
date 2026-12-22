@@ -16,6 +16,7 @@ import {
   SRGBColorSpace,
   Vector2,
 } from 'three';
+import { CabinScene } from './HijackScene.js'; // [劫機] 空服員讓開、開駕駛艙門的劇情
 
 /**
  * [交通] 松山機場的外觀（地圖資料 map.aeroways：跑道、滑行道、停機坪、空橋、停機位）＋飛機。
@@ -242,6 +243,7 @@ export class Airport {
     if (!this.runway) return;
     if (this.tour) {
       this._updateTour(dt);
+      if (this.hijackScene && this.game.playing) this.hijackScene.update(dt); // [劫機] 客艙裡的劇情
       return;
     }
     this.time += dt;
@@ -327,6 +329,22 @@ Airport.prototype.items = function items(door, kind) {
     const tour = this.tour;
     if (!tour || tour.s >= tour.approach) return [];
     return [{ label: '快轉：直接到降落前', detail: '跳過空中這一段', action: () => ((tour.s = tour.approach), undefined) }];
+  }
+  // [劫機] 客艙最前面的駕駛艙門
+  if (kind === 'cockpit') {
+    const tour = this.tour;
+    if (!tour || tour.done) return [];
+    return [
+      {
+        label: '劫機：闖進駕駛艙，自己開這架飛機',
+        detail: '機長被你請出去，飛機從現在的位置交給你開（會被警察通緝 ★★★★）',
+        action: () => {
+          this.hijack();
+          return undefined;
+        },
+      },
+      { label: '敲敲門就好（回座位）', detail: '空服員：「先生／小姐，駕駛艙不能進去喔」', action: () => undefined },
+    ];
   }
   if (kind === 'board') {
     return [
@@ -461,11 +479,51 @@ Airport.prototype._updateTour = function _updateTour(dt) {
   this.boardText = `GO 航空 觀光飛行｜${phase}｜時速 ${Math.round(tour.v * 3.6)} 公里`;
 };
 
+/**
+ * [劫機] 從客艙闖進駕駛艙：在飛機現在的位置放一架真的飛機（GO 航空的塗裝），結束觀光飛行，
+ * 畫面淡出淡入後回到外面的世界，由 PlanePilot.takeOver 接手開；通報警察「劫機」。
+ */
+Airport.prototype.hijack = function hijack() {
+  const game = this.game;
+  const tour = this.tour;
+  const pilot = game.transit?.pilot;
+  if (!tour || tour.done || this.hijackScene || !pilot || pilot.active || game._transition) return false;
+  const plan = tour.plan;
+  // 先演客艙這一段（空服員讓開、開門），演完再淡出到駕駛艙；飛機用演完那一刻的位置（觀光飛行一直在飛）
+  this.hijackScene = new CabinScene(game, () => {
+    this.hijackScene = null;
+    if (this.tour !== tour) return; // 演到一半觀光飛行結束了
+    const p = sampleAt(plan.samples, tour.s);
+    const q = sampleAt(plan.samples, Math.min(plan.total, tour.s + 40));
+    const airborne = tour.s > plan.liftoff && tour.s < plan.touch && p.y - game.world.groundHeightAt(p.x, p.z) > 1;
+    const run = Math.hypot(q.x - p.x, q.z - p.z);
+    const pitch = airborne && run > 1 ? Math.max(-0.3, Math.min(0.3, Math.atan2(q.y - p.y, run))) : 0;
+    const yaw = Math.atan2(-p.tx, -p.tz);
+    const speed = tour.v;
+    tour.done = true;
+    game._startTransition(() => {
+      const plane = makeAirliner(LIVERIES[0]);
+      plane.name = 'AirlinerHijacked';
+      plane.position.set(p.x, airborne ? p.y : game.world.groundHeightAt(p.x, p.z), p.z);
+      plane.rotation.set(0, yaw, 0);
+      this.group.add(plane);
+      const slot = { object: plane, boxes: [], homePos: null, homeYaw: yaw, hijacked: true };
+      this.slots.push(slot); // 降落停好以後，這架也可以再開
+      this._endTour();
+      game._leaveInterior();
+      pilot.takeOver(slot, { speed, pitch, airborne });
+      game.police?.report('hijack', { where: '松山機場上空' });
+    });
+  });
+  return true;
+};
+
 Airport.prototype._endTour = function _endTour() {
   const interiors = this.game.interiors;
   if (this._savedView !== undefined) interiors.setSkyView?.(this._savedView, null);
   this._savedView = undefined;
   this.tour = null;
+  this.hijackScene = null; // [劫機]
   this.boardText = '';
   this.time = 0;
 };
@@ -699,7 +757,9 @@ export function makeAirliner(livery) {
   add(g.windows, dark, -2.0, Y + 0.6, -1);
   add(g.stripe, stripe, 2.01, Y - 0.2, 0);
   add(g.stripe, stripe, -2.01, Y - 0.2, 0);
-  add(new BoxGeometry(2.2, 0.5, 0.06), dark, 0, Y + 0.9, -17.3).rotation.x = -0.5; // 駕駛艙窗
+  const glass = add(new BoxGeometry(2.2, 0.5, 0.06), dark, 0, Y + 0.9, -17.3); // 駕駛艙窗
+  glass.rotation.x = -0.5;
+  glass.name = 'CockpitGlass'; // [駕駛艙] 坐在駕駛艙裡面時藏起來（不然會從裡面擋住擋風玻璃）
   add(g.wing, grey, 1.4, Y - 1.2, 1);
   add(g.wing, grey, -1.4, Y - 1.2, 1, -1);
   add(g.stab, grey, 0.5, Y + 0.8, 19.5);

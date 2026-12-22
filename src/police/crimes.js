@@ -12,6 +12,7 @@ export const CRIMES = [
   { id: 'copCar', stars: 2, jail: 60, parole: 5000, name: '偷警車', how: '開走路邊或追你的警車' },
   { id: 'kidnap', stars: 3, jail: 150, parole: 15000, name: '綁架路人', how: '開車停在路人旁邊按 U，把人拉上車（再按 U 放人）' },
   { id: 'plane', stars: 3, jail: 180, parole: 20000, name: '偷開飛機', how: '坐進松山機場停機坪上的飛機（按 F）' },
+  { id: 'hijack', stars: 4, jail: 240, parole: 30000, name: '劫機', how: '搭觀光飛行時走到客艙最前面按 E，闖進駕駛艙選「劫機」' }, // [劫機]
 ];
 
 export const CRIME = Object.fromEntries(CRIMES.map((c) => [c.id, c]));

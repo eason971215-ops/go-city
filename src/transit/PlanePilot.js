@@ -1,11 +1,15 @@
 import { Euler, Quaternion, Vector3 } from 'three';
 import { PlaneEngine } from './PlaneEngine.js';
+import { COCKPIT_EYE, COCKPIT_LOOK_DOWN, PlaneCockpit } from './PlaneCockpit.js'; // [駕駛艙] 第一人稱的駕駛艙內飾
+import { CockpitScene } from './HijackScene.js'; // [劫機] 機長、副駕駛舉手出去的劇情
 
 /**
  * [飛機] 自己開飛機：走到停機坪上的飛機旁邊按 F 坐進駕駛艙（Game 的 mode = 'flying'）。
  *
  * 操作（鍵盤）：W／S 油門加減｜A／D 機身左右傾斜（傾斜就會轉彎；在地上是轉前輪）｜
  *              滑鼠往上／↑ 抬頭、滑鼠往下／↓ 壓機頭｜空白鍵 煞車（地上）｜V 換駕駛艙／機外視角｜F 停下來後下飛機
+ * [駕駛艙] 駕駛艙視角坐在機長座位上：儀表板、油門桿、駕駛盤都跟著真的數值動（PlaneCockpit.js）。
+ * [劫機] 觀光飛行的客艙走到最前面按 E →「劫機」：takeOver() 從那架飛機現在的位置、速度接手開。
  * 手機：左邊搖桿（上下 = 油門、左右 = 傾斜），畫面滑動上下 = 機頭。
  *
  * 飛行是簡化過的街機式物理：速度 = 推力 − 阻力 − 爬升時的重力分量；速度到 65 m/s 才飛得起來，
@@ -56,6 +60,13 @@ export class PlanePilot {
     this.panel.hidden = true;
     (document.getElementById('hud') ?? document.body).appendChild(this.panel);
     this._panelTimer = 0;
+    this.cockpit = new PlaneCockpit(); // [駕駛艙]
+    this.hijacked = false; // [劫機] 這一趟是劫機來的（警察已經用「劫機」通報，不要再報「偷開飛機」）
+    this.rollIn = 0; // [駕駛艙] 駕駛盤、操縱桿跟著玩家的操作
+    this.pitchIn = 0;
+    this.vs = 0; // [駕駛艙] 爬升率（m/s）
+    this.flightTime = 0;
+    this._cockpitState = {};
   }
 
   get active() {
@@ -84,6 +95,10 @@ export class PlanePilot {
   /** F：上飛機／下飛機。回傳 true = 這個按鍵處理掉了 */
   onUse() {
     const game = this.game;
+    if (this.scene) {
+      this.scene.skip(); // [劫機] 劇情中按 F：跳過
+      return true;
+    }
     if (this.plane) {
       if (this.airborne || this.speed > 3) {
         game.hud.showToast(this.airborne ? '飛行中不能下飛機，先降落停好' : '先停下來（空白鍵煞車）再下飛機', 2000);
@@ -99,8 +114,37 @@ export class PlanePilot {
     return true;
   }
 
-  _enter(slot) {
+  /**
+   * [劫機] 從觀光飛行的客艙闖進駕駛艙：接手開這架飛機（slot 是 Airport.hijackSlot 放在飛機現在位置的那架）。
+   * state：{ speed m/s、pitch、airborne }。油門放在剛好維持現在速度的位置，不會一接手就掉下去。
+   */
+  takeOver(slot, { speed = 0, pitch = 0, airborne = false } = {}) {
+    this._enter(slot, { hijack: true });
+    this.speed = speed;
+    this.pitch = pitch;
+    this.airborne = airborne;
+    this.throttle = Math.min(1, Math.max(0, (DRAG * speed * speed + G * Math.sin(pitch)) / THRUST));
     const game = this.game;
+    game.view = 'first'; // 一進去就是駕駛艙
+    // 先演機長、副駕駛舉手出去（飛機自己平飛），演完才換玩家操作；按 F 跳過
+    this.scene = new CockpitScene(this.cockpit);
+    this.cockpit.attach(slot.object);
+    this.scene.start();
+    game.hud.showToast(game.touchMode ? '點「下飛機」可以跳過' : '按 F 跳過', 1500);
+  }
+
+  /** [劫機] 劇情演完：換玩家開 */
+  _endScene() {
+    this.scene?.finish();
+    this.scene = null;
+    const game = this.game;
+    game.hud.showToast(game.touchMode ? '你劫持了這架飛機！搖桿上下 油門｜左右 轉彎｜按住「抬頭」「壓低」控制機頭｜警察通緝 ★★★★' : '你劫持了這架飛機！W／S 油門｜A／D 轉彎｜滑鼠上下 機頭｜V 換視角｜警察通緝 ★★★★', 6500);
+  }
+
+  _enter(slot, { hijack = false } = {}) {
+    const game = this.game;
+    this.hijacked = hijack; // [劫機]
+    this.flightTime = 0;
     this.plane = slot;
     this.airport.takeSlot(slot); // 停機位的碰撞拿掉
     const o = slot.object;
@@ -131,6 +175,8 @@ export class PlanePilot {
     const o = this.plane.object;
     this.airport.parkSlot(this.plane); // 停在這裡（重新加碰撞）
     this.engine.stop();
+    this.cockpit.detach(); // [駕駛艙]
+    this.hijacked = false; // [劫機]
     this.plane = null;
     this.panel.hidden = true;
     game.mode = 'onFoot';
@@ -151,6 +197,10 @@ export class PlanePilot {
     const o = this.plane.object;
     this.airport.wreckSlot(this.plane);
     this.engine.stop();
+    this.scene?.finish(); // [劫機]
+    this.scene = null;
+    this.cockpit.detach(); // [駕駛艙]
+    this.hijacked = false; // [劫機]
     game.audio?.crash?.(14);
     this.plane = null;
     this.panel.hidden = true;
@@ -183,10 +233,24 @@ export class PlanePilot {
     // ---- 操作 ----
     if (key('KeyW')) this.throttle = Math.min(1, this.throttle + dt * 0.6);
     if (key('KeyS')) this.throttle = Math.max(0, this.throttle - dt * 0.8);
-    const rollIn = (key('KeyD') || key('ArrowRight') ? 1 : 0) - (key('KeyA') || key('ArrowLeft') ? 1 : 0);
+    let rollIn = (key('KeyD') || key('ArrowRight') ? 1 : 0) - (key('KeyA') || key('ArrowLeft') ? 1 : 0);
     const pitchKeys = (key('ArrowUp') ? 1 : 0) - (key('ArrowDown') ? 1 : 0); // ↑ 抬頭、↓ 壓機頭（跟滑鼠一樣：往上看 = 往上飛）
-    const pitchIn = Math.max(-1, Math.min(1, pitchKeys - (mouse?.y ?? 0) * 0.02));
-    const brake = key('Space');
+    let pitchIn = Math.max(-1, Math.min(1, pitchKeys - (mouse?.y ?? 0) * 0.02));
+    let brake = key('Space');
+    if (this.scene) {
+      // [劫機] 劇情中：沒有人操作，飛機自己平飛（在地上就煞車）
+      rollIn = 0;
+      pitchIn = 0;
+      brake = !this.airborne;
+      this.throttle = this.airborne ? (this._sceneThrottle ??= this.throttle) : 0;
+      game.view = 'first';
+      this.scene.update(dt, game);
+      if (this.scene.done) this._endScene();
+    } else this._sceneThrottle = undefined;
+    this.rollIn = rollIn; // [駕駛艙]
+    this.pitchIn = pitchIn;
+    this.brake = brake;
+    this.flightTime += dt;
     if (brake && !this.airborne) this.throttle = Math.max(0, this.throttle - dt * 2); // 地上踩煞車：油門一起收掉
     this.engine.update(dt, { throttle: this.throttle, speed: this.speed, cockpit: game.view === 'first' });
 
@@ -235,6 +299,7 @@ export class PlanePilot {
     const world = game.world;
     const ground = world.groundHeightAt(pos.x, pos.z);
     const vertical = _forward.y * this.speed - this.sink; // 往上是正的
+    this.vs = this.airborne ? vertical : 0; // [駕駛艙]
     if (this.airborne) {
       if (pos.y <= ground + GEAR_HEIGHT) {
         // 碰到地面：慢慢降落就是落地，太快、太斜就是墜毀
@@ -260,6 +325,39 @@ export class PlanePilot {
     o.quaternion.setFromEuler(_euler);
     this._syncPlayer();
     this._updatePanel(dt, pos.y - ground);
+    this._updateCockpit(dt, pos, pos.y - ground); // [駕駛艙]
+  }
+
+  /** [駕駛艙] 駕駛艙視角：儀表、油門桿、駕駛盤跟著現在的數值 */
+  _updateCockpit(dt, pos, height) {
+    if (this.game.view !== 'first') return;
+    const s = this._cockpitState;
+    s.speed = this.speed;
+    s.height = Math.max(0, height);
+    s.vs = this.vs;
+    s.pitch = this.pitch;
+    s.roll = this.roll;
+    s.yaw = this.yaw;
+    s.heading = (((-this.yaw * 180) / Math.PI) % 360 + 360) % 360;
+    s.throttle = this.throttle;
+    s.rollIn = this.rollIn;
+    s.pitchIn = this.pitchIn;
+    s.airborne = this.airborne;
+    s.stall = this.airborne && this.speed < STALL;
+    s.brake = this.brake;
+    s.x = pos.x;
+    s.z = pos.z;
+    s.flightTime = this.flightTime;
+    s.hijacked = this.hijacked;
+    s.night = this.game.dayNight?.lights ?? 0;
+    const pts = this.airport.runway?.pts;
+    s.runway = pts ? [pts[0], pts[pts.length - 1]] : null;
+    if (!this._tower && !this.airport.tour) {
+      const view = this.game.interiors?.skyView; // 台北 101 觀景台的位置（觀光飛行中會換成飛機的位置，所以不在飛行中才拿）
+      if (view) this._tower = { x: view.x, z: view.z };
+    }
+    s.tower = this._tower ?? null;
+    this.cockpit.update(dt, s);
   }
 
   /** 飛出地圖太遠：機頭慢慢轉回來 */
@@ -294,16 +392,23 @@ export class PlanePilot {
     const cam = game.camera;
     const o = this.plane.object;
     if (game.view === 'first') {
-      // 駕駛艙視角：鏡頭放在機頭最前面（再後面會看到模型的駕駛艙窗戶從裡面擋住）
-      _offset.set(0, 4.2, -19.9).applyQuaternion(o.quaternion).add(o.position);
+      // [駕駛艙] 駕駛艙視角：坐在機長（左邊）的座位上，看得到儀表板和擋風玻璃外面
+      this.cockpit.attach(o);
+      if (this.scene) this.scene.camera(_offset, _target); // [劫機] 劇情中的鏡頭（飛機座標）
+      else {
+        _offset.copy(COCKPIT_EYE);
+        _target.set(COCKPIT_EYE.x, COCKPIT_EYE.y - Math.sin(COCKPIT_LOOK_DOWN) * 10, COCKPIT_EYE.z - Math.cos(COCKPIT_LOOK_DOWN) * 10);
+      }
+      _offset.applyQuaternion(o.quaternion).add(o.position);
       cam.position.copy(_offset);
-      _target.set(0, 3.6, -70).applyQuaternion(o.quaternion).add(o.position);
+      _target.applyQuaternion(o.quaternion).add(o.position);
       cam.up.set(0, 1, 0).applyQuaternion(o.quaternion);
       cam.lookAt(_target);
       cam.up.set(0, 1, 0);
       this._camReady = false;
       return;
     }
+    this.cockpit.detach(); // [駕駛艙] 機外視角：內飾拿掉
     // 機外：在後上方跟著（只跟著方向，不跟著傾斜，比較不會暈）
     _euler.set(0, this.yaw, 0, 'YXZ');
     _q.setFromEuler(_euler);
@@ -327,5 +432,6 @@ export class PlanePilot {
     const state = !this.airborne ? (this.speed > LIFTOFF ? '可以起飛了：滑鼠往上（或按 ↑）抬頭' : '地面滑行') : this.speed < STALL ? '⚠ 失速！加油門、壓機頭' : '飛行中';
     this.panel.innerHTML = `<b>GO 航空 客機</b><span>時速 ${kmh} 公里</span><span>高度 ${Math.max(0, Math.round(height))} 公尺</span><span>油門 ${Math.round(this.throttle * 100)}%</span><em>${state}</em><small>W/S 油門・A/D 轉彎・滑鼠上下 機頭・空白鍵 煞車・V 視角・F 下飛機</small>`;
     this.panel.classList.toggle('warn', this.airborne && this.speed < STALL);
+    this.panel.hidden = this.game.view === 'first'; // [駕駛艙] 駕駛艙視角看儀表板就好（右邊的螢幕不會被擋住）
   }
 }

@@ -147,7 +147,7 @@ export class JobSystem {
       if (this.active) this.hud.setMission(this.active.panel(p));
     }
     if (this.missions) {
-      this.missions.setBlocked(this.active !== null || Boolean(game.transit?.busRide?.state)); // [交通] 坐公車經過任務光柱不算
+      this.missions.setBlocked(this.active !== null || Boolean(game.transit?.busRide?.riding)); // [交通] 坐公車經過任務光柱不算（[公車逼卡] 公車自己在跑、你沒在車上就不算）
       this.missions.update(dt, base, running);
     }
     this._collectMarkers();
@@ -183,7 +183,7 @@ export class JobSystem {
 
   /** 第一次坐上計程車、公車：告訴玩家可以按 J 打工 */
   _onEnterVehicle(car) {
-    if (this.game.transit?.busRide?.state) return; // [交通] 坐公車的乘客，不是要打工
+    if (this.game.transit?.busRide?.riding) return; // [交通] 坐公車的乘客，不是要打工（[公車逼卡] riding = 你在車上）
     const job = this.active;
     job?.onEnterVehicle?.(car);
     if (job || this.missions?.active) return;
