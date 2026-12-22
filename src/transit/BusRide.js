@@ -36,6 +36,8 @@ const TAP_FAIL = 3.2; // 錢不夠的畫面留多久
 const HAIL_NEAR = 9; // [公車刷卡] 離站牌多近才能攔車（公尺）
 const HAIL_MIN = 22; // [公車刷卡] 路過的公車離站牌多遠以內才攔得到（太近來不及停）
 const HAIL_MAX = 140;
+const DOCK = 24; // [公車逼卡] 進站前這麼遠就開始靠向路邊，停好時車身和路緣平行（公尺）
+const UNDOCK = 14; // 開出站時這麼遠才回到車道
 
 export class BusRide {
   constructor(game) {
@@ -161,6 +163,7 @@ export class BusRide {
         const b = stopPoint(jobs, stop);
         const path = jobs.router?.route(a.x, a.z, b.x, b.z, true, dir);
         if (!path || path.length < 2) continue;
+        if (!arrivesAlong(path, stop)) continue; // [公車逼卡] 要順著那個站牌的車道方向開到（不能開到對面車道的站牌）
         const length = pathLength(path);
         if (length > Math.max(d * 1.7, d + 250)) continue;
         if (!best || length < best.length) best = { stop, path, length };
@@ -201,7 +204,7 @@ export class BusRide {
     this.speed = 0;
     this.timer = 0;
     this.stopRequested = false;
-    this._setPath(approach, start, at);
+    this._setPath(approach, start, at, null, stop); // [公車逼卡] 靠站停好
     if (hail) {
       this.yaw = bus.yaw; // [公車刷卡] 攔下來的公車：接著原本的方向和速度慢慢停進站
       this.speed = Math.min(CRUISE, Math.abs(bus.forwardSpeed));
@@ -266,7 +269,8 @@ export class BusRide {
   }
 
   /** 路線（道路中心線）往右偏到車道上；第一點、最後一點用真正的起點、終點（站牌前） */
-  _setPath(points, start, end) {
+  /** fromStop／toStop：[公車逼卡] 從站牌開出去、開進站牌：最後（最前）一段改成和路緣平行，車頭不會插進人行道 */
+  _setPath(points, start, end, fromStop = null, toStop = null) {
     const pts = points.map(([x, z]) => ({ x, z }));
     const out = [];
     for (let i = 0; i < pts.length; i++) {
@@ -280,6 +284,20 @@ export class BusRide {
     }
     if (start) out[0] = { x: start.x, z: start.z };
     if (end) out[out.length - 1] = { x: end.x, z: end.z };
+    if (end && toStop) {
+      // 進站：把最後 DOCK 公尺換成「先切到路邊的車道，再直直地停到站牌前」
+      const tx = toStop.tx;
+      const tz = toStop.tz;
+      while (out.length > 2 && (out[out.length - 2].x - end.x) * tx + (out[out.length - 2].z - end.z) * tz > -(DOCK + 14)) out.splice(out.length - 2, 1);
+      out.splice(out.length - 1, 0, { x: end.x - tx * DOCK, z: end.z - tz * DOCK }, { x: end.x - tx * 8, z: end.z - tz * 8 });
+    }
+    if (start && fromStop) {
+      // 出站：先直直地往前開一段，再切回車道
+      const tx = fromStop.tx;
+      const tz = fromStop.tz;
+      while (out.length > 2 && (out[1].x - start.x) * tx + (out[1].z - start.z) * tz < UNDOCK + 10) out.splice(1, 1);
+      out.splice(1, 0, { x: start.x + tx * 4, z: start.z + tz * 4 }, { x: start.x + tx * UNDOCK * 0.6, z: start.z + tz * UNDOCK * 0.6 });
+    }
     // 去掉太近的點，算累計長度
     const clean = [out[0]];
     for (const p of out.slice(1)) {
@@ -321,6 +339,12 @@ export class BusRide {
       return;
     }
     cabin.update(dt);
+    bus.noBoard = !this.onBoard; // [公車逼卡] 沒逼卡不能按 F 直接坐上去
+    this._promptTimer = (this._promptTimer ?? 0) - dt;
+    if (this._promptTimer <= 0) {
+      this._promptTimer = 0.5;
+      if (game._prompt?.startsWith('door:')) game._prompt = null; // 站牌提示（幾秒後進站／上車逼卡）重畫
+    }
     if (this.onBoard && !(game.mode === 'driving' && game.vehicle === bus) && !game._transition) {
       // 玩家自己離開了（例如被送醫）
       this.onBoard = false;
@@ -467,7 +491,7 @@ export class BusRide {
     this.stopIdx++;
     const leg = this.legs[this.stopIdx];
     const from = this.stopIdx === 0 ? this.from : this.legs[this.stopIdx - 1].stop;
-    this._setPathKeepYaw(leg.path, stopPoint(game.jobs, from), stopPoint(game.jobs, leg.stop));
+    this._setPathKeepYaw(leg.path, stopPoint(game.jobs, from), stopPoint(game.jobs, leg.stop), from, leg.stop);
     this.state = 'ride';
     game.audio?.door?.();
     if (this.onBoard) {
@@ -476,9 +500,9 @@ export class BusRide {
     }
   }
 
-  _setPathKeepYaw(points, start, end) {
+  _setPathKeepYaw(points, start, end, fromStop = null, toStop = null) {
     const yaw = this.yaw;
-    this._setPath(points, start, end);
+    this._setPath(points, start, end, fromStop, toStop);
     this.yaw = yaw;
     this._place(0);
   }
@@ -540,6 +564,7 @@ export class BusRide {
 
   _end() {
     this._stopTap(); // [公車刷卡]
+    if (this.bus) this.bus.noBoard = false;
     for (const w of this.waiting) this.crowd.remove(w);
     this.waiting.length = 0;
     this.onBoard = false;
@@ -732,6 +757,18 @@ export class BusRide {
       k++;
     }
   }
+}
+
+/** [公車逼卡] 路線最後 12 公尺的方向和站牌的行車方向一樣（站牌在路的右邊）才算 */
+function arrivesAlong(path, stop) {
+  const [ex, ez] = path[path.length - 1];
+  let i = path.length - 2;
+  while (i > 0 && Math.hypot(path[i][0] - ex, path[i][1] - ez) < 12) i--;
+  const dx = ex - path[i][0];
+  const dz = ez - path[i][1];
+  const l = Math.hypot(dx, dz);
+  if (l < 3) return false;
+  return (dx * stop.tx + dz * stop.tz) / l > 0.6;
 }
 
 function pathLength(path) {

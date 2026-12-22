@@ -269,6 +269,7 @@ export class VehicleSystem {
     let bestDistance = maxDistance;
     for (const car of this.cars) {
       if (car.speed > ENTER_MAX_SPEED) continue;
+      if (car.noBoard) continue; // [公車逼卡] 搭公車要在站牌逼卡上車，不能按 F 直接坐上去
       if (y !== null && Math.abs(car.position.y - y) > 1.6) continue;
       const dx = x - car.position.x;
       const dz = z - car.position.z;
