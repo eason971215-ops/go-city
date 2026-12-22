@@ -635,7 +635,13 @@
 
 /* ---------- 橫的手機（畫面很矮）：手機橫著拿（Phone._layout 加上 .is-landscape） ---------- */
 
+/* 挖孔放在螢幕左邊的正中間：狀態列改成不定位，挖孔的 50% 才會以整個螢幕（不是矮矮的狀態列）來算，
+   不然會跑到左上角、被圓角切掉一半 */
+.gophone-device.is-landscape .gophone-status {
+  position: static;
+}
 .gophone-device.is-landscape .gophone-island {
+  z-index: 4;
   top: 50%;
   left: 0.6em;
   width: 1.6em;
