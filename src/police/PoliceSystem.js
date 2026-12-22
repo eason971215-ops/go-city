@@ -400,6 +400,7 @@ export class PoliceSystem {
           data.robbed[key] = today;
           game.life.earn(amount);
           this.report('armedRob', { where: place.name });
+          weapons.startRobbery?.(station); // [投降] 店員舉手把錢推出來、客人蹲下抱頭
           game.hud.showToast(`店員嚇得把錢都交出來：${formatMoney(amount)}！警鈴響了，快逃！`, 3200);
         },
       },

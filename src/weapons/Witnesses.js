@@ -66,6 +66,11 @@ export class Witnesses {
     return this.list.filter((w) => w.phase === 'call' && !w.offscreen);
   }
 
+  /** 這個人是不是還沒報警的目擊者 */
+  isWitness(ped) {
+    return this.list.some((w) => w.ped === ped && !w.offscreen && ped.look === w.look);
+  }
+
   isCalling(ped) {
     return this.list.some((w) => w.ped === ped && w.phase === 'call' && !w.offscreen && ped.look === w.look);
   }
@@ -88,6 +93,7 @@ export class Witnesses {
       const state = this.weapons._peds.get(ped.index);
       if (state?.dead && state.look === ped.look) continue;
       if (victim?.ped === ped) continue;
+      if (this.weapons.surrender?.isHeld(ped) && Math.hypot(ped.position.x - p.x, ped.position.z - p.z) <= Math.max(loud, sight)) this.weapons.surrender.release(ped, true); // [投降] 舉著手的人嚇得逃跑（看到了一樣會報警）
       const busy = ped.act && !this.isCalling(ped);
       if (busy) continue;
       const dx = ped.position.x - p.x;

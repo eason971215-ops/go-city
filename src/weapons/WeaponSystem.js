@@ -15,6 +15,7 @@ import { formatMoney } from '../game/Shops.js';
 import { clamp, damp, lerp } from '../utils/math.js';
 import { HEADSHOT, WEAPON, WEAPONS } from './weaponDefs.js';
 import { MUZZLE, makeWeaponModel } from './WeaponModels.js';
+import { Surrender } from './Surrender.js';
 import { Witnesses } from './Witnesses.js';
 import './weapons.css';
 
@@ -69,6 +70,7 @@ export class WeaponSystem {
     this._copShots = new Map();
     this.stats = { shots: 0, hits: 0, kills: 0 };
     this.witnesses = new Witnesses(this);
+    this.surrender = new Surrender(this); // 用槍指著路人舉手投降、持械搶劫時店裡的人
     this._buildAssets();
     this._buildHud();
     this._render(true);
@@ -233,6 +235,7 @@ export class WeaponSystem {
     this._updateCopsShooting(dt);
     this._updateDelayed(dt);
     this.witnesses.update(dt);
+    this.surrender.update(dt);
     this._updateEffects(dt);
     if (Array.isArray(game.minimap?.police)) this.markers(game.minimap.police); // 警察系統每格重新填，接在後面
     this._render();
@@ -427,7 +430,7 @@ export class WeaponSystem {
     for (const ped of game.pedestrians?.peds ?? []) {
       if (!ped.active) continue;
       const officer = officers.get(ped) ?? null;
-      if (ped.act && !officer && !this.witnesses.isCalling(ped)) continue; // 被借去演司機、人質的人（正在打電話報警的目擊者打得到）
+      if (ped.act && !officer && !this.witnesses.isCalling(ped) && !this.surrender.isHeld(ped)) continue; // 被借去演司機、人質的人（正在打電話報警的目擊者打得到）
       const s = this._state(ped);
       s.officer = officer;
       s.center = ped.position;
@@ -683,6 +686,16 @@ export class WeaponSystem {
   // ---------- 劫機：晚一點才通報 ----------
 
   /** [劫機] 拿著槍劫機：機組員被槍指著，過一陣子才通報塔台 */
+  /** [投降] 持械搶劫：亮出武器（還沒拿出來的話），店裡的人舉手、蹲下 */
+  startRobbery(station = null) {
+    if (!this.current) {
+      const list = this.ownedList;
+      const best = list.find((w) => w.kind === 'gun') ?? list[0];
+      if (best) this.draw(best.id);
+    }
+    this.surrender.startRobbery(station);
+  }
+
   delayReport(id, seconds, where, text) {
     this._delayed.push({ id, t: seconds, where, text });
   }
@@ -716,6 +729,7 @@ export class WeaponSystem {
 
   /** Game._updateCharacter 之後：手臂舉槍、揮刀；第一人稱手上的武器 */
   poseCharacter(dt) {
+    this.surrender.poseInterior(); // [投降] 持械搶劫：店員舉手、客人蹲下（蓋過室內人物的呼吸動作）
     const game = this.game;
     const def = this.drawn;
     const ch = game.character;
