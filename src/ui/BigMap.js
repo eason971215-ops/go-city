@@ -23,7 +23,8 @@ const CLICK_SLOP = 6; // 按下到放開移動不到幾個像素算「點一下�
 const HIT_R = 15; // 點在標誌附近幾個像素內都算點到
 const PAN_SPEED = 650; // 方向鍵移動速度（像素／秒）
 const HELP = '拖曳移動・滾輪縮放・點標誌（或地圖上任何地方）可以導航・M／Esc 關閉';
-const TOUCH_HELP = '拖曳移動・兩指縮放・點標誌（或地圖上任何地方）可以導航'; // [手機觸控]
+const TOUCH_HELP = '拖曳移動・兩指拉開放大、捏合縮小・點標誌（或地圖上任何地方）可以導航'; // [手機觸控]
+const LEGEND_KEY = 'gocity.mapLegend'; // 標誌分類收起來／打開（記在瀏覽器裡）
 const OUTSIDE = '#2f3a30';
 const MISSION_ROUTE = '#b56cff';
 const FONT = '"Microsoft JhengHei", "PingFang TC", "Noto Sans TC", "Segoe UI", sans-serif';
@@ -92,7 +93,9 @@ export class BigMap {
     this.isOpen = true;
     this._openedAt = performance.now();
     this.el.root.hidden = false;
-    this.el.help.textContent = document.getElementById('app')?.classList.contains('is-touch') ? TOUCH_HELP : HELP; // [手機觸控]
+    const touch = document.getElementById('app')?.classList.contains('is-touch');
+    this.el.help.textContent = touch ? TOUCH_HELP : HELP; // [手機觸控]
+    if (this._legendOpen === undefined) this._setLegendOpen(readLegend() ?? !touch); // 第一次打開：手機預設收起來
     this._resize();
     this._centerOnPlayer();
     this._closePopup();
@@ -147,8 +150,12 @@ export class BigMap {
     bar.append(heading, nav, tools);
 
     // 左邊：標誌分類（點一下隱藏／顯示）
+    // 標題可以點：整個分類收起來（手機螢幕小，不要擋住地圖）
     const legend = div('bigmap-legend');
-    legend.append(div('bigmap-legend-title', '標誌（點一下隱藏／顯示）'));
+    const legendToggle = button('', 'bigmap-legend-toggle', () => this._setLegendOpen(!this._legendOpen), '收起／打開標誌分類');
+    const legendList = div('bigmap-legend-list');
+    legendList.append(div('bigmap-legend-title', '點一下隱藏／顯示'));
+    legend.append(legendToggle, legendList);
     const counts = new Map();
     for (const place of this._places) counts.set(place.group.id, (counts.get(place.group.id) ?? 0) + 1);
     for (const group of GROUPS) {
@@ -158,7 +165,7 @@ export class BigMap {
       const chip = button('', 'bigmap-chip', () => this._toggleGroup(group, chip));
       chip.append(dot(use.color, use.icon || use.label[0]), span('', group.label), span('bigmap-chip-count', String(count)));
       chip.classList.toggle('is-off', !this._visible.has(group.id));
-      legend.append(chip);
+      legendList.append(chip);
     }
     legend.hidden = counts.size === 0; // 棋盤城市沒有店家
 
@@ -186,7 +193,7 @@ export class BigMap {
     credit.hidden = true;
     root.append(canvas, bar, legend, popup, tip, credit);
     (document.getElementById('app') ?? document.body).appendChild(root);
-    this.el = { root, canvas, help, nav, navText, legend, popup, popupDot, popupTitle, popupType, popupInfo, go, stop, auto, tip, credit }; // [自動駕駛] auto
+    this.el = { root, canvas, help, nav, navText, legend, legendToggle, popup, popupDot, popupTitle, popupType, popupInfo, go, stop, auto, tip, credit }; // [自動駕駛] auto
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this._touches = new Map(); // [手機觸控] 正在碰地圖的手指（兩指縮放用）
@@ -201,6 +208,8 @@ export class BigMap {
     });
     canvas.addEventListener('wheel', (e) => this._onWheel(e), { passive: false });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    // [手機觸控] iPhone 的 Safari 不管網頁設定，兩指會把整個網頁放大：地圖開著時擋掉
+    for (const type of ['gesturestart', 'gesturechange', 'gestureend']) root.addEventListener(type, (e) => e.preventDefault());
     // 捕獲階段：地圖開著時，先處理 M／Esc／方向鍵，不要傳給遊戲（放開按鍵的事件照樣傳，遊戲才不會以為一直按著）
     window.addEventListener('keydown', (e) => this._onKeyDown(e), true);
     window.addEventListener('keyup', (e) => this._held.delete(e.code), true);
@@ -737,6 +746,19 @@ export class BigMap {
     this.el.credit.hidden = !text;
   }
 
+  /** 標誌分類打開／收起來 */
+  _setLegendOpen(open) {
+    this._legendOpen = open;
+    this.el.legend.classList.toggle('is-collapsed', !open);
+    this.el.legendToggle.textContent = open ? '標誌 ▲ 收起' : '標誌 ▼';
+    try {
+      localStorage.setItem(LEGEND_KEY, open ? '1' : '0');
+    } catch {
+      // 存不了也沒關係
+    }
+    this._dirty = true;
+  }
+
   _toggleGroup(group, chip) {
     if (this._visible.has(group.id)) this._visible.delete(group.id);
     else this._visible.add(group.id);
@@ -799,7 +821,7 @@ export class BigMap {
   _onPointerUp(event) {
     this._touches.delete(event.pointerId); // [手機觸控]
     if (this._pinch) {
-      if (this._touches.size < 2) this._pinch = null; // 放開一根手指就結束縮放（剩下那根不會變成點一下）
+      if (this._touches.size < 2) this._endPinch(); // 放開一根手指就結束縮放（剩下那根繼續拖曳，不會變成點一下）
       return;
     }
     const press = this._press;
@@ -837,6 +859,13 @@ export class BigMap {
     this.cz = p.wz - (my - this._h / 2) / this.zoom;
     this._clampView();
     this._dirty = true;
+  }
+
+  /** [手機觸控] 兩指縮放結束：還放在地圖上的那根手指接著拖曳地圖 */
+  _endPinch() {
+    this._pinch = null;
+    const [id, rest] = [...this._touches.entries()][0] ?? [];
+    if (rest) this._press = { id, x: rest.x, y: rest.y, cx: this.cx, cz: this.cz, moved: true };
   }
 
   _onPointerCancel(event) {
@@ -1041,6 +1070,16 @@ function markerInfo(label) {
   if (label === '▼') return { name: '任務目的地', type: '任務', icon: '▼' };
   if (/^\d+$/.test(label)) return { name: `檢查點 ${label}`, type: '街頭競速', icon: label };
   return { name: label ? `標記 ${label}` : '標記', type: '標記', icon: label };
+}
+
+/** 上次標誌分類是打開還是收起來（沒記過回傳 null） */
+function readLegend() {
+  try {
+    const v = localStorage.getItem(LEGEND_KEY);
+    return v === null ? null : v === '1';
+  } catch {
+    return null;
+  }
 }
 
 const inkCache = new Map();

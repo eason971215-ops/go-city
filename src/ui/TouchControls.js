@@ -48,7 +48,6 @@ const BUTTONS = [
   { id: 'weapon', key: 'KeyQ', label: '武器', mode: 'foot', slot: 'w2', when: 'weapons' },
   { id: 'attack', key: 'KeyG', label: '攻擊', mode: 'foot', slot: 'w1', when: 'armed', hold: true },
   { id: 'reload', key: 'KeyC', label: '換彈', mode: 'foot', slot: 'w3', when: 'gun' },
-  { id: 'map', key: 'KeyM', label: '地圖', bar: true },
   { id: 'view', key: 'KeyV', label: '視角', bar: true },
   { id: 'time', key: 'KeyT', label: '快轉', bar: true, hold: true },
   { id: 'weather', key: 'KeyR', label: '天氣', bar: true },
@@ -266,6 +265,15 @@ export class TouchControls {
     canvas.addEventListener('pointermove', (e) => this._onLookMove(e));
     canvas.addEventListener('pointerup', (e) => this._onLookUp(e));
     canvas.addEventListener('pointercancel', (e) => this._onLookUp(e));
+
+    // [地圖導航] 點左上角的小地圖：打開全螢幕地圖（和 M 一樣；手機不用另外一顆「地圖」按鈕）
+    const minimap = document.getElementById('minimap');
+    minimap?.addEventListener('pointerdown', (e) => {
+      if (!this.enabled) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.input.tap('KeyM');
+    });
 
     // 畫面下方的提示（「E 回家」「F 上車」）可以直接點
     const prompt = this.game.hud.el.prompt;

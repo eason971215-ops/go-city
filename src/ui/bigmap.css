@@ -7,6 +7,7 @@
   overflow: hidden;
   background: #2f3a30;
   user-select: none;
+  touch-action: none; /* [手機觸控] 地圖畫面上的手勢都給地圖用，不要讓瀏覽器拿去縮放、捲動網頁 */
   animation: bigmap-in 0.16s ease-out;
 }
 
@@ -151,11 +152,40 @@
   gap: 5px;
   max-height: calc(100% - 150px);
   overflow-y: auto;
+  touch-action: pan-y; /* 標誌很多時可以上下滑 */
   padding: 10px;
   border: 1px solid var(--panel-border);
   border-radius: 14px;
   background: rgba(10, 16, 28, 0.8);
   backdrop-filter: blur(6px);
+}
+
+.bigmap-legend-list {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+}
+
+.bigmap-legend.is-collapsed {
+  padding: 4px;
+}
+
+.bigmap-legend.is-collapsed .bigmap-legend-list {
+  display: none;
+}
+
+/* 標題：點一下收起來／打開 */
+.bigmap-legend-toggle {
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
 }
 
 .bigmap-legend-title {

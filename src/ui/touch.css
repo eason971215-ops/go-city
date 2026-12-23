@@ -214,8 +214,10 @@
   display: none !important;
 }
 
-/* 小地圖移到左上角（左下角放搖桿） */
+/* 小地圖移到左上角（左下角放搖桿）；點一下打開全螢幕地圖 */
 .is-touch .minimap {
+  pointer-events: auto;
+  cursor: pointer;
   top: calc(10px + env(safe-area-inset-top));
   left: calc(12px + env(safe-area-inset-left));
   bottom: auto;
