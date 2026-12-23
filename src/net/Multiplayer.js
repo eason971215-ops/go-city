@@ -31,6 +31,7 @@ const NAME_KEY = 'gocity.netName';
 const worldId = (code) => `gocity-world-${code.toLowerCase()}`;
 /** 公開伺服器只轉送長得像 PeerJS 的 CANDIDATE 訊息（要有 candidate、type、connectionId），邀請和回覆包在裡面 */
 const wrap = (kind, sdp) => ({ candidate: { candidate: '' }, type: 'data', connectionId: 'gocity', kind, sdp });
+const PLAYER_COLOR = '#ff5fa2'; // 地圖上別的玩家的顏色
 const RIDE_REACH = 4.5; // 離別人的車多近可以按 F 坐上去
 const _fxA = new Vector3();
 const _fxB = new Vector3();
@@ -467,6 +468,7 @@ export class Multiplayer {
     this.players.clear();
     this._hideTakenCars(true);
     this.rideNear = null;
+    if (this.game.minimap) this.game.minimap.players = [];
     this.role = null;
     this.busy = false;
     this.code = '';
@@ -702,6 +704,7 @@ export class Multiplayer {
     this._updateRide();
     this._hideTakenCars();
     this.rideNear = this._findRide();
+    this._updateMap();
     this._sendTimer -= dt;
     if (this._sendTimer <= 0) {
       this._sendTimer = SEND_RATE;
@@ -761,6 +764,40 @@ export class Multiplayer {
     if (data.m === 'ride' && data.of === this.id && !(was?.m === 'ride' && was.of === this.id)) this.game.hud.showToast(`${p.name} 坐上你的車了`, 2400);
     if (was?.m === 'ride' && was.of === this.id && !(data.m === 'ride' && data.of === this.id)) this.game.hud.showToast(`${p.name} 下車了`, 2000);
     p.avatar.receive(data);
+  }
+
+  // ---------- 地圖 ----------
+
+  /** 小地圖：別的玩家的位置（在室內的看不到） */
+  _updateMap() {
+    const minimap = this.game.minimap;
+    if (!minimap) return;
+    const list = (minimap.players ??= []);
+    list.length = 0;
+    for (const p of this.mapPlayers()) list.push({ x: p.x, z: p.z, color: PLAYER_COLOR, label: p.label });
+  }
+
+  /** 地圖上要畫的玩家（大地圖也用） */
+  mapPlayers() {
+    const out = [];
+    if (!this.connected) return out;
+    for (const p of this.players.values()) {
+      const a = p.avatar;
+      const where = a.where;
+      if (!where || performance.now() - a.seen > 6000) continue;
+      const m = a.state.m;
+      out.push({
+        id: p.id,
+        name: p.name,
+        label: [...p.name][0] ?? '?',
+        color: PLAYER_COLOR,
+        x: where.x,
+        z: where.z,
+        what: m === 'car' ? '世界裡的玩家（正在開車）' : m === 'ride' ? '世界裡的玩家（坐在別人的車上）' : '世界裡的玩家',
+        follow: () => a.where,
+      });
+    }
+    return out;
   }
 
   // ---------- 武器 ----------

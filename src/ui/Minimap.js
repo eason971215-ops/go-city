@@ -45,6 +45,7 @@ export class Minimap {
     this.home = null; // 玩家的家 { x, z, color, label }（和 markers 分開，任務和超跑換掉 markers 時家還在）
     this.p1 = null; // [P1 超跑] V8 油電超跑停在哪裡（P1Car.js；和 markers 分開）
     this.owned = []; // [消費] 買的車 { x, z, color, label }（Garage.js；和 markers 分開，理由同上）
+    this.players = []; // [多人連線] 世界裡別的玩家 { x, z, color, label }
     this.jobs = []; // [打工] 打工、任務的標記 { x, z, color, label }（JobSystem.js；和 markers 分開，信義區的超跑每格畫面都會換掉 markers）
     this.route = null; // [[x, z], ...]
     this.navRoute = null; // [地圖導航] 導航路線 [[x, z], ...]（Navigation.js 設定）
@@ -157,6 +158,7 @@ export class Minimap {
     for (const marker of this.owned) place(marker); // [消費] 買的車
     if (this.p1) place(this.p1); // [P1 超跑]
     for (const marker of this.markers) place(marker);
+    for (const marker of this.players) place(marker); // [多人連線] 別的玩家（粉紅色，名字的第一個字）
     for (const marker of this.police ?? []) place(marker); // [警察] 出動中的警車（紅藍交替）
     // [地圖導航] 導航目的地：藍色圓點、白框（超出範圍就貼在圓圈邊緣）
     if (this.navTarget) {

@@ -241,6 +241,11 @@ export class BigMap {
       this._clampView();
       this._dirty = true;
     }
+    // [多人連線] 別的玩家會移動：每半秒重畫一次
+    if (this.game.multiplayer?.players.size && performance.now() - (this._netDrawn ?? 0) > 500) {
+      this._netDrawn = performance.now();
+      this._dirty = true;
+    }
     if (this._dirty) this._draw();
     this._raf = requestAnimationFrame(this._loop);
   }
@@ -590,6 +595,10 @@ export class BigMap {
     for (const marker of minimap.owned ?? []) {
       const owned = marker.car;
       list.push({ kind: 'car', key: `owned:${marker.entry.id}`, x: marker.x, z: marker.z, name: `我的車（${marker.entry.name}）`, type: '你的車停在這裡', icon: marker.label, color: marker.color, follow: () => owned.position });
+    }
+    // [多人連線] 世界裡別的玩家：點了可以導航過去（目的地跟著他移動）
+    for (const p of game.multiplayer?.mapPlayers() ?? []) {
+      list.push({ kind: 'player', key: `player:${p.id}`, x: p.x, z: p.z, name: p.name, type: p.what, icon: p.label, color: p.color, follow: p.follow });
     }
     for (const marker of minimap.markers) {
       if (marker.label === 'V12') continue; // 超跑：上面已經畫了
