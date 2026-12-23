@@ -1643,7 +1643,6 @@ export class Autopilot {
 
   /** 導航提示（小地圖上方）裡多一行「自動駕駛中」和「停止」按鈕 */
   _showBadge(on) {
-    this._showBanner(on);
     if (on && !this._badge) {
       const text = document.querySelector('.nav-panel .nav-panel-text');
       if (!text) return;
@@ -1665,6 +1664,8 @@ export class Autopilot {
       text.append(row);
       this._badge = { row, label };
     }
+    // 畫面中間的大標示只在找不到導航提示時才用（兩個一起出現太重複）
+    this._showBanner(on && !this._badge);
     if (!this._badge) return;
     this._badge.row.hidden = !on;
     if (on) this._updateBadge(true);
