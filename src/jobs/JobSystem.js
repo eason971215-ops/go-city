@@ -148,10 +148,20 @@ export class JobSystem {
     }
     if (this.missions) {
       this.missions.setBlocked(this.active !== null || Boolean(game.transit?.busRide?.riding)); // [交通] 坐公車經過任務光柱不算（[公車逼卡] 公車自己在跑、你沒在車上就不算）
+      const auto = game.autopilot?.active ? game.autopilot.goal : null;
+      this.missions.setPassive(this._isPassive(), auto); // [搭乘]
       this.missions.update(dt, base, running);
     }
     this._collectMarkers();
     if (game.minimap.jobs !== this._markers) game.minimap.jobs = this._markers;
+  }
+
+  /** [搭乘] 自動駕駛、坐公車、當乘客、開飛機，或在室內（捷運站、車廂、客機都算室內）：經過光柱不會參加任務 */
+  _isPassive() {
+    const game = this.game;
+    return Boolean(
+      game.autopilot?.active || game.transit?.busRide?.riding || game.passenger || game.mode === 'flying' || game.interiors?.active,
+    );
   }
 
   _readStatus(base) {

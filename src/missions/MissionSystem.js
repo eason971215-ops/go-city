@@ -12,6 +12,7 @@ const JOB_LAYOUT = ['delivery', 'race', 'delivery', 'race', 'delivery'];
 const JOB_RADIUS = 4.5; // 走進或開進這麼近就開始任務
 const STOP_SPEED = 8; // 開車時要慢到這個速度以下（公尺／秒，約 29 km/h）才算停進標記
 const CHECKPOINT_RADIUS = 10;
+const PASSIVE_GRACE = 0.5; // [搭乘] 下車後這段時間（秒）碰到的光柱算是被載過來的
 const RACE_CHECKPOINTS = 6;
 const RACE_EXIT_GRACE = 5; // 競速中下車，幾秒內沒回到車上就失敗
 const ROUTE_INTERVAL = 0.4; // GPS 路線多久重算一次
@@ -46,6 +47,10 @@ export class MissionSystem {
     // [打工] 時間限制：送貨 = 路線長 ÷ deliverySpeed + deliveryExtra 秒；競速 = 路線長 ÷ raceSpeed + raceExtra 秒
     this.pace = { deliverySpeed: 9.5, deliveryExtra: 30, raceSpeed: 13, raceExtra: 15 };
     this.blocked = false; // [打工] 做打工的時候：光柱收起來、不會開始任務
+    this.passive = false; // [搭乘] 自動駕駛、搭車、開飛機：光柱還在，但經過不會參加
+    this._passiveGoal = null;
+    this._passiveGrace = 0;
+    this._carried = new Set(); // [搭乘] 被載到裡面的光柱：離開再進去才會開始
   }
 
   /** 遊戲開始時放好任務標記：第一個送貨任務就在出生點附近 */
@@ -63,7 +68,38 @@ export class MissionSystem {
     if (!running) return;
     this._cooldown = Math.max(0, this._cooldown - dt);
     if (this.active) this._updateActive(dt, player);
-    else if (this._cooldown <= 0 && !this.blocked) this._checkJobs(player);
+    else {
+      this._updateCarried(dt, player);
+      if (this._cooldown <= 0 && !this.blocked) this._checkJobs(player);
+    }
+  }
+
+  /**
+   * [搭乘] 不是自己在走路、開車（自動駕駛、坐公車捷運、當乘客、開飛機）：經過光柱不會參加任務。
+   * goal { x, z }：玩家特地選來當自動駕駛目的地的任務光柱，到了還是會開始
+   */
+  setPassive(value, goal = null) {
+    if (this.passive && !value) this._passiveGrace = PASSIVE_GRACE;
+    this.passive = value;
+    if (value) this._passiveGoal = goal; // 結束以後先留著：到達的那一刻剛好換回自己開，也要能開始
+  }
+
+  _isPassiveGoal(job) {
+    const goal = this._passiveGoal;
+    return goal !== null && Math.hypot(goal.x - job.x, goal.z - job.z) < 1;
+  }
+
+  /** [搭乘] 下車、結束自動駕駛的地方剛好在光柱裡：先記下來，離開以後才能參加 */
+  _updateCarried(dt, player) {
+    if (this.passive) return;
+    const arriving = this._passiveGrace > 0;
+    this._passiveGrace -= dt;
+    if (!arriving && this._carried.size === 0) return;
+    for (const job of this.jobs) {
+      const inside = Math.hypot(player.x - job.x, player.z - job.z) <= JOB_RADIUS;
+      if (!inside) this._carried.delete(job);
+      else if (arriving && !this._isPassiveGoal(job)) this._carried.add(job);
+    }
   }
 
   // ---------- 開始任務 ----------
@@ -71,6 +107,8 @@ export class MissionSystem {
   _checkJobs(player) {
     for (const job of this.jobs) {
       if (Math.hypot(player.x - job.x, player.z - job.z) > JOB_RADIUS) continue;
+      if (this.passive && !this._isPassiveGoal(job)) continue; // [搭乘]
+      if (this._carried.has(job)) continue; // [搭乘]
       if (job.type === 'race' && !player.driving) {
         this._notice('街頭競速要開車才能參加：找一台車再開進紅色標記', 2600);
         this._cooldown = 3;
@@ -302,6 +340,7 @@ export class MissionSystem {
 
   _removeJob(job) {
     job.beacon.hide();
+    this._carried.delete(job); // [搭乘]
     this.jobs.splice(this.jobs.indexOf(job), 1);
     this._setMarkers([]);
   }
