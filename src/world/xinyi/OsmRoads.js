@@ -2,7 +2,7 @@ import { Color, Group, MeshStandardMaterial } from 'three';
 import { DrapeBuilder } from './DrapeBuilder.js';
 import { SurfaceGrid } from './SurfaceGrid.js';
 import { CROSSWALK_WIDTH, Polyline, lanesPerDirection, travelSpan, BAY_LENGTH } from './RoadGraph.js';
-import { PARK } from './RoadWidening.js';
+import { PARK, RoadArea } from './RoadWidening.js';
 import { staticMesh } from '../../utils/meshes.js';
 import { createRandom } from '../../utils/random.js';
 
@@ -158,6 +158,8 @@ export function buildOsmRoads(graph, map, { textures, heightAt, footprints, seed
   const waters = new Regions(() => new DrapeBuilder(heightAt, { uvScale: 12 }));
   const layers = { lawn: lawns, paved, plain, water: waters };
   const surface = new SurfaceGrid(heightAt);
+  const roadArea = new RoadArea(graph.edges); // [路面] 查一個點有沒有在某條路的車道上
+  const trimmed = { corners: 0, cornersKept: 0, meters: 0, at: [] }; // [路面] 因為壓到別條路而沒做的轉角、人行道長度
   const lamps = [];
   const streetTrees = [];
   const p = { x: 0, z: 0, tx: 1, tz: 0 };
@@ -203,36 +205,85 @@ export function buildOsmRoads(graph, map, { textures, heightAt, footprints, seed
       const s0 = graph.trim(e, true, side);
       const s1 = e.length - graph.trim(e, false, side);
       if (s1 - s0 < 1.5) continue;
-      const line = e.line.slice(s0, s1);
       const sign = side === 'right' ? 1 : -1;
       const inner = e.half * sign;
       const outer = (e.half + info.width) * sign;
-      line.at(line.length / 2, p);
-      if (info.kind === 'sidewalk') {
-        const b = walks.at(p.x, p.z);
-        b.ribbon(line, inner, outer, CURB, tint, sink(CURB));
-        b.curb(line, inner, -0.05, CURB, -sign, tint);
-        b.curb(line, outer, -0.05, CURB, sign, tint);
-        endCap(b, line, 0, inner, outer, CURB, -1, tint);
-        endCap(b, line, line.length, inner, outer, CURB, 1, tint);
-        placeAlongSidewalk(e, side, line, s0, info.width);
-      } else {
-        const grassy = e.median >= 2.6;
-        (grassy ? lawns : walks).at(p.x, p.z).ribbon(line, inner, outer, MEDIAN_CURB, grassy ? [0.9, 0.95, 0.85] : [0.85, 0.85, 0.85], sink(MEDIAN_CURB));
-        const b = walks.at(p.x, p.z);
-        b.curb(line, inner, -0.05, MEDIAN_CURB, -sign, [0.9, 0.88, 0.8]);
-        endCap(b, line, 0, inner, outer, MEDIAN_CURB, -1, [0.9, 0.88, 0.8]);
-        endCap(b, line, line.length, inner, outer, MEDIAN_CURB, 1, [0.9, 0.88, 0.8]);
-        if (e.median >= 3 && pickOneSide(e)) {
-          // 分隔島上的樹（只從其中一側種，才不會種兩次）
-          for (let s = 6 + rand.range(0, 4); s < line.length - 6; s += rand.range(10, 13)) {
-            line.at(s, p);
-            const off = -(e.half + e.median / 2); // 分隔島中線（在左手邊）
-            streetTrees.push({ x: p.x - p.tz * off, z: p.z + p.tx * off, onMedian: true });
+      // [路面] 人行道／分隔島蓋到別條路的車道上的那一段不做（路加寬之後，旁邊或對向的路會壓到這裡，
+      // 以前會變成車道中間突然冒出路緣和草地），只做沒有壓到的幾段
+      for (const [r0, r1] of clearRuns(e, sign, info.width, s0, s1)) {
+        const line = e.line.slice(r0, r1);
+        line.at(line.length / 2, p);
+        if (info.kind === 'sidewalk') {
+          const b = walks.at(p.x, p.z);
+          b.ribbon(line, inner, outer, CURB, tint, sink(CURB));
+          b.curb(line, inner, -0.05, CURB, -sign, tint);
+          b.curb(line, outer, -0.05, CURB, sign, tint);
+          endCap(b, line, 0, inner, outer, CURB, -1, tint);
+          endCap(b, line, line.length, inner, outer, CURB, 1, tint);
+          placeAlongSidewalk(e, side, line, r0, info.width);
+        } else {
+          const grassy = e.median >= 2.6;
+          (grassy ? lawns : walks).at(p.x, p.z).ribbon(line, inner, outer, MEDIAN_CURB, grassy ? [0.9, 0.95, 0.85] : [0.85, 0.85, 0.85], sink(MEDIAN_CURB));
+          const b = walks.at(p.x, p.z);
+          b.curb(line, inner, -0.05, MEDIAN_CURB, -sign, [0.9, 0.88, 0.8]);
+          endCap(b, line, 0, inner, outer, MEDIAN_CURB, -1, [0.9, 0.88, 0.8]);
+          endCap(b, line, line.length, inner, outer, MEDIAN_CURB, 1, [0.9, 0.88, 0.8]);
+          if (e.median >= 3 && pickOneSide(e)) {
+            // 分隔島上的樹（只從其中一側種，才不會種兩次）
+            for (let s = 6 + rand.range(0, 4); s < line.length - 6; s += rand.range(10, 13)) {
+              line.at(s, p);
+              const off = -(e.half + e.median / 2); // 分隔島中線（在左手邊）
+              streetTrees.push({ x: p.x - p.tz * off, z: p.z + p.tx * off, onMedian: true });
+            }
           }
         }
       }
     }
+  }
+
+  /**
+   * 路段 e 某一側（sign）寬 width 的人行道／分隔島，在 s0～s1 之間沒有壓到別條路車道的幾段 [[r0, r1], …]。
+   * 每 0.5 公尺看帶子的內側、中間、外側三個點，有一點伸進別條路的車道超過 0.15 公尺就算壓到。
+   */
+  function clearRuns(e, sign, width, s0, s1) {
+    const STEP = 0.5;
+    const runs = [];
+    let start = null;
+    let last = s0;
+    for (let s = s0; s <= s1 + 1e-6; s += STEP) {
+      const at = Math.min(s, s1);
+      e.line.at(at, p);
+      let blocked = false;
+      for (const f of [0.1, 0.5, 0.9]) {
+        const off = (e.half + width * f) * sign;
+        const hit = roadArea.depth(p.x - p.tz * off, p.z + p.tx * off);
+        if (hit.depth > 0.15 && hit.e !== e) {
+          blocked = true;
+          break;
+        }
+      }
+      if (blocked) trimmed.meters += STEP;
+      if (!blocked && start === null) start = at;
+      if (blocked && start !== null) {
+        if (last - start >= 1.5) runs.push([start, last]);
+        start = null;
+      }
+      last = at;
+    }
+    if (start !== null && s1 - start >= 1.5) runs.push([start, s1]);
+    return runs;
+  }
+
+  /** [路面] 轉角那塊人行道有沒有伸進任何一條路的車道（看中心，以及中心往每個角走 80% 的地方） */
+  function cornerOnRoad(poly) {
+    let cx = 0;
+    let cz = 0;
+    for (const [x, z] of poly) {
+      cx += x / poly.length;
+      cz += z / poly.length;
+    }
+    if (roadArea.depth(cx, cz).depth > 0.15) return true;
+    return poly.some(([x, z]) => roadArea.depth(cx + (x - cx) * 0.8, cz + (z - cz) * 0.8).depth > 0.15);
   }
 
   // 路口轉角：兩條路的人行道之間補一塊
@@ -263,6 +314,12 @@ export function buildOsmRoads(graph, map, { textures, heightAt, footprints, seed
       const hit = intersect(Pe[0], Pe[1], dex, dez, Pr[0], Pr[1], drx, drz);
       const limit = 3 * Math.max(ei.width, ri.width) + 2;
       const poly = hit && Math.abs(hit[2]) < limit ? [C, Pe, [hit[0], hit[1]], Pr] : [C, Pe, Pr];
+      if (cornerOnRoad(poly)) {
+        trimmed.corners++;
+        if (trimmed.at.length < 300) trimmed.at.push([j.x, j.z]);
+        continue; // [路面] 這塊轉角會蓋到車道上（例如中間還夾著匝道、對向車道）：不補
+      }
+      trimmed.cornersKept++;
       const tint = SIDEWALK_TINTS[hashString(e.edge.name || `#${e.edge.id}`) % SIDEWALK_TINTS.length];
       const b = walks.at(j.x, j.z);
       b.convexFan(poly, CURB, tint);
@@ -366,7 +423,7 @@ export function buildOsmRoads(graph, map, { textures, heightAt, footprints, seed
     { material: pavedMaterial, wetRoughness: 0.3, wetShade: 0.62 },
     { material: markMaterial, wetRoughness: 0.35, wetShade: 0.8 },
   ];
-  return { group, surface, lamps, streetTrees, wetSurfaces, nightMaterials: [markMaterial] };
+  return { group, surface, lamps, streetTrees, wetSurfaces, nightMaterials: [markMaterial], trimmed };
 
   // ---------- 小工具（用到外層的變數） ----------
 

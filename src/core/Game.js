@@ -300,7 +300,8 @@ export class Game {
       // 真實地圖：依照真實道路的車道、路口與人行道跑車流、紅綠燈和行人
       // 燈桿四周 0.4 公尺都要是人行道（不會立在路緣上、更不會在車道上）
       const onWalk = (x, z) => world.sidewalks.topOffset(x, z) >= 0;
-      const onSidewalk = (x, z) => onWalk(x, z) && onWalk(x + 0.4, z) && onWalk(x - 0.4, z) && onWalk(x, z + 0.4) && onWalk(x, z - 0.4);
+      const offRoad = (x, z) => !(world.roadArea?.depth(x, z).depth > -0.4); // [路面] 也不能伸進任何一條路的車道
+      const onSidewalk = (x, z) => offRoad(x, z) && onWalk(x, z) && onWalk(x + 0.4, z) && onWalk(x - 0.4, z) && onWalk(x, z + 0.4) && onWalk(x, z - 0.4);
       this.roads = new OsmRoadNetwork(world.graph, { onSidewalk, isWalk: onWalk });
       this.roads.markParked(parked); // 被路邊停車擋住的車道，AI 不開進去
       this.parkedCars = new ParkedCars({ graph: world.graph, vehicles: this.vehicles, footprints: world.footprints, collision, seed: config.seed + 311 }); // [路寬] 路邊停車格

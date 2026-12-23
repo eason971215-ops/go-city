@@ -9,6 +9,7 @@ import { FootprintIndex } from './FootprintIndex.js';
 import { buildOsmRoads } from './OsmRoads.js';
 import { buildOsmBuildings } from './OsmBuildings.js';
 import { clearBuildingsFromRoads } from './RoadClearance.js';
+import { groundFloatingParts } from './FloatingParts.js'; // [建築] 只有二樓以上的大樓補到地面
 import { buildTaipei101, findTaipei101 } from './Taipei101.js';
 import { buildDoors } from './Doors.js';
 import { Streetscape } from './Streetscape.js';
@@ -62,6 +63,7 @@ export async function buildXinyiWorld(world, report) {
   await report(0.26, '整理道路網與路口…');
   const graph = new RoadGraph(map, { widen: true }); // [路寬] 太窄的路依兩旁空間加寬
   world.graph = graph;
+  const groundedParts = groundFloatingParts(map.buildings); // [建築] 先補到地面，下一步才會一起避開馬路
   // 建築不能蓋到馬路上：和車道重疊的牆往後推，被道路穿過的低矮建築拿掉
   const clearance = clearBuildingsFromRoads(map.buildings, graph);
   map.buildings = map.buildings.filter((b) => !b.removed);
@@ -107,6 +109,7 @@ export async function buildXinyiWorld(world, report) {
   const groundAt = (x, z) => heightAt(x, z) + Math.max(0, roads.surface.topOffset(x, z));
   const trees = [];
   const roadArea = new RoadArea(graph.edges); // [路寬]
+  world.roadArea = roadArea; // [路面] 紅綠燈桿也用它確認不在車道上
   // [路寬] 路變寬以後，站在別條路上的路燈不要（裝在牆上的除外）
   roads.lamps = roads.lamps.filter((lamp) => lamp.wall || roadArea.depth(lamp.x, lamp.z).depth < -0.15);
   let treesMoved = 0;
@@ -183,6 +186,8 @@ export async function buildXinyiWorld(world, report) {
   world.highway = null;
   world.playBounds = { minX: bounds.minX + 8, maxX: bounds.maxX - 8, minZ: bounds.minZ + 8, maxZ: bounds.maxZ - 8 };
   world.stats = {
+    groundedParts, // [建築] 補到地面的部件數
+    roadTrim: roads.trimmed, // [路面] 壓到別條路而沒做的人行道、轉角
     roads: graph.edges.length,
     clearance,
     kilometers,
