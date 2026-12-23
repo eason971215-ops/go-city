@@ -24,6 +24,19 @@ export class Menu {
     this._onClose = null;
     this._onKey = this._onKey.bind(this);
     this._openedAt = 0;
+    // [手機觸控] 手指點「F 上車」打開選單，放開時瀏覽器補送的 click 會落在剛跳出來的選項上（自己選了後座）。
+    // 打開以後要在選單上重新按下去才算；detail 0 是鍵盤或輔助工具送的 click，照常算。
+    this._pressed = false;
+    root.addEventListener('pointerdown', () => (this._pressed = true), true);
+    root.addEventListener(
+      'click',
+      (event) => {
+        if (this._pressed || event.detail === 0) return;
+        event.stopPropagation();
+        event.preventDefault();
+      },
+      true,
+    );
   }
 
   get isOpen() {
@@ -40,6 +53,7 @@ export class Menu {
     this._onClose = onClose;
     this.root.hidden = false;
     this._openedAt = performance.now();
+    this._pressed = false; // [手機觸控]
     this.setItems(items, 0);
     window.addEventListener('keydown', this._onKey, true);
   }
