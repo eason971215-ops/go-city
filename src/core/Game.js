@@ -846,7 +846,10 @@ export class Game {
     if (this.mode === 'onFoot') {
       const p = this.player.position;
       const car = this.vehicles.findEnterable(p.x, p.z, this.config.vehicle.enterDistance, p.y);
-      if (!car) return;
+      if (!car) {
+        this.multiplayer?.tryRide(); // [多人連線] 旁邊有別的玩家在開車：坐上他的車
+        return;
+      }
       if (this._chooseSeat(car)) return; // [座位] 先選座位（選單選好再上車）
       this._boardSeat(car, 'driver'); // [上下車]
       return;
@@ -993,6 +996,11 @@ export class Game {
 
   /** 乘客：不讀鍵盤。NPC 在開就讓 NPC 開；沒有人開就停著（自動駕駛等一下會接手） */
   _updatePassenger(car, controls) {
+    if (this.multiplayer?.riding?.car === car) {
+      // [多人連線] 坐別的玩家的車：車子的位置跟著他（Multiplayer 每格擺）
+      Object.assign(controls, { throttle: 0, brake: 0, steer: 0, handbrake: false, autoBrake: false });
+      return;
+    }
     if (car.ai) {
       if (this._exitPending) Object.assign(controls, { throttle: 0, brake: 1, steer: controls.steer * 0.5, handbrake: false, autoBrake: true }); // 請司機停車
       return;
@@ -1739,6 +1747,7 @@ export class Game {
         prompt = station ? `station:${this.interiors.door.id}:${this.interiors.stations.indexOf(station)}` : null;
       } else if (door) prompt = `door:${door.id}:${this._nearbyVehicle ? 1 : 0}`; // 店家門口（旁邊剛好有車時兩個提示一起顯示）
       else if (this._nearbyVehicle) prompt = 'enter';
+      else if (this.mode === 'onFoot' && this.multiplayer?.rideNear) prompt = `ride:${this.multiplayer.rideNear.name}`; // [多人連線]
       else if (this.mode === 'onFoot' && this.transit?.pilot?.nearby) prompt = 'plane'; // [飛機]
     }
     if (prompt !== this._prompt) {
@@ -1749,6 +1758,8 @@ export class Game {
         this.hud.setPrompt('door', parts.join('　'));
       } else if (prompt?.startsWith('station:')) {
         this.hud.setPrompt('door', `<kbd>E</kbd> ${escapeHtml(this.interiors.nearest.label)}`);
+      } else if (prompt?.startsWith('ride:')) {
+        this.hud.setPrompt('door', `<kbd>F</kbd> 坐 ${escapeHtml(prompt.slice(5))} 的車`); // [多人連線]
       } else if (prompt === 'plane') {
         this.hud.setPrompt('door', '<kbd>F</kbd> 開飛機'); // [飛機]
       } else this.hud.setPrompt(prompt);

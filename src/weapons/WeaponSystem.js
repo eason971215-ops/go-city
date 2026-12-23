@@ -336,6 +336,7 @@ export class WeaponSystem {
       this.swing = 1;
       this._swingHit = false;
       this._sound('swing');
+      this.game.multiplayer?.weaponFx(def.id); // [多人連線] 別的玩家看到你揮武器
       return;
     }
     const a = this._ammo(def.id);
@@ -388,6 +389,7 @@ export class WeaponSystem {
     this._tracer(_muzzle, _hit);
     this._flash(_muzzle);
     this._sound('shot', 0, def.id);
+    this.game.multiplayer?.weaponFx(def.id, _muzzle, _hit, Boolean(target)); // [多人連線] 別的玩家看到槍口火光、子彈的線、聽到槍聲
     if (target) {
       this.stats.hits++;
       this._blood(_hit);
@@ -460,6 +462,7 @@ export class WeaponSystem {
       s.center = ped.position;
       yield s;
     }
+    yield* game.multiplayer?.targets() ?? []; // [多人連線] 別的玩家（走路的）也打得到
   }
 
   /** 路人的生命狀態（行人系統把這個人換成別的路人時重來） */
@@ -542,6 +545,10 @@ export class WeaponSystem {
   _damage(t, amount, dx, dz, def) {
     const game = this.game;
     if (t.dead) return;
+    if (t.type === 'player') {
+      game.multiplayer?.hit(t.id, amount, def.id); // [多人連線] 打中別的玩家：告訴他扣血（血是他自己那邊算）
+      return;
+    }
     t.hp -= amount;
     const killed = t.hp <= 0;
     const len = Math.hypot(dx, dz) || 1;

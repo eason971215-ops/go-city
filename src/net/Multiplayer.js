@@ -4,6 +4,9 @@ import { CAR_TYPES } from '../vehicles/carTypes.js';
 import { createVehicleMaterials, getVehicleModel, getWheelGeometry } from '../vehicles/VehicleModel.js';
 import { lookColors } from '../game/Outfits.js';
 import { damp } from '../utils/math.js';
+import { makeWeaponModel } from '../weapons/WeaponModels.js';
+import { WEAPON } from '../weapons/weaponDefs.js';
+import { seatLabel, seatsFor } from '../vehicles/Seats.js';
 import { Signal } from './Signal.js';
 import './net.css';
 
@@ -11,7 +14,9 @@ import './net.css';
  * [多人連線] 建立世界、輸入世界代碼加入（第一版）。
  *
  * - 建立世界的人是「房主」：其他人都直接連到房主的瀏覽器（WebRTC），房主再把每個人的位置轉給大家。
- * - 看得到別人走路、開車（車子是「影子」，撞不到）、穿的衣服；可以打字聊天；時間和天氣跟著房主。
+ * - 看得到別人走路、開車、穿的衣服、手上的武器；可以打字聊天；時間和天氣跟著房主。
+ * - 別人開的車：我這邊城市裡「同一台」停著的車會藏起來（不會疊兩台）；走到他的車旁邊按 F 可以坐上去。
+ * - 武器打得到別的玩家（血是被打的人自己那邊扣）。
  * - 路上的 NPC 車流、行人、警察、任務、錢還是每個人自己的（之後的版本再同步）。
  * - 房主關掉遊戲（或離開），世界就結束了。
  * - 有些網路（例如部分行動網路）不允許瀏覽器直接連線，會連不上：換 Wi-Fi 再試。
@@ -26,6 +31,10 @@ const NAME_KEY = 'gocity.netName';
 const worldId = (code) => `gocity-world-${code.toLowerCase()}`;
 /** 公開伺服器只轉送長得像 PeerJS 的 CANDIDATE 訊息（要有 candidate、type、connectionId），邀請和回覆包在裡面 */
 const wrap = (kind, sdp) => ({ candidate: { candidate: '' }, type: 'data', connectionId: 'gocity', kind, sdp });
+const RIDE_REACH = 4.5; // 離別人的車多近可以按 F 坐上去
+const _fxA = new Vector3();
+const _fxB = new Vector3();
+const num = (v) => Number.isFinite(v) ? v : 0;
 const randomId = (n = 8) => Array.from({ length: n }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');
 
 /** 等瀏覽器找好「怎麼連到我」的資料（最多等 3 秒） */
@@ -156,6 +165,51 @@ class Avatar {
     this.carTarget = { x: 0, y: 0, z: 0, yaw: 0 };
     this.state = null;
     this.seen = 0;
+    this.weaponId = '';
+    this.weapon = null;
+    this.swing = 0;
+  }
+
+  /** 手上的武器（和自己拿武器時一樣掛在右手前臂上） */
+  _useWeapon(id) {
+    const want = WEAPON[id] ? id : '';
+    if (want === this.weaponId) return;
+    this.weaponId = want;
+    this.weapon?.removeFromParent();
+    this.weapon = null;
+    if (!want) return;
+    const holder = new Group();
+    holder.position.set(0, -0.285, -0.02);
+    holder.rotation.x = -Math.PI / 2;
+    holder.add(makeWeaponModel(want));
+    this.character.rightArm.elbow.add(holder);
+    this.weapon = holder;
+  }
+
+  /** 拿槍：雙手舉槍瞄準；近戰：手握在前面，揮的時候由上往下 */
+  _poseWeapon(dt) {
+    const ch = this.character;
+    const R = ch.rightArm;
+    const L = ch.leftArm;
+    const lean = ch.torso.rotation.x;
+    this.swing = Math.max(0, this.swing - dt / 0.36);
+    if (WEAPON[this.weaponId]?.kind === 'gun') {
+      const yaw = this.state.yaw ?? 0;
+      ch._facing = yaw;
+      ch.root.rotation.y = yaw;
+      const up = Math.PI / 2 + (this.state.pt ?? 0) - lean;
+      R.shoulder.rotation.set(up, 0, 0.12);
+      R.elbow.rotation.x = 0.05;
+      L.shoulder.rotation.set(up - 0.12, 0, 0.55);
+      L.elbow.rotation.x = 0.45;
+    } else {
+      const s = this.swing;
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const swing = s > 0 ? (s > 0.55 ? lerp(0.6, 2.5, (1 - s) / 0.45) : lerp(2.5, 0.9, (0.55 - s) / 0.55)) : 0.55;
+      const elbow = s > 0 ? (s > 0.55 ? 1.6 : lerp(1.6, 0.3, (0.55 - s) / 0.55)) : 1.1;
+      R.shoulder.rotation.set(swing - lean * 0.5, 0, 0.18);
+      R.elbow.rotation.x = elbow;
+    }
   }
 
   setLook(look) {
@@ -174,6 +228,7 @@ class Avatar {
         this.character.setFacing(s.yaw ?? 0);
       }
       this.fake.velocity.set(s.vx ?? 0, 0, s.vz ?? 0);
+      this._useWeapon(s.w);
     } else if (s.m === 'car') {
       this._useCar(s.type, s.color);
       Object.assign(this.carTarget, { x: s.x, y: s.y, z: s.z, yaw: s.yaw });
@@ -240,6 +295,7 @@ class Avatar {
       if (speed > 0.3) this.fake.moveDirection.set(v.x / speed, 0, v.z / speed);
       else this.character.setFacing(s.yaw ?? 0);
       this.character.update(dt, this.fake);
+      if (this.weaponId) this._poseWeapon(dt);
       this.tag.position.set(p.x, p.y + 2.15, p.z);
     } else if (driving) {
       const c = this.car;
@@ -288,6 +344,8 @@ export class Multiplayer {
     this.link = null; // 加入的人：連到房主的那條
     this._sendTimer = 0;
     this._envTimer = 0;
+    this.riding = null; // 坐在別的玩家的車上：{ id, car, seat, borrowed }
+    this.rideNear = null; // 旁邊可以坐的別人的車（畫面提示「F 坐 ○○ 的車」）
     this.onChange = null; // 手機 App 重畫
   }
 
@@ -404,8 +462,11 @@ export class Multiplayer {
     }
     this.signal?.close();
     this.signal = null;
+    if (this.riding) this._stopRide('');
     for (const p of this.players.values()) p.avatar?.dispose();
     this.players.clear();
+    this._hideTakenCars(true);
+    this.rideNear = null;
     this.role = null;
     this.busy = false;
     this.code = '';
@@ -449,7 +510,7 @@ export class Multiplayer {
     }
     if (!link.player || data.id !== link.player) return;
     if (data.t === 's') {
-      this.players.get(data.id)?.avatar.receive(data);
+      this._onState(data);
       this._broadcast(data, link);
     } else if (data.t === 'chat') {
       const text = String(data.text ?? '').slice(0, 120);
@@ -460,6 +521,12 @@ export class Multiplayer {
     } else if (data.t === 'look' || data.t === 'rename') {
       this._applyInfo(data);
       this._broadcast(data, link);
+    } else if (data.t === 'fx') {
+      this._onFx(data);
+      this._broadcast(data, link);
+    } else if (data.t === 'hit') {
+      if (data.to === this.id) this._onHit(data);
+      else this._linkOf(data.to)?.send(data);
     } else if (data.t === 'bye') {
       link.close();
     }
@@ -510,7 +577,7 @@ export class Multiplayer {
       return;
     }
     if (this.role !== 'guest') return;
-    if (data.t === 's') this.players.get(data.id)?.avatar.receive(data);
+    if (data.t === 's') this._onState(data);
     else if (data.t === 'join') {
       this._addPlayer(data);
       this._system(`${data.name} 加入了世界`);
@@ -521,6 +588,8 @@ export class Multiplayer {
     } else if (data.t === 'chat') this._showChat(String(data.name ?? '玩家'), String(data.text ?? '').slice(0, 120));
     else if (data.t === 'env') this._applyEnv(data);
     else if (data.t === 'look' || data.t === 'rename') this._applyInfo(data);
+    else if (data.t === 'fx') this._onFx(data);
+    else if (data.t === 'hit' && data.to === this.id) this._onHit(data);
     else if (data.t === 'end') {
       this.link._events.onClose = null;
       this.leave('房主結束了這個世界');
@@ -630,6 +699,9 @@ export class Multiplayer {
   update(dt) {
     if (!this.connected) return;
     for (const p of this.players.values()) p.avatar.update(dt);
+    this._updateRide();
+    this._hideTakenCars();
+    this.rideNear = this._findRide();
     this._sendTimer -= dt;
     if (this._sendTimer <= 0) {
       this._sendTimer = SEND_RATE;
@@ -644,18 +716,252 @@ export class Multiplayer {
     }
   }
 
+  /**
+   * 別的玩家開走的車：每個人的城市裡都有「同一台」停在路邊的車（城市是一樣的），
+   * 他開的時候，我這邊那台就藏起來，才不會和他的車疊在一起；他下車後再放回原本的地方。
+   * 另外，和別人的車重疊的路邊車也先藏起來。
+   */
+  _hideTakenCars(clear = false) {
+    const vehicles = this.game.vehicles;
+    if (!vehicles) return;
+    const hide = new Set();
+    if (!clear) {
+      const mine = this.game.vehicle;
+      for (const p of this.players.values()) {
+        const a = p.avatar;
+        const s = a.state;
+        if (s?.m !== 'car' || !a.car?.visible) continue;
+        const same = this._sameCar(s);
+        if (same && same !== mine) {
+          hide.add(same);
+          (this._parkAt ??= new Map()).set(same, { x: s.x, y: s.y, z: s.z, yaw: s.yaw }); // 他下車的地方
+        }
+        for (const car of vehicles.cars) {
+          // 不用 query：藏起來的車 query 找不到，下一格又會跑出來
+          if (car !== mine && !car.driven && (car.position.x - s.x) ** 2 + (car.position.z - s.z) ** 2 < 2.5 * 2.5) hide.add(car);
+        }
+      }
+    }
+    for (const car of this._hidden ?? []) {
+      if (hide.has(car)) continue;
+      const at = this._parkAt?.get(car);
+      if (at && !clear) car.place(at.x, at.y, at.z, at.yaw); // 停在他下車的地方（離開世界時就放回原位）
+      this._parkAt?.delete(car);
+      vehicles.setGhost(car, false);
+    }
+    for (const car of hide) vehicles.setGhost(car, true);
+    this._hidden = hide;
+  }
+
+  /** 收到某位玩家的位置；有人坐上我的車就告訴我 */
+  _onState(data) {
+    const p = this.players.get(data.id);
+    if (!p) return;
+    const was = p.avatar.state;
+    if (data.m === 'ride' && data.of === this.id && !(was?.m === 'ride' && was.of === this.id)) this.game.hud.showToast(`${p.name} 坐上你的車了`, 2400);
+    if (was?.m === 'ride' && was.of === this.id && !(data.m === 'ride' && data.of === this.id)) this.game.hud.showToast(`${p.name} 下車了`, 2000);
+    p.avatar.receive(data);
+  }
+
+  // ---------- 武器 ----------
+
+  /** WeaponSystem 的目標清單：走路中的別的玩家 */
+  *targets() {
+    if (!this.connected || this.game.interiors?.active) return;
+    for (const p of this.players.values()) {
+      const a = p.avatar;
+      if (a.state?.m !== 'foot' || !a.character.root.visible) continue;
+      a.hitTarget ??= { type: 'player', id: p.id, hp: 100, dead: false, center: a.fake.position };
+      yield a.hitTarget;
+    }
+  }
+
+  /** 我打中了某位玩家 */
+  hit(id, amount, weapon) {
+    if (!this.connected) return;
+    const data = { t: 'hit', id: this.id, to: id, dmg: Math.round(amount), w: weapon };
+    if (this.role === 'host') this._linkOf(id)?.send(data);
+    else this.link?.send(data);
+  }
+
+  /** 別人打中我：扣血（和被警察打中一樣） */
+  _onHit(data) {
+    const g = this.game;
+    if (g.interiors?.active || g.mode !== 'onFoot' || g._wasted) return;
+    const dmg = Math.min(200, Math.max(0, Number(data.dmg) || 0));
+    if (!dmg) return;
+    if (g.life.hurt(dmg, 0.05)) {
+      const name = this.players.get(data.id)?.name ?? '玩家';
+      g.hud.showToast(`${name} 攻擊你！`, 1400);
+      _fxA.set(g.player.position.x, g.player.position.y + 1.2, g.player.position.z);
+      g.weapons?._blood(_fxA, 0.6);
+    }
+  }
+
+  /** 我開槍、揮武器：告訴大家（他們那邊畫火光、子彈的線，播聲音） */
+  weaponFx(weapon, from = null, to = null, blood = false) {
+    if (!this.connected) return;
+    const r = (v) => Math.round(v * 100) / 100;
+    const data = { t: 'fx', id: this.id, w: weapon };
+    if (from && to) {
+      data.a = [r(from.x), r(from.y), r(from.z)];
+      data.b = [r(to.x), r(to.y), r(to.z)];
+      if (blood) data.blood = 1;
+    }
+    this._broadcast(data);
+  }
+
+  _onFx(data) {
+    const p = this.players.get(data.id);
+    const w = this.game.weapons;
+    if (!p || !w || this.game.interiors?.active) return;
+    const me = this.game.player.position;
+    if (Array.isArray(data.a) && Array.isArray(data.b)) {
+      _fxA.set(num(data.a[0]), num(data.a[1]), num(data.a[2]));
+      _fxB.set(num(data.b[0]), num(data.b[1]), num(data.b[2]));
+      const d = me.distanceTo(_fxA);
+      if (d > 400) return;
+      w._tracer(_fxA, _fxB);
+      w._flash(_fxA);
+      if (data.blood) w._blood(_fxB, 0.8);
+      w._sound('shot', d, String(data.w ?? ''));
+    } else {
+      p.avatar.swing = 1;
+      if (p.avatar.fake.position.distanceTo(me) < 25) w._sound('swing');
+    }
+  }
+
+  // ---------- 坐別人的車 ----------
+
+  /** 旁邊有沒有別的玩家正在開的車（走路時） */
+  _findRide() {
+    const g = this.game;
+    if (this.riding || g.mode !== 'onFoot' || g.interiors?.active) return null;
+    const p = g.player.position;
+    let best = null;
+    let bestD = RIDE_REACH;
+    for (const pl of this.players.values()) {
+      const a = pl.avatar;
+      if (a.state?.m !== 'car' || !a.car?.visible) continue;
+      const d = Math.hypot(a.car.position.x - p.x, a.car.position.z - p.z);
+      if (d < bestD && Math.abs(a.car.position.y - p.y) < 2) {
+        bestD = d;
+        best = pl;
+      }
+    }
+    return best;
+  }
+
+  /** 走路時按 F（旁邊沒有自己城市的車可以上）：坐上別的玩家的車 */
+  tryRide() {
+    const g = this.game;
+    const pl = this._findRide();
+    if (!pl) return false;
+    const s = pl.avatar.state;
+    const vehicles = g.vehicles;
+    // 用我這邊城市裡「同一台」車（他開走之後藏起來的那台）；找不到（例如他自己買的車）就借一台一樣的車款
+    let car = this._sameCar(s, true);
+    let borrowed = null;
+    if (!car || car.driven) {
+      car = vehicles.cars.find((c) => c.type === s.real && !c.driven && !c.ai && c !== g.vehicle) ?? null;
+      if (!car) {
+        g.hud.showToast(`坐不上 ${pl.name} 的車（這種車你的城市裡沒有）`, 2400);
+        return true;
+      }
+      borrowed = { x: car.position.x, y: car.position.y, z: car.position.z, yaw: car.yaw };
+    }
+    const taken = new Set();
+    for (const o of this.players.values()) if (o.avatar.state?.m === 'ride' && o.avatar.state.of === pl.id) taken.add(o.avatar.state.seat);
+    const seat = seatsFor(car).find((x) => x !== 'driver' && !taken.has(x));
+    if (!seat) {
+      g.hud.showToast(`${pl.name} 的車坐滿了`, 2000);
+      return true;
+    }
+    this._parkAt?.delete(car);
+    this._hidden?.delete(car);
+    vehicles.setGhost(car, false);
+    const c = pl.avatar.car;
+    car.place(c.position.x, c.position.y, c.position.z, c.rotation.y);
+    vehicles.refresh(car);
+    this.riding = { id: pl.id, car, seat, borrowed };
+    g._enterVehicle(car, seat);
+    g.hud.showToast(`你坐上 ${pl.name} 的車（${seatLabel(car, seat)}）。按 F 下車`, 3000);
+    return true;
+  }
+
+  /** 每格：車子擺到司機那台車的位置；司機下車或離開就下車 */
+  _updateRide() {
+    const r = this.riding;
+    const g = this.game;
+    if (this._restore && g.vehicle !== this._restore.car && !g.boarding?.active) {
+      // 借來的車：下車後放回原本停的地方
+      const { car, at } = this._restore;
+      car.place(at.x, at.y, at.z, at.yaw);
+      g.vehicles.refresh(car);
+      this._restore = null;
+    }
+    if (!r) return;
+    if (g.vehicle !== r.car) {
+      this._stopRide(''); // 自己按 F 下車了
+      return;
+    }
+    const a = this.players.get(r.id)?.avatar;
+    if (!a || a.state?.m !== 'car' || !a.car?.visible) {
+      const name = this.players.get(r.id)?.name ?? '司機';
+      this._stopRide(`${name} 下車了`);
+      if (g.mode === 'driving') g._exitVehicle();
+      return;
+    }
+    a.car.visible = false; // 我坐在「我這邊的車」裡：他的影子車就不用畫（不然疊兩台）
+    const c = a.car;
+    r.car.place(c.position.x, c.position.y, c.position.z, c.rotation.y);
+    g.vehicles.refresh(r.car);
+  }
+
+  _stopRide(text) {
+    const r = this.riding;
+    this.riding = null;
+    if (r?.borrowed) this._restore = { car: r.car, at: r.borrowed };
+    if (text) this.game.hud.showToast(text, 2000);
+  }
+
+  /**
+   * 我這邊城市裡的「同一台」車：原本停在同一個停車格（每個人的路邊車會跟著自己搬來搬去，編號、車款不一定一樣，所以用停車格找）。
+   * 每個人自己買的車停的地方不同，不會被當成同一台。sameType：車款也要一樣（坐他的車時用）
+   */
+  _sameCar(s, sameType = false) {
+    const cars = this.game.vehicles.cars;
+    const guess = cars[s.ci];
+    const match = (c) => c && (!sameType || c.type === s.real) && c._home && Math.abs(c._home.x - s.hx) < 1.5 && Math.abs(c._home.z - s.hz) < 1.5;
+    if (match(guess)) return guess;
+    return cars.find(match) ?? null;
+  }
+
+  /** 房主：找到某位玩家的連線 */
+  _linkOf(id) {
+    for (const link of this.links.values()) if (link.player === id) return link;
+    return null;
+  }
+
   _myState() {
     const g = this.game;
     const r = (v) => Math.round(v * 100) / 100;
     const s = { t: 's', id: this.id };
     const car = g.vehicle;
     if (g.interiors?.active) s.m = 'none';
+    else if (this.riding && car === this.riding.car) Object.assign(s, { m: 'ride', of: this.riding.id, seat: this.riding.seat, x: r(car.position.x), y: r(car.position.y), z: r(car.position.z) });
     else if (g.mode === 'driving' && car?.position) {
-      Object.assign(s, { m: 'car', type: car.custom || !CAR_TYPES[car.type] ? 'sports' : car.type, color: car.color ?? '#c8ccd2', x: r(car.position.x), y: r(car.position.y), z: r(car.position.z), yaw: r(car.yaw) });
+      Object.assign(s, { m: 'car', ci: g.vehicles.cars.indexOf(car), real: car.type, hx: r(car._home?.x ?? 1e6), hz: r(car._home?.z ?? 1e6), type: car.custom || !CAR_TYPES[car.type] ? 'sports' : car.type, color: car.color ?? '#c8ccd2', x: r(car.position.x), y: r(car.position.y), z: r(car.position.z), yaw: r(car.yaw) });
     } else if (g.mode === 'onFoot' && g.player?.position) {
       const p = g.player.position;
       const v = g.player.velocity;
       Object.assign(s, { m: 'foot', x: r(p.x), y: r(p.y), z: r(p.z), vx: r(v.x), vz: r(v.z), yaw: r(g.character?.root.rotation.y ?? 0) });
+      const w = g.weapons?.current;
+      if (w) {
+        s.w = w;
+        g.camera.getWorldDirection(_fxA);
+        s.pt = r(Math.asin(Math.max(-1, Math.min(1, _fxA.y)))); // 槍口往上、往下
+      }
     } else s.m = 'none';
     return s;
   }

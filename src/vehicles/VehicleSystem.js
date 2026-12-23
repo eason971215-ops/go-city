@@ -207,6 +207,7 @@ export class VehicleSystem {
   query(minX, minZ, maxX, maxZ, out) {
     out.length = 0;
     for (const car of this.cars) {
+      if (car.ghost) continue; // [多人連線]
       const { x, z } = car.position;
       const r = car.radius;
       if (x + r < minX || x - r > maxX || z + r < minZ || z - r > maxZ) continue;
@@ -249,6 +250,42 @@ export class VehicleSystem {
     if (car) this._updateRider(car);
   }
 
+  /**
+   * [多人連線] 藏起一台車（別的玩家正在開「他那邊的同一台車」，我這邊的這台就不要畫、不要撞、不能上車，才不會疊在一起）
+   */
+  setGhost(car, on) {
+    const ghost = Boolean(on);
+    if (Boolean(car.ghost) === ghost) return;
+    car.ghost = ghost;
+    if (car.custom) car.custom.group.visible = !ghost;
+    else if (car.inst) {
+      const B = this.batches;
+      const i = car.inst;
+      const show = (batch, id) => batch.mesh.setVisibleAt(id, !ghost);
+      show(B.paint, i.paint);
+      show(B.trim, i.trim);
+      show(B.glass, i.glass);
+      show(B.lights, i.lights);
+      for (const w of i.wheels) show(B.wheels, w);
+      if (i.steer) {
+        show(B.paint, i.steer.paint);
+        show(B.trim, i.steer.trim);
+        show(B.glass, i.steer.glass);
+        show(B.lights, i.steer.lights);
+      }
+      if (i.rider) {
+        const rider = !ghost && car.riderShown;
+        B.trim.mesh.setVisibleAt(i.rider.fixed, rider);
+        B.trim.mesh.setVisibleAt(i.rider.shirt, rider);
+        B.paint.mesh.setVisibleAt(i.rider.helmet, rider);
+      }
+    }
+    if (!ghost) {
+      car.wake?.();
+      this.refresh(car);
+    }
+  }
+
   /** 車子被直接搬到新位置後，立刻更新畫面上的模型 */
   refresh(car) {
     this._updateLights(car);
@@ -269,6 +306,7 @@ export class VehicleSystem {
     let bestDistance = maxDistance;
     for (const car of this.cars) {
       if (car.speed > ENTER_MAX_SPEED) continue;
+      if (car.ghost) continue; // [多人連線] 別的玩家正在開的車
       if (car.noBoard) continue; // [公車逼卡] 搭公車要在站牌逼卡上車，不能按 F 直接坐上去
       if (y !== null && Math.abs(car.position.y - y) > 1.6) continue;
       const dx = x - car.position.x;
@@ -371,6 +409,7 @@ export class VehicleSystem {
     const shown = car.driven && car !== this.hiddenRider && !car.noRider; // [上下車] noRider：騎士換成 Boarding 控制的人
     if (shown === car.riderShown) return;
     car.riderShown = shown;
+    if (car.ghost) return; // [多人連線] 藏起來的車：騎士也不畫
     const { trim, paint } = this.batches;
     trim.mesh.setVisibleAt(rider.fixed, shown);
     trim.mesh.setVisibleAt(rider.shirt, shown);
@@ -430,6 +469,7 @@ export class VehicleSystem {
       for (let k = i + 1; k < cars.length; k++) {
         const b = cars[k];
         if (a.sleeping && b.sleeping) continue;
+        if (a.ghost || b.ghost) continue; // [多人連線] 藏起來的車撞不到
         const dx = a.position.x - b.position.x;
         const dz = a.position.z - b.position.z;
         const reach = a.radius + b.radius;

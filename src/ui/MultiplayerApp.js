@@ -30,7 +30,7 @@ export class MultiplayerApp {
             <div class="net-row"><input class="net-input net-code" data-field="code" maxlength="6" placeholder="輸入 6 碼世界代碼" autocapitalize="characters" autocomplete="off" /><button type="button" class="gophone-btn is-primary" data-act="join">加入</button></div>
           </div>
           <p class="net-status"></p>
-          <p class="net-foot">第一版：看得到彼此走路、開車和穿的衣服，可以聊天，時間和天氣跟著房主（最多 6 人）。別人的車是影子，撞不到；路上的車流、行人、任務、錢還是各自的。房主離開世界就結束。有些行動網路不允許直接連線，連不上時換 Wi-Fi 試試。</p>
+          <p class="net-foot">看得到彼此走路、開車、穿的衣服和手上的武器，武器打得到別的玩家；走到朋友的車旁邊按 F 可以坐他的車；可以聊天，時間和天氣跟著房主（最多 6 人）。別人的車撞不到；路上的車流、行人、任務、錢還是各自的。房主離開世界就結束。有些行動網路不允許直接連線，連不上時換 Wi-Fi 試試。</p>
         </div>
         <div class="net-on" hidden>
           <div class="net-card net-world">
