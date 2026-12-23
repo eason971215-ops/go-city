@@ -11,6 +11,7 @@ import { buildOsmBuildings } from './OsmBuildings.js';
 import { clearBuildingsFromRoads } from './RoadClearance.js';
 import { groundFloatingParts } from './FloatingParts.js'; // [建築] 只有二樓以上的大樓補到地面
 import { buildTaipei101, findTaipei101 } from './Taipei101.js';
+import { buildMemorialHall, findLandmark } from './Landmarks.js'; // [地標] 國父紀念館
 import { buildDoors } from './Doors.js';
 import { Streetscape } from './Streetscape.js';
 import { createStreetTextures } from './StreetTextures.js';
@@ -85,9 +86,12 @@ export async function buildXinyiWorld(world, report) {
 
   await report(0.5, `建造 ${map.buildings.length} 棟真實建築…`);
   const tower = findTaipei101(map);
+  const memorial = findLandmark(map, '國父紀念館'); // [地標] 自訂模型取代地圖的方塊
+  const exclude = new Set(tower?.exclude ?? []);
+  for (const id of memorial?.exclude ?? []) exclude.add(id);
   world.textures.street = createStreetTextures(seed + 21, world.anisotropy);
   const streetscape = new Streetscape({ textures: world.textures, surface: roads.surface, collision: world.collision, seed: seed + 17 });
-  const buildings = buildOsmBuildings(map, { textures: world.textures, heightAt, collision: world.collision, seed: seed + 13, exclude: tower?.exclude, streetscape, footprints });
+  const buildings = buildOsmBuildings(map, { textures: world.textures, heightAt, collision: world.collision, seed: seed + 13, exclude, streetscape, footprints });
   world.windowMaterials = buildings.userData.windowMaterials;
   world.windowMaterials.push(...roads.nightMaterials); // [夜間道路] 標線晚上有反光的感覺（跟窗戶一樣由日夜系統調亮）
   world.buildingDetails = buildings.userData.details ?? null; // [建築細節] 玩家附近的公寓：立體的鐵窗、陽台、冷氣
@@ -105,6 +109,14 @@ export async function buildXinyiWorld(world, report) {
     world.collision.addOrientedBox(tower.cx, tower.cz, tower.half * 0.98, tower.half * 0.98, tower.angle, ground - 1, ground + 508, 'building');
   }
   world.landmark = tower;
+  if (memorial) {
+    // [地標] 國父紀念館：石台階、柱廊、金黃色琉璃瓦屋頂
+    const hall = buildMemorialHall(memorial, { heightAt });
+    world.root.add(hall.group);
+    world.collision.addSurface(hall.surface);
+    for (const c of hall.collision) world.collision.addOrientedBox(c.cx, c.cz, c.hx, c.hz, c.angle, c.y0, c.y1, c.kind);
+    world.landmarks = { memorial };
+  }
 
   await report(0.7, '種植行道樹與象山的樹林…');
   const groundAt = (x, z) => heightAt(x, z) + Math.max(0, roads.surface.topOffset(x, z));
