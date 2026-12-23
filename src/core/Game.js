@@ -53,6 +53,8 @@ import { findOutfit, lookColors } from '../game/Outfits.js';
 import { Garage } from '../game/Garage.js'; // [消費] 車行、機車行買的車
 import { Belongings } from '../game/Belongings.js'; // [我的東西]
 import { OnlineShop } from '../game/OnlineShop.js'; // [網購]
+import { Festivals } from '../game/Festivals.js'; // [節日活動] 跨年煙火
+import { CameraMode, Flashlight } from '../ui/CameraApp.js'; // [相機] 手機拍照、錄影、手電筒
 import { Boarding } from '../vehicles/Boarding.js'; // [上下車] 上車、下車、搶車、綁架的動作
 import { PoliceSystem } from '../police/PoliceSystem.js'; // [警察] 通緝星等、罰單簡訊、警車追捕、搶劫、綁架
 import { seatsFor, seatLabel, seatEye } from '../vehicles/Seats.js'; // [座位] 駕駛座、副駕駛座、後座
@@ -526,6 +528,9 @@ export class Game {
     this.messages = this.police.messages; // [警察] 手機簡訊
     this.weapons = new WeaponSystem(this); // [武器] 要在警察之後
     this.onlineShop = new OnlineShop(this); // [網購] GO Phone 的「GO 購物」
+    this.festivals = new Festivals(this); // [節日活動] 跨年 101 煙火（要在手機之前：手機的「活動」App）
+    this.cameraMode = new CameraMode(this); // [相機] 手機的「相機」App（拍照、錄影）
+    this.flashlight = new Flashlight(this); // [相機] 手機的「手電筒」App、走路時按 L
     this.phone = new Phone(this); // [手機] GO Phone（要在兌換碼、設定之後）
     this.police.jail.resume(); // [監獄] 上次還沒關完：回到牢房
 
@@ -602,7 +607,7 @@ export class Game {
         if (input.wasPressed('KeyP')) this.autopilot?.toggle(); // [自動駕駛] P：自動駕駛開／關（要先在地圖選好目的地）
         if (input.wasPressed('KeyB') && this.mode === 'onFoot') this.belongings?.open(); // [我的東西] B：穿戴、使用買的東西
         if (input.wasPressed('KeyJ')) this._onJobKey(); // [打工] J：打工選單
-        if (input.wasPressed('KeyK')) this.phone.open(); // [手機] K：拿出手機
+        if (input.wasPressed('KeyK') && !this.cameraMode?.active) this.phone.open(); // [手機] K：拿出手機
         }
         if (input.wasPressed('KeyN')) {
           // [地圖導航] 聲音開關改用 N（M 給地圖用）
@@ -627,6 +632,7 @@ export class Game {
       if (!inside) this.pedestrians.update(dt, this._getPedestrianContext()); // 車子動完之後，行人才知道有沒有被撞到
       this.police.update(dt); // [警察] 通緝、罰單期限、警車追捕（車子動完之後才知道有沒有撞車）
       this.onlineShop?.update(dt); // [網購] 外送員騎車、箱子送到門口、走過去拆箱（車子動完之後）
+      this.cameraMode?.update(dt); // [相機] 左鍵拍照（要在武器之前：拿著槍拍照不會開槍）
       this.weapons.update(dt); // [武器] 攻擊、目擊者報警、警察還擊（要在警察之後：小地圖標記加在警察的後面）
       this.life.update(dt); // 很久沒受傷會慢慢回血
       if (this._wasted) this._updateWasted(dt);
@@ -643,6 +649,8 @@ export class Game {
     this.garage?.update(dt); // [消費] 小地圖上買的車
     this._updateCharacter(this.playing ? dt : 0);
     this._updateTimeOfDay(dt);
+    this.festivals?.update(dt); // [節日活動] 倒數、煙火
+    this.flashlight?.update(); // [相機] 手電筒跟著鏡頭
     this.navigation.update(dt); // [地圖導航] 剪掉走過的路線、偏離時重新規劃、抵達提示（要在小地圖更新之前）
     this._updateMissions(dt);
     this.transit?.update(dt); // [交通] 坐捷運：列車開動、到站、窗外的隧道
@@ -664,11 +672,13 @@ export class Game {
     this.phone?.renderFeed(this.renderer, this.scene, this.camera); // [手機] 短片的即時鏡頭（借畫面一角先畫，主畫面再整個蓋掉）
     if (this.interiors.active) {
       this.interiors.render(this.camera); // 在室內：只畫房間
+      this.cameraMode?.afterRender(); // [相機] 在室內也能拍照
       return;
     }
     // 後照鏡的畫面要在主畫面之前畫好
     this.cockpit.renderMirrors(this.renderer, this.scene, this.playing ? dt : 1);
     this.renderer.render(this.scene, this.camera);
+    this.cameraMode?.afterRender(); // [相機] 剛畫完：拍照（畫面還沒被清掉）
   }
 
   // ---------- 走路 ----------

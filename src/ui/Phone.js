@@ -3,6 +3,8 @@ import { formatDistance } from '../game/Navigation.js';
 import './phone.css';
 import { CasinoApp } from './CasinoApp.js'; // [娛樂場] 拉霸機、21 點、輪盤、百家樂、骰寶（有警語和說明書）
 import { BusApp } from './BusApp.js'; // [公車到站]
+import { FestivalApp } from '../game/Festivals.js'; // [節日活動]
+import { GalleryApp } from './CameraApp.js'; // [相機] 相簿
 
 /**
  * [手機] GO Phone：遊戲裡的手機（按 K，觸控模式右上角「手機」）。
@@ -31,6 +33,10 @@ const APPS = [
   { id: 'bus', name: '公車捷運', glyph: '🚏', bg: 'linear-gradient(150deg, #4fd1c5, #1f7ae0)' }, // [公車到站] 最近的公車站牌、捷運站，公車幾秒到
   { id: 'phone', name: '電話', glyph: '📞', bg: 'linear-gradient(150deg, #5ee07a, #1fa64a)' },
   { id: 'sms', name: '簡訊', glyph: '💬', bg: 'linear-gradient(150deg, #6fd3ff, #2f6bff)' }, // [警察] 警察局的罰單、通緝簡訊
+  { id: 'camera', name: '相機', glyph: '📷', bg: 'linear-gradient(150deg, #5c6b80, #222a36)' }, // [相機] 拍照、錄影
+  { id: 'gallery', name: '相簿', glyph: '🖼', bg: 'linear-gradient(150deg, #ffcf5c, #ff6f61)' }, // [相機]
+  { id: 'flashlight', name: '手電筒', glyph: '🔦', bg: 'linear-gradient(150deg, #48506a, #12151f)' }, // [相機] 走路時也可以按 L
+  { id: 'events', name: '活動', glyph: '🎆', bg: 'linear-gradient(150deg, #ff7ab6, #6a3df0)' }, // [節日活動] 跨年煙火
   { id: 'shop', name: 'GO 購物', glyph: '🛒', bg: 'linear-gradient(150deg, #5be3a0, #1f9d63)' }, // [網購] 吃的、用品、武器、車、房子送到家
   { id: 'items', name: '我的東西', glyph: '🎒', bg: 'linear-gradient(150deg, #b58cff, #6a4bd8)' }, // [我的東西]
   { id: 'casino', name: 'GO 娛樂場', glyph: '🎲', bg: 'linear-gradient(150deg, #ff5f6d, #8e2de2)' }, // [娛樂場] 遊戲裡的假錢；作者不支持賭博
@@ -194,6 +200,10 @@ export class Phone {
     this.views.casino = this.casino.build();
     this.busApp = new BusApp(this); // [公車到站]
     this.views.bus = this.busApp.build();
+    this.festivalApp = new FestivalApp(this); // [節日活動]
+    this.views.events = this.festivalApp.build();
+    this.galleryApp = new GalleryApp(this); // [相機]
+    this.views.gallery = this.galleryApp.build();
     if (this.game.messages) this.views.sms = this.game.messages.buildView(this); // [警察]
     for (const [id, el] of Object.entries(this.views)) {
       el.dataset.view = id;
@@ -261,6 +271,8 @@ export class Phone {
     if (view === 'casino') this.casino.fill(); // [娛樂場]
     else this.casino?.leave(); // [娛樂場] 離開 App：轉到一半的馬上開出結果
     if (view === 'bus') this.busApp.fill(); // [公車到站]
+    if (view === 'events') this.festivalApp.fill(); // [節日活動]
+    if (view === 'gallery') this.galleryApp.fill(); // [相機]
     if (view === 'sms') this.game.messages?.fill(); // [警察]
     this._updateStatus();
   }
@@ -324,6 +336,17 @@ export class Phone {
     if (id === 'items') {
       this.close();
       if (!game.belongings?.open()) game.hud.showToast('現在不能拿東西', 1800);
+      return;
+    }
+    if (id === 'camera') {
+      // [相機] 收起手機，整個畫面變成取景框
+      this.close();
+      game.cameraMode?.open();
+      return;
+    }
+    if (id === 'flashlight') {
+      game.flashlight?.toggle();
+      this._fillHome();
       return;
     }
     if (id === 'redeem') {
@@ -1247,6 +1270,7 @@ export class Phone {
       if (this.view === 'home') this._fillHome();
       if (this.view === 'map') this._fillMapBar();
       if (this.view === 'bus') this.busApp.fill(); // [公車到站] 每 0.5 秒重新定位、更新到站時間
+      if (this.view === 'events') this.festivalApp.fill(); // [節日活動] 倒數
     }
     if (this.view === 'videos') {
       this._animTimer += dt;

@@ -7,6 +7,7 @@ const GAME_KEYS = new Set([
   'KeyY', // [即時天氣] Y：台北現在的時間和天氣（同步開／關）
   'KeyJ', // [打工] J：打工選單
   'KeyK', // [手機] K：GO Phone
+  'KeyL', // [相機] L：手電筒（開車時是車燈）
   'KeyQ', 'KeyX', 'KeyC', 'KeyG', // [武器] Q 換武器、X 收起、C 換彈匣、G 攻擊
 ]);
 

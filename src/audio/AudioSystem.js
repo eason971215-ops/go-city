@@ -207,6 +207,22 @@ export class AudioSystem {
     this._noiseBurst({ time: t, duration: 4.5, volume: 1 - distance * 0.5, type: 'lowpass', frequency: 260 - distance * 140, attack: 0.08 + distance * 0.4, endFrequency: 70 });
   }
 
+  /**
+   * [節日活動] 煙火爆炸聲：distance 公尺（越遠越小聲、越悶），size 0～1（大顆的比較響），delay 秒（聲音比光慢）
+   */
+  firework(distance, size = 0.6, delay = 0) {
+    if (!this.ready || this.muted) return;
+    const near = clamp(1 - distance / 2500, 0, 1);
+    const volume = (0.12 + near * 0.6) * (0.5 + size * 0.5);
+    const t = this.ctx.currentTime + Math.min(delay, 8);
+    this._noiseBurst({ time: t, duration: 1.4 + (1 - near) * 1.2, volume, type: 'lowpass', frequency: 300 + near * 900, endFrequency: 60, attack: 0.004 + (1 - near) * 0.05 });
+    this._tone({ time: t, frequency: 80, endFrequency: 35, duration: 0.5, volume: volume * 0.7, type: 'sine' });
+    if (size > 0.5 && Math.random() < 0.5) {
+      // 劈哩啪啦的碎響
+      for (let i = 0; i < 8; i++) this._noiseBurst({ time: t + 0.4 + Math.random() * 1.2, duration: 0.05, volume: volume * 0.25, type: 'highpass', frequency: 2500 });
+    }
+  }
+
   /** 撞到行人的悶聲 */
   thud(distance = 0) {
     if (!this.ready || this.muted) return;
