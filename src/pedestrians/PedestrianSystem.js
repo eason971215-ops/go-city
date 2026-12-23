@@ -740,6 +740,7 @@ export class PedestrianSystem {
 
   _recycle(ctx) {
     const cfg = this.config;
+    const all = [ctx.focus, ...(ctx.extra ?? [])]; // [多人連線] 跟著我的玩家附近也要有路人
     const focus = ctx.focus;
     const peds = this.peds;
     this.view.read(ctx.camera);
@@ -748,12 +749,12 @@ export class PedestrianSystem {
       const ped = peds[(this._recycleStart + n) % peds.length];
       if (ped.act) continue; // [上下車]
       const pos = ped.position;
-      const distance = ped.active ? Math.hypot(pos.x - focus.x, pos.z - focus.z) : Infinity;
+      const distance = ped.active ? Math.min(...all.map((f) => Math.hypot(pos.x - f.x, pos.z - f.z))) : Infinity;
       let move = distance > cfg.despawnFar;
       if (!move && distance > cfg.despawnRadius) move = !this.view.visible(pos.x, pos.y + 1, pos.z);
       if (move) {
         budget--;
-        this._spawn(ped, focus, cfg.spawnMin, cfg.spawnMax, true);
+        this._spawn(ped, all.length > 1 ? all[Math.floor(this.rand.next() * all.length)] : focus, cfg.spawnMin, cfg.spawnMax, true);
       }
     }
     this._recycleStart = (this._recycleStart + 7) % peds.length;

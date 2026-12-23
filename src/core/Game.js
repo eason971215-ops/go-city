@@ -622,8 +622,9 @@ export class Game {
       if (!inside) {
         this.clock += dt;
         this.trafficLights.update(this.clock);
-        this.parkedCars?.update(dt, this._worldPosition(), this.camera); // [路寬] 路邊停車格的車跟著玩家
-        this.traffic.update(dt, this._getTrafficContext()); // AI 司機先決定油門方向盤，再一起跑車輛物理
+        if (!this.multiplayer?.shared?.following) this.parkedCars?.update(dt, this._worldPosition(), this.camera, this.multiplayer?.shared?.extraFocus((this._parkExtra ??= [])) ?? []); // [路寬] 路邊停車格的車跟著玩家（[多人連線] 跟著別人時照他那邊擺）
+        // [多人連線] 跟著別的玩家時：路上的車擺到他傳來的位置（不跑自己的 AI）
+        if (!this.multiplayer?.shared?.driveCars(dt)) this.traffic.update(dt, this._getTrafficContext()); // AI 司機先決定油門方向盤，再一起跑車輛物理
       }
       if (!inside) this.boarding.hold(); // [上下車] 正在上下車的車子停著等
       if (this.boarding.active) this.boarding.update(dt, mouse); // [上下車] 動作中：代替走路／開車
@@ -631,7 +632,7 @@ export class Game {
       else if (this.mode === 'driving') this._updateDriving(dt, mouse);
       else this._updateOnFoot(dt, mouse);
       if (!inside) this.boarding.tick(dt); // [上下車] 車上的人跟著車子（要在行人更新之前）
-      if (!inside) this.pedestrians.update(dt, this._getPedestrianContext()); // 車子動完之後，行人才知道有沒有被撞到
+      if (!inside && !this.multiplayer?.shared?.movePeople(dt, this.camera)) this.pedestrians.update(dt, this._getPedestrianContext()); // 車子動完之後，行人才知道有沒有被撞到
       this.police.update(dt); // [警察] 通緝、罰單期限、警車追捕（車子動完之後才知道有沒有撞車）
       this.onlineShop?.update(dt); // [網購] 外送員騎車、箱子送到門口、走過去拆箱（車子動完之後）
       this.cameraMode?.update(dt); // [相機] 左鍵拍照（要在武器之前：拿著槍拍照不會開槍）
@@ -787,6 +788,8 @@ export class Game {
     people.length = 0;
     if (this.mode === 'onFoot') people.push(this.player);
     for (const ped of this.pedestrians.onRoad) people.push(ped); // 正在過馬路、或跌在馬路上的行人
+    this.multiplayer?.shared?.obstacles(people); // [多人連線] 別的玩家也要讓
+    ctx.extra = this.multiplayer?.shared?.extraFocus((ctx.extra ??= [])) ?? []; // [多人連線] 跟著我的玩家附近也要有車
     return ctx;
   }
 
@@ -798,6 +801,7 @@ export class Game {
     ctx.playerOnFoot = this.mode === 'onFoot';
     ctx.cars = this.vehicles.cars;
     ctx.camera = this.camera;
+    ctx.extra = this.multiplayer?.shared?.extraFocus((ctx.extra ??= [])) ?? []; // [多人連線]
     ctx.rain = this.weather ? this.weather.rain : 0;
     ctx.temperature = this.weather ? this._temperature() : undefined; // [人物細節] 冷的時候路人多穿外套
     return ctx;

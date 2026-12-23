@@ -74,7 +74,8 @@ export class ParkedCars {
     return along > 1 && along < 12 && Math.abs(dx * mine.rx + dz * mine.rz) < 2.2;
   }
 
-  update(dt, focus, camera) {
+  /** extra：[多人連線] 跟著我的玩家，他們附近的停車格也要有車 */
+  update(dt, focus, camera, extra = []) {
     this._timer -= dt;
     if (this._timer > 0) return;
     this._timer = INTERVAL;
@@ -88,19 +89,25 @@ export class ParkedCars {
     this.view.read(camera);
     const free = this.cars.filter(({ car }) => {
       const { x, z, y } = car.position;
-      return Math.hypot(x - focus.x, z - focus.z) > FAR && !this.view.visible(x, y + 1, z);
+      return Math.hypot(x - focus.x, z - focus.z) > FAR && extra.every((f) => Math.hypot(x - f.x, z - f.z) > FAR) && !this.view.visible(x, y + 1, z);
     });
     if (free.length === 0) return;
     const bays = [];
-    const ix = Math.floor(focus.x / CELL);
-    const iz = Math.floor(focus.z / CELL);
+    const seen = new Set();
     const n = Math.ceil(RADIUS / CELL);
-    for (let i = ix - n; i <= ix + n; i++) {
-      for (let k = iz - n; k <= iz + n; k++) {
-        for (const bay of this.cells.get(`${i},${k}`) ?? []) {
-          if (bay.car || bay.bad) continue;
-          const d = Math.hypot(bay.x - focus.x, bay.z - focus.z);
-          if (d >= NEAR && d <= RADIUS) bays.push({ bay, d });
+    for (const f of [focus, ...extra]) {
+      const ix = Math.floor(f.x / CELL);
+      const iz = Math.floor(f.z / CELL);
+      for (let i = ix - n; i <= ix + n; i++) {
+        for (let k = iz - n; k <= iz + n; k++) {
+          for (const bay of this.cells.get(`${i},${k}`) ?? []) {
+            if (bay.car || bay.bad || seen.has(bay)) continue;
+            const d = Math.min(...[focus, ...extra].map((q) => Math.hypot(bay.x - q.x, bay.z - q.z)));
+            if (d >= NEAR && d <= RADIUS) {
+              seen.add(bay);
+              bays.push({ bay, d });
+            }
+          }
         }
       }
     }

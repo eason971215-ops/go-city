@@ -10,6 +10,7 @@ import { seatLabel, seatsFor } from '../vehicles/Seats.js';
 import { Signal } from './Signal.js';
 import { RemotePolice } from './RemotePolice.js';
 import { RemoteCars, buildShadowCar } from './RemoteCars.js';
+import { SharedTraffic } from './SharedTraffic.js';
 import { DRIVING, RIDING, SEATED, STAND, applyPose } from '../player/Poses.js';
 import { seatEye } from '../vehicles/Seats.js';
 import './net.css';
@@ -410,6 +411,7 @@ export class Multiplayer {
     this._envTimer = 0;
     this.noWeapons = false; // 房主設定「禁止武器」：這個世界裡誰都不能拿武器
     this.riding = null; // 坐在別的玩家的車上：{ id, car, seat, borrowed }
+    this.shared = new SharedTraffic(this); // 靠近的玩家看到同一批路上的車和路人
     this.rideNear = null; // 旁邊可以坐的別人的車（畫面提示「F 坐 ○○ 的車」）
     this.onChange = null; // 手機 App 重畫
   }
@@ -534,6 +536,7 @@ export class Multiplayer {
       p.cars?.clear();
     }
     this.players.clear();
+    this.shared.clear();
     this._hideTakenCars(true);
     this.rideNear = null;
     if (this.game.minimap) this.game.minimap.players = [];
@@ -602,6 +605,9 @@ export class Multiplayer {
     } else if (data.t === 'cars') {
       this._onCars(data);
       this._broadcast(data, link);
+    } else if (data.t === 'traffic') {
+      this.shared.receive(data);
+      this._broadcast(data, link);
     } else if (data.t === 'hit') {
       if (data.to === this.id) this._onHit(data);
       else this._linkOf(data.to)?.send(data);
@@ -620,7 +626,9 @@ export class Multiplayer {
   }
 
   _env() {
-    return { hour: this.game.dayNight.hour, weather: this.game.weather.state };
+    const w = this.game.weather;
+    // 房主跟著台北現在的天氣：雲量、雨量、氣溫也一起傳（大家看到一樣亮、一樣的雲）
+    return { hour: this.game.dayNight.hour, weather: w.state, live: w._live ? { ...w._live, state: w.state } : null };
   }
 
   // ---------- 加入的人 ----------
@@ -670,6 +678,7 @@ export class Multiplayer {
     else if (data.t === 'fx') this._onFx(data);
     else if (data.t === 'cops') this._onCops(data);
     else if (data.t === 'cars') this._onCars(data);
+    else if (data.t === 'traffic') this.shared.receive(data);
     else if (data.t === 'rules') this._applyRules(data);
     else if (data.t === 'hit' && data.to === this.id) this._onHit(data);
     else if (data.t === 'end') {
@@ -689,13 +698,18 @@ export class Multiplayer {
     const g = this.game;
     g.sync.time = false;
     g.sync.weather = false;
-    g.weather.clearLive?.();
+    const live = env.live;
+    if (live && typeof live === 'object' && Number.isFinite(live.overcast)) {
+      const now = g.weather._live;
+      const same = now && now.label === live.label && Math.abs(now.temperature - live.temperature) < 0.1 && Math.abs(now.overcast - live.overcast) < 0.01;
+      if (!same) g.weather.setLive({ label: String(live.label ?? ''), overcast: +live.overcast || 0, rain: +live.rain || 0, wind: +live.wind || 0, thunder: Boolean(live.thunder), temperature: +live.temperature || 20, state: live.state ?? env.weather });
+    } else g.weather.clearLive?.();
     if (Number.isFinite(env.hour)) {
       let d = env.hour - g.dayNight.hour;
       d = ((d + 36) % 24) - 12;
       if (Math.abs(d) > 0.05) g.dayNight.setHour(env.hour);
     }
-    if (env.weather && g.weather.state !== env.weather) g.weather.set(env.weather, false);
+    if (!live && env.weather && g.weather.state !== env.weather) g.weather.set(env.weather, false);
   }
 
   // ---------- 玩家、聊天 ----------
@@ -785,6 +799,10 @@ export class Multiplayer {
     }
     this._sendCops(dt);
     this._sendCars(dt);
+    const g0 = this.game;
+    if (g0.mode === 'driving' && g0.seat === 'driver' && g0.vehicle && !this.riding) this.shared.noteTaken(g0.vehicle);
+    this.shared.update(dt);
+    if (!this.shared.leaderId) this.shared.hideTaken();
     this._updateRide();
     this._seatAvatars(inside);
     this._hideTakenCars();
@@ -840,6 +858,7 @@ export class Multiplayer {
     }
     for (const car of this._hidden ?? []) {
       if (hide.has(car)) continue;
+      if (this.shared?.hidden.has(car)) continue; // 共用車流藏起來的車：由 SharedTraffic 管
       const at = this._parkAt?.get(car);
       if (at && !clear) car.place(at.x, at.y, at.z, at.yaw); // 停在他下車的地方（離開世界時就放回原位）
       this._parkAt?.delete(car);
@@ -1209,7 +1228,7 @@ export class Multiplayer {
   _myState() {
     const g = this.game;
     const r = (v) => Math.round(v * 100) / 100;
-    const s = { t: 's', id: this.id, st: g.police?.stars || 0 };
+    const s = { t: 's', id: this.id, st: g.police?.stars || 0, lead: this.shared?.leaderId ?? this.id, h: this.role === 'host' ? 1 : 0, tk: this.shared ? [...this.shared.claimed] : [] };
     const car = g.vehicle;
     if (g.interiors?.active) s.m = 'none';
     else if (this.riding && car === this.riding.car) Object.assign(s, { m: 'ride', of: this.riding.id, seat: this.riding.seat, x: r(car.position.x), y: r(car.position.y), z: r(car.position.z) });

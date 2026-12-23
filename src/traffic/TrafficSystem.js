@@ -1390,7 +1390,8 @@ export class TrafficSystem {
   /** 離玩家太遠（而且玩家看不到）的車，移到玩家附近另一條路上 */
   _recycle(ctx) {
     const cfg = this.config;
-    const focus = ctx.focus;
+    const extra = ctx.extra ?? []; // [多人連線] 跟著我的玩家：他們附近的車也要留著，新車也會出現在他們附近
+    const focus = extra.length ? nearestFocus(ctx.focus, extra) : ctx.focus;
     const view = this.view;
     view.read(ctx.camera);
     if (this.osm) this.network.recheckParked?.(this.vehicles.cars); // [車流] 路邊停的車開走了：那條車道重新開放
@@ -1400,7 +1401,7 @@ export class TrafficSystem {
         continue;
       }
       const p = car.position;
-      const distance = Math.hypot(p.x - focus.x, p.z - focus.z);
+      const distance = focus.distance ? focus.distance(p) : Math.hypot(p.x - focus.x, p.z - focus.z);
       // 司機放棄的車：停穩後試著回到最近的車道繼續開；回不去、擋在路上太久，就等玩家看不到時移走
       if (!car.ai && car.lost) {
         car.lostTime += RECYCLE_INTERVAL;
@@ -1422,7 +1423,7 @@ export class TrafficSystem {
       // [車流] 一直停著不動（互相讓、排在塞死的路口後面）：玩家看不到就移走；停太久看得到也移走
       else if (car.ai && car.ai.still > STILL_FORCE && distance > STUCK_FORCE_DISTANCE) move = true;
       else if (car.ai && car.ai.still > STILL_HIDDEN && distance > 40) move = !view.visible(p.x, p.y + 1, p.z);
-      if (move) this._spawn(car, focus, cfg.spawnMin, cfg.spawnMax, true);
+      if (move) this._spawn(car, focus.pick ? focus.pick(this.rand) : focus, cfg.spawnMin, cfg.spawnMax, true);
     }
   }
 
@@ -1617,4 +1618,15 @@ export class TrafficSystem {
     this.vehicles.refresh(car);
   }
 
+}
+
+/** [多人連線] 好幾個玩家：距離算最近的那一個；新車隨機出現在其中一個人附近（沒人看得到的地方） */
+function nearestFocus(main, extra) {
+  const all = [main, ...extra];
+  return {
+    x: main.x,
+    z: main.z,
+    distance: (p) => Math.min(...all.map((f) => Math.hypot(p.x - f.x, p.z - f.z))),
+    pick: (rand) => all[Math.floor(rand.next() * all.length)] ?? main,
+  };
 }
