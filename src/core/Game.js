@@ -54,6 +54,7 @@ import { Garage } from '../game/Garage.js'; // [消費] 車行、機車行買的
 import { Belongings } from '../game/Belongings.js'; // [我的東西]
 import { OnlineShop } from '../game/OnlineShop.js'; // [網購]
 import { Festivals } from '../game/Festivals.js'; // [節日活動] 跨年煙火
+import { Multiplayer } from '../net/Multiplayer.js'; // [多人連線]
 import { CameraMode, Flashlight } from '../ui/CameraApp.js'; // [相機] 手機拍照、錄影、手電筒
 import { Boarding } from '../vehicles/Boarding.js'; // [上下車] 上車、下車、搶車、綁架的動作
 import { PoliceSystem } from '../police/PoliceSystem.js'; // [警察] 通緝星等、罰單簡訊、警車追捕、搶劫、綁架
@@ -531,6 +532,7 @@ export class Game {
     this.festivals = new Festivals(this); // [節日活動] 跨年 101 煙火（要在手機之前：手機的「活動」App）
     this.cameraMode = new CameraMode(this); // [相機] 手機的「相機」App（拍照、錄影）
     this.flashlight = new Flashlight(this); // [相機] 手機的「手電筒」App、走路時按 L
+    this.multiplayer = new Multiplayer(this); // [多人連線] 建立世界、輸入世界代碼加入（要在手機之前：手機的「多人連線」App）
     this.phone = new Phone(this); // [手機] GO Phone（要在兌換碼、設定之後）
     this.police.jail.resume(); // [監獄] 上次還沒關完：回到牢房
 
@@ -650,6 +652,7 @@ export class Game {
     this._updateCharacter(this.playing ? dt : 0);
     this._updateTimeOfDay(dt);
     this.festivals?.update(dt); // [節日活動] 倒數、煙火
+    this.multiplayer?.update(dt); // [多人連線] 別的玩家的位置、送出自己的位置
     this.flashlight?.update(); // [相機] 手電筒跟著鏡頭
     this.navigation.update(dt); // [地圖導航] 剪掉走過的路線、偏離時重新規劃、抵達提示（要在小地圖更新之前）
     this._updateMissions(dt);
@@ -1407,6 +1410,7 @@ export class Game {
   /** [消費] 角色的樣子：衣服＋配件（鞋子、包包）＋髮型（Outfits.js 的 lookColors；都是預設值時用原本的樣子） */
   _applyLook() {
     this.character.setColors(this.police?.jail.look ?? lookColors(this.life.data)); // [監獄] 服刑中穿囚服
+    this.multiplayer?.lookChanged(); // [多人連線] 別人也看到新衣服
   }
 
   /** [消費] 買了房子：新家變成小地圖上的「家」、昏倒醒來和下次打開遊戲的地方，然後直接走進新家 */

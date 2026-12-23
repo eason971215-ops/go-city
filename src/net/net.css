@@ -1,0 +1,100 @@
+/* [多人連線] GO Phone 的「多人連線」App */
+.gophone-net .net-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8em;
+}
+.net-card {
+  padding: 0.9em 1em;
+  border-radius: 1.1em;
+  background: linear-gradient(160deg, rgba(30, 110, 190, 0.5), rgba(18, 28, 64, 0.78));
+  display: flex;
+  flex-direction: column;
+  gap: 0.5em;
+}
+.net-title {
+  font-size: 1.12em;
+  font-weight: 800;
+}
+.net-label {
+  font-size: 0.85em;
+  opacity: 0.75;
+}
+.net-about,
+.net-foot,
+.net-role {
+  margin: 0;
+  font-size: 0.85em;
+  line-height: 1.45;
+  opacity: 0.8;
+}
+.net-row {
+  display: flex;
+  gap: 0.5em;
+}
+.net-input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.55em 0.75em;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 0.8em;
+  background: rgba(0, 0, 0, 0.35);
+  color: #fff;
+  font: inherit;
+  user-select: text;
+  -webkit-user-select: text;
+  touch-action: manipulation;
+}
+.net-code {
+  letter-spacing: 0.25em;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+.net-status {
+  margin: 0;
+  padding: 0.6em 0.8em;
+  border-radius: 0.8em;
+  background: rgba(255, 190, 70, 0.18);
+  color: #ffd98a;
+  font-size: 0.9em;
+}
+.net-codebig {
+  font-size: 2.2em;
+  font-weight: 900;
+  letter-spacing: 0.22em;
+  text-align: center;
+  color: #8fe3ff;
+}
+.net-player {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5em;
+  padding: 0.35em 0;
+}
+.net-empty {
+  font-size: 0.85em;
+  opacity: 0.6;
+}
+.net-chat {
+  max-height: 11em;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3em;
+  font-size: 0.9em;
+}
+.net-msg b {
+  margin-right: 0.4em;
+  color: #8fe3ff;
+}
+.net-msg.is-mine b {
+  color: #b9f5c8;
+}
+.net-msg.is-system {
+  opacity: 0.65;
+  font-style: italic;
+}
+.net-leave {
+  background: rgba(220, 60, 60, 0.35);
+}

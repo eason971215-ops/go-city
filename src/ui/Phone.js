@@ -4,6 +4,7 @@ import './phone.css';
 import { CasinoApp } from './CasinoApp.js'; // [娛樂場] 拉霸機、21 點、輪盤、百家樂、骰寶（有警語和說明書）
 import { BusApp } from './BusApp.js'; // [公車到站]
 import { FestivalApp } from '../game/Festivals.js'; // [節日活動]
+import { MultiplayerApp } from './MultiplayerApp.js'; // [多人連線]
 import { GalleryApp } from './CameraApp.js'; // [相機] 相簿
 
 /**
@@ -36,6 +37,7 @@ const APPS = [
   { id: 'camera', name: '相機', glyph: '📷', bg: 'linear-gradient(150deg, #5c6b80, #222a36)' }, // [相機] 拍照、錄影
   { id: 'gallery', name: '相簿', glyph: '🖼', bg: 'linear-gradient(150deg, #ffcf5c, #ff6f61)' }, // [相機]
   { id: 'flashlight', name: '手電筒', glyph: '🔦', bg: 'linear-gradient(150deg, #48506a, #12151f)' }, // [相機] 走路時也可以按 L
+  { id: 'net', name: '多人連線', glyph: '🌏', bg: 'linear-gradient(150deg, #5ad0ff, #2a52d8)' }, // [多人連線] 建立世界、輸入代碼加入
   { id: 'events', name: '活動', glyph: '🎆', bg: 'linear-gradient(150deg, #ff7ab6, #6a3df0)' }, // [節日活動] 跨年煙火
   { id: 'shop', name: 'GO 購物', glyph: '🛒', bg: 'linear-gradient(150deg, #5be3a0, #1f9d63)' }, // [網購] 吃的、用品、武器、車、房子送到家
   { id: 'items', name: '我的東西', glyph: '🎒', bg: 'linear-gradient(150deg, #b58cff, #6a4bd8)' }, // [我的東西]
@@ -204,6 +206,10 @@ export class Phone {
     this.festivalApp = new FestivalApp(this); // [節日活動]
     this.views.events = this.festivalApp.build();
     this.galleryApp = new GalleryApp(this); // [相機]
+    if (this.game.multiplayer) {
+      this.netApp = new MultiplayerApp(this); // [多人連線]
+      this.views.net = this.netApp.build();
+    }
     this.views.gallery = this.galleryApp.build();
     if (this.game.messages) this.views.sms = this.game.messages.buildView(this); // [警察]
     for (const [id, el] of Object.entries(this.views)) {
@@ -274,6 +280,7 @@ export class Phone {
     if (view === 'bus') this.busApp.fill(); // [公車到站]
     if (view === 'events') this.festivalApp.fill(); // [節日活動]
     if (view === 'gallery') this.galleryApp.fill(); // [相機]
+    if (view === 'net') this.netApp?.fill(); // [多人連線]
     if (view === 'sms') this.game.messages?.fill(); // [警察]
     this._updateStatus();
   }
@@ -1216,6 +1223,15 @@ export class Phone {
     if (!this.isOpen) return;
     const code = event.code;
     if (event.ctrlKey || event.metaKey || event.altKey || /^F\d+$/.test(code)) return; // 瀏覽器的快速鍵照常
+    const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement;
+    if (typing) {
+      // [多人連線] 在手機裡打字（聊天、世界代碼）：按鍵交給輸入框（K、Backspace、空白鍵照常打字），Esc 只是不打了
+      if (code === 'Escape') {
+        event.preventDefault();
+        event.target.blur();
+      }
+      return;
+    }
     event.stopPropagation(); // 手機開著：按鍵不傳給遊戲（放開按鍵照樣傳，按鍵才不會卡住）
     if (event.repeat) {
       event.preventDefault();
