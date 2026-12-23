@@ -610,6 +610,7 @@ export class Game {
         if (input.wasPressed('KeyB') && this.mode === 'onFoot') this.belongings?.open(); // [我的東西] B：穿戴、使用買的東西
         if (input.wasPressed('KeyJ')) this._onJobKey(); // [打工] J：打工選單
         if (input.wasPressed('KeyK') && !this.cameraMode?.active) this.phone.open(); // [手機] K：拿出手機
+        if (input.wasPressed('Digit0') || input.wasPressed('Numpad0') || input.wasPressed('Home')) this.goHome(); // [回家] 0：一鍵傳送回家
         }
         if (input.wasPressed('KeyN')) {
           // [地圖導航] 聲音開關改用 N（M 給地圖用）
@@ -1433,6 +1434,40 @@ export class Game {
       if (!this._enterInterior(door)) this._placePlayer(this._doorSpot(door));
       this.hud.showToast(`搬進新家了！${door.address || ''}。原本的房子還是你的（按 B → 我的房子）`, 4800);
     });
+  }
+
+  /**
+   * [回家] 一鍵傳送回家（0 鍵、手機上的「回家」按鈕）：淡出淡入，直接走進家裡。
+   * 被通緝、坐牢、打工、開飛機、坐公車、在捷運站裡時不能傳送（不然可以用來逃跑、逃票）。回傳 true = 開始傳送
+   */
+  goHome() {
+    const home = this._home;
+    const no = (text) => {
+      this.hud.showToast(text, 2400);
+      return false;
+    };
+    if (this._transition || this._busy) return false;
+    if (!home) return no('你還沒有家（打開手機 → GO 購物可以買房子）');
+    if (this.police?.jail?.active) return no('你在坐牢，不能回家');
+    if ((this.police?.stars ?? 0) > 0) return no('被通緝時不能傳送回家，先甩掉警察');
+    if (this.jobs?.active) return no('打工中不能傳送回家（按 J 可以結束打工）');
+    if (this.transit?.pilot?.active) return no('開飛機時不能傳送回家，先降落下飛機');
+    if (this.transit?.busRide?.riding) return no('坐公車時不能傳送回家，先下車');
+    const inside = this.interiors.active;
+    const variant = this.interiors.variant;
+    if (inside && (variant === 'flight')) return no('飛行中不能傳送回家');
+    if (inside && (variant === 'train' || variant === 'arrive' || variant === 'transfer' || this.interiors.door?.mrt)) return no('在捷運站裡不能傳送回家，先出站');
+    if (inside && !variant && this.interiors.door?.id === home.id) return no('你已經在家裡了');
+    this._startTransition(() => {
+      if (this.mode === 'driving') {
+        if (this.multiplayer?.riding) this.multiplayer._stopRide(); // [多人連線] 坐朋友的車：先下車
+        this._leaveVehicle(); // 車子留在原地（回家後可以用鑰匙架把超跑叫過來）
+      }
+      this._leaveInterior();
+      if (!this._enterInterior(home)) this._placePlayer(this._doorSpot(home));
+      this.hud.showToast(`回到家了：${home.address || '我的家'}`, 2400);
+    });
+    return true;
   }
 
   /** [P1 超跑] 家裡的鑰匙架：把 V8 油電超跑叫到家門口附近的路邊 */
