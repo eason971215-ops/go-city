@@ -212,6 +212,7 @@ export class Teleporter {
           const pz = z + Math.sin(a) * r;
           const ground = world.groundHeightAt(px, pz);
           const y = world.collision.topAt(px, pz, ground + 0.6, ground);
+          if (world.collision.solidAt(px, pz, y + 0.65, y + 1.5)) continue; // 在建築裡面：四面都是牆，傳進去就出不來
           if (!motor.fits(px, y, pz, player.radius + 0.15, player.height)) continue;
           const spot = { x: px, y, z: pz };
           if (world.roadArea && world.roadArea.depth(px, pz).depth > -0.4) {
