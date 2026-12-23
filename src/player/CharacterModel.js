@@ -1,4 +1,4 @@
-import { BoxGeometry, ConeGeometry, CylinderGeometry, DoubleSide, Euler, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, Quaternion } from 'three';
+import { AdditiveBlending, BoxGeometry, CanvasTexture, ConeGeometry, CylinderGeometry, DoubleSide, Euler, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, Quaternion, Sprite, SpriteMaterial } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp, damp, dampAngle, lerp } from '../utils/math.js';
 import { addNightFill } from '../utils/nightFill.js';
@@ -170,6 +170,8 @@ export class CharacterModel {
     this.holdingPhone = false;
     this._phoneHold = 0;
     this._phoneMesh = null; // 第一次拿出手機才建立（店員、客人用不到）
+    this.holdingTorch = false; // [相機] 手電筒：手機拿在手上往前照，背面的閃光燈亮著
+    this._torchHold = 0;
   }
 
   /** 室內的人物：'stand' 站著、'sit' 坐在椅子上 */
@@ -267,11 +269,25 @@ export class CharacterModel {
     this._run = damp(this._run, clamp((speed - 4.8) / 4, 0, 1), 6, dt);
     this._air = damp(this._air, player.onGround ? 0 : 1, player.onGround ? 14 : 8, dt);
     this._phoneHold = damp(this._phoneHold, this.holdingPhone ? 1 : 0, 10, dt); // [手機]
-    if (this.holdingPhone && !this._phoneMesh) {
+    this._torchHold = damp(this._torchHold, this.holdingTorch && !this.holdingPhone ? 1 : 0, 10, dt); // [相機] 手電筒
+    if ((this.holdingPhone || this.holdingTorch) && !this._phoneMesh) {
       this._phoneMesh = createPhoneMesh();
       this.rightArm.elbow.add(this._phoneMesh);
     }
-    if (this._phoneMesh) this._phoneMesh.visible = this._phoneHold > 0.5;
+    if (this._phoneMesh) {
+      this._phoneMesh.visible = Math.max(this._phoneHold, this._torchHold) > 0.5;
+      this._phoneMesh.userData.led.visible = this.holdingTorch; // 閃光燈的亮點
+      // 手電筒：手機繞著手掌轉成直立、背面（閃光燈）朝前
+      const tilt = this._torchHold * TORCH_TILT;
+      const m = this._phoneMesh;
+      if (m.rotation.x !== tilt) {
+        m.rotation.x = tilt;
+        const c = Math.cos(tilt);
+        const sn = Math.sin(tilt);
+        // 繞著 (0, HAND_Y, HAND_Z) 轉：位置要補回來，手機才會留在手上
+        m.position.set(0, HAND_Y - (HAND_Y * c - HAND_Z * sn), HAND_Z - (HAND_Y * sn + HAND_Z * c));
+      }
+    }
     // [我的東西] 撐傘：左手舉在胸前，傘柄保持直立
     this._umbrellaHold = damp(this._umbrellaHold ?? 0, this._umbrellaColor ? 1 : 0, 9, dt);
     if (this._umbrellaColor && !this._umbrella) {
@@ -342,6 +358,14 @@ export class CharacterModel {
       spreadR = lerp(spread, 0.22, hold);
     }
 
+    // [相機] 手電筒：右手往前伸，手機背面朝前照路
+    const torch = this._torchHold * (1 - air) * (1 - hold);
+    if (torch > 0) {
+      shoulderR = lerp(shoulderR, 1.15, torch);
+      elbowR = lerp(elbowR, 0.55, torch);
+      spreadR = lerp(spreadR, 0.12, torch);
+    }
+
     const umbrella = (this._umbrellaHold ?? 0) * (1 - air);
     let spreadL = spread;
     if (umbrella > 0.01) {
@@ -403,6 +427,26 @@ function createUmbrella() {
 }
 
 /** [手機] 玩家手上的 GO Phone：大螢幕、細邊框、背面三顆鏡頭（和路人的手機同一款，見 PedestrianModel.js） */
+const TORCH_TILT = Math.PI / 2; // [相機] 手電筒時手機轉幾度
+const HAND_Y = -0.3;
+const HAND_Z = -0.05;
+let glow = null;
+/** 圓形光暈的貼圖（中間白、往外透明） */
+function glowTexture() {
+  if (glow) return glow;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.25, 'rgba(255,245,215,0.7)');
+  g.addColorStop(1, 'rgba(255,240,200,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  glow = new CanvasTexture(canvas);
+  return glow;
+}
+
 function createPhoneMesh() {
   const group = new Group();
   group.name = 'PlayerPhone';
@@ -420,5 +464,16 @@ function createPhoneMesh() {
   for (const [x, y] of [[-0.024, -0.351], [-0.024, -0.369], [-0.006, -0.36]]) {
     add(new CylinderGeometry(0.0068, 0.0068, 0.004, 10).rotateX(Math.PI / 2), lens, x, y, -0.0445);
   }
+  // [相機] 閃光燈：手電筒打開時亮（白色小點＋光暈，遠遠也看得到）
+  const led = new Group();
+  led.position.set(-0.006, -0.342, -0.0425);
+  const dot = new Mesh(new CylinderGeometry(0.005, 0.005, 0.003, 10).rotateX(Math.PI / 2), new MeshBasicMaterial({ color: '#ffffff', toneMapped: false }));
+  led.add(dot);
+  const halo = new Sprite(new SpriteMaterial({ map: glowTexture(), color: '#fff4d6', blending: AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false }));
+  halo.scale.set(0.16, 0.16, 0.16);
+  led.add(halo);
+  led.visible = false;
+  group.add(led);
+  group.userData.led = led;
   return group;
 }

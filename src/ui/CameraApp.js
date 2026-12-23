@@ -375,18 +375,21 @@ export class Flashlight {
     const game = this.game;
     // 走路時按 L（開車時 L 是車燈）
     if (game.playing && game.mode === 'onFoot' && !game.phone?.isOpen && game.input.wasPressed('KeyL')) this.toggle();
+    const inside = game.interiors?.active;
+    // 手機拿在手上往前照（走路時看得到；拿出手機看畫面時改成看手機的姿勢）
+    if (game.character) game.character.holdingTorch = this.on && game.mode === 'onFoot' && !inside;
     const light = this.light;
     if (!light) return;
-    const inside = game.interiors?.active;
     light.intensity = this.on && !inside ? 110 : 0;
     if (!this.on) return;
     const camera = game.camera;
     camera.getWorldPosition(light.position);
     camera.getWorldDirection(this._dir);
     // 第三人稱：燈從角色胸前出去（不是從鏡頭）
-    if (game.mode === 'onFoot' && game.view === 'third' && game.player?.position) {
-      const p = game.player.position;
-      light.position.set(p.x, p.y + 1.4, p.z).addScaledVector(this._dir, 0.9); // 在身體前面，不會照到自己
+    const led = game.character?._phoneMesh?.userData.led;
+    if (game.mode === 'onFoot' && game.view === 'third' && led?.visible && game.character.visible) {
+      led.getWorldPosition(light.position); // 光從手上手機的閃光燈出去
+      light.position.addScaledVector(this._dir, 0.15);
     } else {
       light.position.addScaledVector(this._dir, 0.4);
     }
@@ -445,7 +448,7 @@ export class GalleryApp {
         if (result === 'downloaded') this.game.hud.showToast('已下載到這台裝置', 1800);
       } else if (act === 'delete') {
         await this.gallery.remove(item);
-        this._closeViewer();
+        this.fill(); // 馬上從清單拿掉
       }
     });
     return el;

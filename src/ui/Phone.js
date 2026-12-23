@@ -125,6 +125,7 @@ export class Phone {
     if (game.input.isLocked) game.input.releaseLock(); // 放開滑鼠才能點手機（遊戲照樣在跑，見 Game.js 的 onLockChange）
     window.addEventListener('keydown', this._onKey, true);
     this._justOpened = true; // 同一格的 K 不要又把手機收起來
+    this._openedAt = performance.now();
     game.audio?.chime('toggle');
     return true;
   }
@@ -305,6 +306,8 @@ export class Phone {
       </div>
       <p class="gophone-hint"></p>`;
     el.addEventListener('click', (event) => {
+      // [手機觸控] 剛打開手機的那一下不算：手指按「手機」按鈕放開時，常常剛好落在手機畫面的圖示上（公車捷運）
+      if (performance.now() - (this._openedAt ?? 0) < 450) return;
       const button = event.target.closest('.gophone-app');
       if (button) this._launch(button.dataset.app);
     });
