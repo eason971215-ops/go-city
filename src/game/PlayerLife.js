@@ -241,6 +241,12 @@ export class PlayerLife {
     this.save.markDirty();
   }
 
+  /** [外型] 膚色、臉型 { skin, face }（Outfits.js 的 SKIN_TONES、FACE_SHAPES id） */
+  setAppearance(appearance) {
+    this.data.appearance = appearance;
+    this.save.markDirty();
+  }
+
   /** 配件（鞋子＋包包，Outfits.js 的 GEAR id；null = 拿下來） */
   setGear(id) {
     this.data.gear = id;

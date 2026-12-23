@@ -1,6 +1,8 @@
 import {
   BoxGeometry,
   Color,
+  SphereGeometry,
+  TorusGeometry,
   ConeGeometry,
   CylinderGeometry,
   DoubleSide,
@@ -18,7 +20,7 @@ import {
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp, lerp } from '../utils/math.js';
 import { paintedPart as piece } from '../utils/paint.js';
-import { BEARD_IDS, FACE_GLSL, HAIR_IDS, HEAD_DROP, HEAD_SIZE, JACKET_IDS, NECK, TOP_IDS, part } from '../player/Anatomy.js'; // [人物細緻]
+import { BEARD_IDS, FACE_GLSL, HAIR_IDS, HAT_IDS, HEAD_DROP, HEAD_SIZE, JACKET_IDS, NECK, TOP_IDS, part } from '../player/Anatomy.js'; // [人物細緻]
 import { addNightFill } from '../utils/nightFill.js';
 import { applyPose } from '../player/Poses.js'; // [上下車]
 
@@ -94,6 +96,33 @@ function createProps() {
       piece(new CylinderGeometry(0.019, 0.019, 0.11, 6), WHITE, 0, -0.05, 0), // 握把
     ]),
     umbrellaCanopy: piece(new ConeGeometry(0.6, 0.22, 8, 1, true), WHITE, 0, 0.11, 0),
+    // [職業] 公事包（右手提著，一直保持直立）
+    briefcase: mergeGeometries([
+      piece(new BoxGeometry(0.075, 0.27, 0.38), WHITE, 0, -0.2, 0),
+      piece(new BoxGeometry(0.077, 0.012, 0.382), '#9a9a9a', 0, -0.1, 0), // 蓋子的縫
+      piece(new BoxGeometry(0.012, 0.012, 0.11), '#2a2a2a', 0, -0.045, 0), // 提把
+      piece(new BoxGeometry(0.012, 0.03, 0.012), '#2a2a2a', 0, -0.055, -0.05),
+      piece(new BoxGeometry(0.012, 0.03, 0.012), '#2a2a2a', 0, -0.055, 0.05),
+      piece(new BoxGeometry(0.079, 0.02, 0.03), '#c9a84a', 0, -0.105, -0.12), // 扣環
+      piece(new BoxGeometry(0.079, 0.02, 0.03), '#c9a84a', 0, -0.105, 0.12),
+    ]),
+    // [職業] 籃球（右手拿在腰邊）
+    ball: mergeGeometries([
+      piece(new SphereGeometry(0.12, 14, 10), '#d8661f', 0.11, 0.02, 0),
+      piece(new TorusGeometry(0.121, 0.004, 4, 24), '#2a1a10', 0.11, 0.02, 0),
+      piece(new TorusGeometry(0.121, 0.004, 4, 24).rotateY(Math.PI / 2), '#2a1a10', 0.11, 0.02, 0),
+      piece(new TorusGeometry(0.121, 0.004, 4, 24).rotateX(Math.PI / 2), '#2a1a10', 0.11, 0.02, 0),
+    ]),
+    // [職業] 外送員背的保溫箱
+    deliveryBox: mergeGeometries([
+      piece(new BoxGeometry(0.4, 0.4, 0.34), WHITE, 0, 0.3, 0.27),
+      piece(new BoxGeometry(0.405, 0.05, 0.345), '#bdbdbd', 0, 0.475, 0.27), // 蓋子
+      piece(new BoxGeometry(0.3, 0.12, 0.006), '#f4f1ea', 0, 0.3, 0.443), // 背面的白色方塊（沒有字）
+      strap([0.11, 0.527, -0.127], [0.11, 0.53, 0.1], 0.04, 0.01, [0, 1, 0], '#222222'),
+      strap([-0.11, 0.527, -0.127], [-0.11, 0.53, 0.1], 0.04, 0.01, [0, 1, 0], '#222222'),
+      strap([0.11, 0.527, -0.127], [0.1, 0.2, -0.128], 0.04, 0.008, [0, 0, -1], '#222222'),
+      strap([-0.11, 0.527, -0.127], [-0.1, 0.2, -0.128], 0.04, 0.008, [0, 0, -1], '#222222'),
+    ]),
   };
 }
 
@@ -109,14 +138,23 @@ const shoeOf = (look) => (look.shoe === 'leather' || look.shoe === 'heel' ? 'lea
 const PARTS = [{ name: 'head', at: 'head', main: 'skin', alt: 'hair', when: () => true }];
 for (const id of HAIR_IDS) PARTS.push({ name: `hair:${id}`, at: 'head', main: 'hair', when: (l) => !l.helmet && (HAIR_IDS.includes(l.hairStyle) ? l.hairStyle : 'short') === id, shadow: ['long', 'wavy', 'puff', 'bob', 'bobFringe'].includes(id) });
 for (const id of BEARD_IDS) PARTS.push({ name: `beard:${id}`, at: 'head', main: 'hair', when: (l) => l.beard === id && !l.mask, shadow: false });
-for (const name of ['mask', 'cap', 'glasses', 'helmet']) PARTS.push({ name, at: 'head', main: name, when: (l) => Boolean(l[name]), shadow: name === 'cap' || name === 'helmet' });
+for (const name of ['mask', 'cap', 'glasses', 'helmet']) PARTS.push({ name, at: 'head', main: name, when: (l) => Boolean(l[name]) && (name !== 'cap' || !l.hat), shadow: name === 'cap' || name === 'helmet' });
+for (const id of HAT_IDS) PARTS.push({ name: `hat:${id}`, at: 'head', main: 'hatColor', when: (l) => l.hat === id && !l.helmet }); // [職業] 安全帽、草帽、毛帽、警帽
 for (const body of ['man', 'woman']) {
   const is = (l) => (l.woman ? 'woman' : 'man') === body;
   for (const id of TOP_IDS) PARTS.push({ name: `top:${id}:${body}`, at: 'torso', main: 'shirt', alt: 'accent', when: (l) => is(l) && (TOP_IDS.includes(l.top) ? l.top : 'tee') === id });
   for (const id of JACKET_IDS) PARTS.push({ name: `jacket:${id}:${body}`, at: 'torso', main: 'jacket', when: (l) => is(l) && l.jacket && (l.jacketStyle ?? 'open') === id });
   PARTS.push({ name: `pelvis:${body}`, at: 'pelvis', main: 'pants', when: is });
+  // [職業] 胸前的東西：領帶、蝴蝶結、聽診器、相機
+  for (const id of ['tie', 'bowtie', 'stethoscope', 'camera']) PARTS.push({ name: `wear:${id}:${body}`, at: 'torso', main: id, when: (l) => is(l) && Boolean(l[id]), shadow: false });
 }
-PARTS.push({ name: 'backpack', at: 'torso', main: 'backpack', when: (l) => Boolean(l.backpack) }, { name: 'bag', at: 'torso', main: 'bag', when: (l) => Boolean(l.bag) });
+PARTS.push({ name: 'backpack', at: 'torso', main: 'backpack', when: (l) => Boolean(l.backpack) && !l.deliveryBox }, { name: 'bag', at: 'torso', main: 'bag', when: (l) => Boolean(l.bag) });
+PARTS.push(
+  { name: 'wear:chain', at: 'torso', main: 'chain', when: (l) => Boolean(l.chain), shadow: false },
+  { name: 'deliveryBox', at: 'torso', main: 'deliveryBox', when: (l) => Boolean(l.deliveryBox) },
+  { name: 'briefcase', at: 'carry', main: 'briefcase', when: (l) => Boolean(l.briefcase) && !l.shopping && !l.phone },
+  { name: 'ball', at: 'carry', main: null, when: (l) => Boolean(l.ball) && !l.shopping && !l.phone },
+);
 for (const id of ['pleated', 'straight', 'long']) PARTS.push({ name: `skirt:${id}`, at: 'pelvis', main: 'pants', when: (l) => l.skirt === id });
 for (const id of ['long', 'short', 'puffy']) PARTS.push({ name: `upperArm:${id}`, at: 'shoulder', main: 'arm', alt: 'skin', when: (l) => sleeveOf(l) === id, sides: [-1, 1] });
 for (const id of ['long', 'bare', 'puffy']) for (const side of [-1, 1]) PARTS.push({ name: `forearm:${id}:${side}`, at: 'elbow', main: 'sleeve', alt: 'skin', when: (l) => (sleeveOf(l) === 'short' ? 'bare' : sleeveOf(l)) === id, sides: [side] });
@@ -465,7 +503,7 @@ export class PedestrianCrowd {
       _armQ.setFromEuler(this.shoulders[0].rotation).multiply(_elbowQ.setFromEuler(this.elbows[0].rotation));
       this.umbrella.quaternion.copy(_armQ.invert()).multiply(UMBRELLA_TILT);
     }
-    if (look.shopping) {
+    if (look.shopping || look.briefcase || look.ball) {
       // [人物細節] 購物袋：抵消右手的旋轉，袋子一直往下垂
       _armQ.setFromEuler(this.shoulders[1].rotation).multiply(_elbowQ.setFromEuler(this.elbows[1].rotation));
       this.carry.quaternion.copy(_armQ.invert());

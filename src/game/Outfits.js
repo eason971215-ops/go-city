@@ -90,6 +90,34 @@ export const HAIR_COLORS = [
   { id: 'pink', name: '粉紅色', color: '#e07aa6' },
 ];
 
+/** [外型] 膚色（我的東西 → 外型，免費換） */
+export const SKIN_TONES = [
+  { id: 'fair', name: '白皙', color: '#f3d0b0' },
+  { id: 'light', name: '偏白', color: '#ebc29e' },
+  { id: 'medium', name: '自然', color: '#e2b48d' },
+  { id: 'tan', name: '小麥色', color: '#cf9a70' },
+  { id: 'brown', name: '健康黝黑', color: '#a8714b' },
+  { id: 'deep', name: '深色', color: '#6f4630' },
+];
+
+/** [外型] 臉型（給 Anatomy 的 morphFace：a 下巴寬、下巴長、鼻子寬、鼻子高；b 眼睛大小、眼距、眉毛高低、嘴巴寬；head 頭的寬、高、深） */
+export const FACE_SHAPES = [
+  { id: 'default', name: '原本的臉', detail: '一開始的樣子', face: { a: [0.02, 0.001, 0, 0.02], b: [0.04, 0, 0, 0.04], head: [1, 1, 1] } },
+  { id: 'round', name: '圓臉', detail: '臉圓圓的、眼睛大', face: { a: [0.14, -0.006, 0.12, -0.1], b: [0.2, 0.002, 0.002, 0.05], head: [1.07, 0.96, 1.02] } },
+  { id: 'oval', name: '瓜子臉', detail: '下巴尖、臉比較窄', face: { a: [-0.16, 0.008, -0.15, 0.15], b: [0.12, -0.002, 0.004, -0.1], head: [0.94, 1.04, 0.98] } },
+  { id: 'square', name: '方臉', detail: '下巴寬、輪廓明顯', face: { a: [0.22, 0.004, 0.15, 0.2], b: [-0.08, 0.002, -0.005, 0.2], head: [1.05, 1, 1.02] } },
+  { id: 'long', name: '長臉', detail: '臉比較長、鼻子挺', face: { a: [-0.06, 0.014, -0.05, 0.35], b: [-0.04, -0.003, 0.006, -0.05], head: [0.96, 1.08, 1] } },
+  { id: 'soft', name: '柔和', detail: '五官小小的、很溫和', face: { a: [-0.05, -0.004, -0.25, -0.3], b: [0.1, 0.004, 0.003, -0.25], head: [1, 0.98, 1] } },
+];
+
+/** [外型] 現在的膚色和臉型 */
+export function currentAppearance(appearance) {
+  return {
+    skin: SKIN_TONES.find((s) => s.id === appearance?.skin) ?? SKIN_TONES[2],
+    face: FACE_SHAPES.find((f) => f.id === appearance?.face) ?? FACE_SHAPES[0],
+  };
+}
+
 /** 用 id 找衣服；找不到（或 null）就是原本的衣服 */
 export function findOutfit(id) {
   return OUTFITS.find((outfit) => outfit.id === id) ?? OUTFITS[0];
@@ -135,6 +163,12 @@ export function lookColors(data) {
     const { style, color } = currentHair(data.hair);
     colors.hair = color.color;
     colors.hairStyle = style.id;
+  }
+  if (data.appearance) {
+    // [外型] 膚色、臉型
+    const { skin, face } = currentAppearance(data.appearance);
+    colors.skin = skin.color;
+    colors.face = face.face;
   }
   const wear = wornLook(data); // [我的東西] 耳機、手錶、飾品、雨傘
   if (Object.keys(wear).length > 0) colors.wear = wear;

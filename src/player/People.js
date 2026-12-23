@@ -145,7 +145,7 @@ export function randomPerson(rand, temperature = 22) {
   const cap = !covered && rand.chance(0.12) ? rand.pick(CAPS) : null;
   const carry = pickWeighted(rand, [[null, 52], ['bag', 24], ['backpack', 24]]);
   const { skin } = body;
-  return {
+  const look = {
     ...body,
     top,
     shirt,
@@ -169,6 +169,117 @@ export function randomPerson(rand, temperature = 22) {
     umbrella: rand.chance(0.6) ? rand.pick(UMBRELLAS) : null, // 有帶傘的人下雨時會撐傘，沒帶的會趕路
     ...clothColors({ skin, shirt, jacket, short, pants, bottom: skirt ? 'skirt' : shorts ? 'shorts' : 'pants', jacketStyle }),
   };
+  return withRole(look, rand, t);
+}
+
+// ---------------------------------------------------------------------------
+// [職業] 一部分路人有職業：看衣服、帽子、拿的東西就知道是做什麼的。
+// 膚色、長相、性別還是隨機抽（和職業無關），只有衣服和配件照職業換。
+
+const HAT_HAIR_MAN = ['short', 'buzz', 'part', 'fringe', 'undercut', 'slick']; // 戴帽子不會穿出來的髮型
+const HAT_HAIR_WOMAN = ['long', 'bob', 'bobFringe', 'lowbun', 'braids', 'short'];
+const SUNGLASSES = '#0e0f12';
+
+/** 戴帽子時換成蓋得住的髮型 */
+function hatHair(look, rand) {
+  const ok = look.woman ? HAT_HAIR_WOMAN : HAT_HAIR_MAN;
+  if (!ok.includes(look.hairStyle)) look.hairStyle = rand.pick(ok);
+}
+
+/** 只換衣服的一部分，其他的照原本的；最後重算袖子、腿的顏色 */
+function dress(look, rand, o) {
+  Object.assign(look, { jacket: null, jacketStyle: null, cap: null, mask: null, shopping: null, briefcase: null, ball: null, chain: null }, o);
+  if (look.bottom !== 'skirt') look.skirt = null;
+  if (look.hat) hatHair(look, rand);
+  if (look.ball || look.briefcase) {
+    look.phone = false;
+    look.screen = null;
+  }
+  Object.assign(look, clothColors({ skin: look.skin, shirt: look.shirt, jacket: look.jacket, short: look.sleeves === 'short', pants: look.pants, bottom: look.bottom === 'wide' ? 'pants' : look.bottom, jacketStyle: look.jacketStyle }));
+  return look;
+}
+
+/** 各種職業：weight 多常見；ok 誰可以（年紀、性別）；make 換衣服 */
+const ROLES = [
+  {
+    id: 'office', name: '上班族', weight: 9, ok: (l) => l.age !== 'old',
+    make: (l, r) => dress(l, r, { top: r.pick(['shirt', 'shirt', 'blouse']), shirt: shift(r, r.pick(['#dfe9f5', '#f4f3ef', '#cfdcec', '#eef0f2']), 0.4), accent: '#f4f3ef', sleeves: r.chance(0.3) ? 'short' : 'long', bottom: l.woman && r.chance(0.4) ? 'skirt' : 'pants', skirt: 'straight', pants: shift(r, r.pick(['#1f2228', '#2c3646', '#3b3f46', '#4b5563']), 0.4), shoe: 'leather', shoes: '#1b1b1d', tie: !l.woman && r.chance(0.35) ? shift(r, r.pick(['#1f3b63', '#7a2e3a', '#3a3f46']), 0.4) : null, phone: r.chance(0.45), backpack: r.chance(0.35) ? '#2b2f36' : null, bag: null }),
+  },
+  {
+    id: 'business', name: '商務人士', weight: 5, ok: (l) => l.age !== 'old',
+    make: (l, r) => {
+      const suit = shift(r, r.pick(['#1f2228', '#1f2a44', '#2b2f36', '#3b3f46']), 0.4);
+      return dress(l, r, { top: 'suit', shirt: suit, accent: r.pick(['#f6f5f1', '#dfe7f2']), pants: suit, bottom: 'pants', sleeves: 'long', shoe: 'leather', shoes: '#141416', glasses: r.chance(0.4) ? SUNGLASSES : l.glasses, briefcase: r.chance(0.6) ? r.pick(['#2b2420', '#1b1b1d', '#5a3c24']) : null, backpack: null, bag: null });
+    },
+  },
+  {
+    id: 'worker', name: '工地工人', weight: 3, ok: (l) => l.age !== 'old',
+    make: (l, r) => dress(l, r, { top: r.pick(['tee', 'polo', 'shirt']), shirt: shift(r, r.pick(['#3b3f46', '#5c6470', '#2b2f36', '#59604f', '#8f98a3']), 0.5), sleeves: r.chance(0.6) ? 'short' : 'long', jacket: r.pick(['#ff7a1a', '#ff8c1f', '#d4f02a', '#c6f03a']), jacketStyle: 'safety', hat: 'hardhat', hatColor: r.pick(['#f6c21c', '#f6c21c', '#f4f4f0', '#ff8a1c', '#3d7cc9']), bottom: 'pants', pants: shift(r, r.pick(['#59604f', '#6b5a3e', '#4b4f45', '#3b4a5c']), 0.5), shoe: 'boot', shoes: shift(r, '#6b4a2f', 0.5), glasses: null, backpack: null, bag: null, umbrella: null }),
+  },
+  {
+    id: 'police', name: '警察', weight: 1.5, ok: (l) => l.age !== 'old',
+    make: (l, r) => dress(l, r, { top: 'shirt', shirt: '#26324f', accent: '#26324f', sleeves: r.chance(0.5) ? 'short' : 'long', hat: 'police', hatColor: '#1f2a44', bottom: 'pants', pants: '#1c2233', shoe: 'leather', shoes: '#111214', glasses: r.chance(0.2) ? SUNGLASSES : null, backpack: null, bag: null, phone: false, screen: null }),
+  },
+  {
+    id: 'doctor', name: '醫生', weight: 1.5, ok: (l) => l.age !== 'old',
+    make: (l, r) => dress(l, r, { top: 'shirt', shirt: shift(r, r.pick(['#cfdcec', '#dfe9f5', '#f4f3ef']), 0.3), sleeves: 'long', jacket: '#f6f6f3', jacketStyle: 'labcoat', tie: !l.woman && r.chance(0.6) ? shift(r, r.pick(['#1f3b63', '#3a3f46', '#7a2e3a']), 0.4) : null, stethoscope: '#ffffff', bottom: 'pants', pants: shift(r, r.pick(['#1f2228', '#2c3646', '#4b5563']), 0.4), shoe: 'leather', shoes: '#1b1b1d', backpack: null, bag: null }),
+  },
+  {
+    id: 'student', name: '學生', weight: 6, ok: (l) => l.age === 'young',
+    make: (l, r) => {
+      const navy = shift(r, r.pick(['#1f2a44', '#24304f', '#3a4a6b']), 0.3);
+      return dress(l, r, { top: 'shirt', shirt: '#f6f6f3', accent: '#f6f6f3', sleeves: r.chance(0.6) ? 'short' : 'long', bowtie: l.woman ? r.pick([navy, '#8c2f3a']) : null, tie: !l.woman && r.chance(0.3) ? navy : null, bottom: l.woman ? 'skirt' : 'pants', skirt: 'pleated', pants: l.woman ? navy : shift(r, r.pick(['#1f2a44', '#c9b48a', '#2b2f36']), 0.3), shoe: 'leather', shoes: '#1b1b1d', backpack: shift(r, r.pick(['#1f2228', '#2f3e5c', '#3d7cc9', '#7a2e3a']), 0.4), bag: null, glasses: l.glasses });
+    },
+  },
+  {
+    id: 'delivery', name: '外送員', weight: 2, ok: (l) => l.age !== 'old',
+    make: (l, r) => {
+      const color = r.pick(['#c8322f', '#e2552b', '#2f9e6e', '#d94f70', '#f2c14e']);
+      return dress(l, r, { top: 'zip', shirt: color, accent: '#1f2228', sleeves: 'long', cap: r.chance(0.6) ? color : null, deliveryBox: color, bottom: 'pants', pants: '#1f2228', shoe: 'sneaker', shoes: shift(r, r.pick(['#f3f3f0', '#b8323a', '#1b1b1d']), 0.3), backpack: null, bag: null });
+    },
+  },
+  {
+    id: 'tourist', name: '觀光客', weight: 3,
+    make: (l, r) => dress(l, r, { top: r.pick(['tee', 'print', 'blouse', 'shirt']), shirt: shift(r, r.pick(['#f4f1ea', '#e9e2d0', '#7fb2dd', '#f2c14e', '#eaa3b6', '#8fbf4d'])), sleeves: 'short', hat: r.chance(0.6) ? 'sunhat' : null, hatColor: r.pick(['#d9c08a', '#e8d6a8', '#c9a46a', '#f1ead8']), cap: r.chance(0.3) ? r.pick(CAPS) : null, camera: r.chance(0.75) ? '#ffffff' : null, bottom: l.woman ? r.pick(['skirt', 'shorts', 'wide']) : r.pick(['shorts', 'pants']), skirt: 'long', pants: shift(r, r.pick(['#c9b48a', '#e8e4da', '#7d98b8', '#a89a80', '#e9e2d0'])), shoe: 'sneaker', shoes: '#f3f3f0', glasses: r.chance(0.5) ? SUNGLASSES : l.glasses, backpack: r.chance(0.5) ? shift(r, r.pick(BAGS), 0.4) : null, umbrella: null }),
+  },
+  {
+    id: 'athlete', name: '運動員', weight: 2, ok: (l) => l.age === 'young',
+    make: (l, r) => {
+      const color = r.pick(['#c8322f', '#1f4fa8', '#1d1f24', '#f2c14e', '#2f9e6e', '#7d5ba6']);
+      return dress(l, r, { top: r.pick(['tee', 'stripe']), shirt: color, accent: '#f4f4f2', sleeves: 'short', bottom: 'shorts', pants: color, shoe: 'sneaker', shoes: r.pick(['#f3f3f0', '#1b1b1d', '#e2b13c']), ball: '#ffffff', glasses: null, backpack: null, bag: null, umbrella: null });
+    },
+  },
+  {
+    id: 'biker', name: '重機騎士', weight: 1.5, ok: (l) => l.age !== 'old',
+    make: (l, r) => dress(l, r, { top: r.pick(['tee', 'print']), shirt: shift(r, r.pick(['#1b1c1f', '#2b2f36', '#3b3f46']), 0.3), accent: '#9a9a9a', sleeves: r.chance(0.5) ? 'short' : 'long', jacket: '#16171a', jacketStyle: 'vest', bottom: 'pants', pants: shift(r, r.pick(['#1f2228', '#2c3646', '#34507a']), 0.3), shoe: 'boot', shoes: '#141416', glasses: r.chance(0.6) ? SUNGLASSES : l.glasses, beard: !l.woman && r.chance(0.4) ? r.pick(['goatee', 'full']) : l.beard, backpack: null, bag: null }),
+  },
+  {
+    id: 'street', name: '街頭穿搭', weight: 2.5, ok: (l) => l.age === 'young',
+    make: (l, r) => dress(l, r, { top: 'hoodie', shirt: shift(r, r.pick(['#1b1c1f', '#2b2f36', '#5c6470', '#8f98a3', '#e9e2d0']), 0.3), sleeves: 'long', hat: r.chance(0.35) ? 'beanie' : null, hatColor: shift(r, r.pick(['#1b1c1f', '#3b3f46', '#7a2e3a', '#59604f']), 0.3), cap: r.chance(0.3) ? r.pick(CAPS) : null, chain: r.chance(0.5) ? r.pick(['#c9ced4', '#d8b25a']) : null, bottom: 'wide', pants: shift(r, r.pick(['#1f2228', '#2b2f36', '#59604f', '#3b3f46']), 0.3), shoe: 'sneaker', shoes: '#f3f3f0', backpack: r.chance(0.3) ? '#1b1c1f' : null }),
+  },
+  {
+    id: 'boss', name: '白西裝大老闆', weight: 0.6, ok: (l) => l.age !== 'young',
+    make: (l, r) => dress(l, r, { top: 'suit', shirt: r.pick(['#efeee8', '#e9e2d0', '#d8cfbd']), accent: r.pick(['#2b2f36', '#3b2f2a']), pants: '#efeee8', bottom: 'pants', sleeves: 'long', shoe: 'leather', shoes: '#c9b48a', glasses: SUNGLASSES, chain: '#d8b25a', backpack: null, bag: null }),
+  },
+  {
+    id: 'grandma', name: '阿嬤', weight: 4, ok: (l) => l.age === 'old' && l.woman,
+    make: (l, r) => dress(l, r, { top: r.pick(['blouse', 'turtle', 'shirt']), shirt: shift(r, r.pick(['#f4f1ea', '#e9e2d0', '#eaa3b6'])), jacket: shift(r, r.pick(['#7d5ba6', '#6d4a7a', '#a33a3a', '#46689a', '#8a6246'])), jacketStyle: 'cardigan', sleeves: 'long', bottom: 'skirt', skirt: 'long', pants: shift(r, r.pick(['#5a2f3a', '#3b2f2a', '#6b4f3a', '#4b3a5c'])), shoe: 'leather', shoes: '#3b2318', bag: shift(r, r.pick(['#6b4a32', '#8a6a48', '#2b2420']), 0.4), backpack: null }),
+  },
+  {
+    id: 'fashion', name: '時尚打扮', weight: 3, ok: (l) => l.age === 'young' && l.woman,
+    make: (l, r) => dress(l, r, { top: r.pick(['tee', 'blouse', 'turtle']), shirt: shift(r, r.pick(['#17191d', '#f4f1ea', '#d94f70', '#eaa3b6', '#c7a3d3'])), sleeves: 'short', bottom: r.pick(['shorts', 'skirt']), skirt: 'pleated', pants: shift(r, r.pick(['#4b6c9c', '#7d98b8', '#17191d', '#f4f1ea']), 0.4), shoe: r.chance(0.5) ? 'heel' : 'sneaker', shoes: r.pick(['#f3f3f0', '#1b1b1d', '#d8d2c4']), glasses: r.chance(0.35) ? SUNGLASSES : null, bag: shift(r, r.pick(BAGS), 0.4), backpack: null }),
+  },
+];
+export const ROLE_NAMES = Object.fromEntries(ROLES.map((role) => [role.id, role.name]));
+
+/** 大約四成的路人有職業（冷天、熱天只影響原本的穿搭） */
+function withRole(look, rand) {
+  if (!rand.chance(0.42)) return look;
+  const options = ROLES.filter((role) => !role.ok || role.ok(look)).map((role) => [role, role.weight]);
+  const role = pickWeighted(rand, options);
+  role.make(look, rand);
+  look.role = role.id;
+  return look;
 }
 
 /** 袖子、手臂、腿各是什麼顏色（從衣服算出來） */
@@ -196,6 +307,15 @@ export function inUniform(look, { shirt, pants, top = 'shirt', accent = shirt })
     bottom: 'pants',
     skirt: null,
     backpack: null,
+    hat: null, // [職業] 職業的配件拿掉
+    tie: null,
+    bowtie: null,
+    stethoscope: null,
+    camera: null,
+    chain: null,
+    deliveryBox: null,
+    briefcase: null,
+    ball: null,
     ...clothColors({ skin: look.skin, shirt, jacket: null, short: false, pants, bottom: 'pants', jacketStyle: null }),
   };
 }

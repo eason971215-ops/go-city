@@ -23,6 +23,7 @@ function defaults() {
     wardrobe: [], // 買過的衣服和配件（Outfits.js 的 id）
     gear: null, // 身上的配件：鞋子＋包包（Outfits.js 的 GEAR id；null = 衣服原本的鞋子、背包）
     hair: null, // 髮型與髮色 { style, color }（Outfits.js 的 HAIR_STYLES、HAIR_COLORS；null = 原本的黑色短髮）
+    appearance: null, // [外型] 膚色和臉型 { skin, face }（Outfits.js 的 SKIN_TONES、FACE_SHAPES；null = 原本的樣子）
     fitness: 0, // 體能 0～10（健身房練出來的：自己慢慢回血的上限變高）
     gymPasses: 0, // 健身房的次數卡還剩幾次
     vehicles: [], // 買的車：{ id, type, color, paint, name, price }（Garage.js）

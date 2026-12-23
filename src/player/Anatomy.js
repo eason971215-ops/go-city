@@ -727,6 +727,37 @@ const WEAR = {
     b.ellipsoid([-0.0275, -0.237, 0], [0.0065, 0.0165, 0.0165], MAIN(), { seg: 16, rows: 10 });
     b.ellipsoid([-0.0315, -0.237, 0], [0.0035, 0.0135, 0.0135], FIX('#9fe8ff'), { seg: 16, rows: 10 });
   },
+  // [職業] 這幾個貼在胸前，第三段是體型（wear:tie:man）
+  /** 領帶（襯衫外面） */
+  tie: (b, d, body = 'man') => {
+    b.tube([[0, 0.53, -0.07], onFront(body, 0, 0.49, 0.007), onFront(body, 0, 0.36, 0.007), onFront(body, 0, 0.22, 0.006)], [[0.011, 0.007], [0.007, 0.004], [0.0125, 0.004], [0.017, 0.003]], MAIN(), { seg: d > 0 ? 8 : 5 });
+  },
+  /** 蝴蝶結（學生制服） */
+  bowtie: (b, d, body = 'man') => {
+    const c = onFront(body, 0, 0.5, 0.008);
+    for (const s of [-1, 1]) b.ellipsoid([s * 0.022, c[1], c[2]], [0.02, 0.012, 0.007], MAIN(), { seg: d > 0 ? 10 : 6, rows: 6 });
+    b.ellipsoid([0, c[1], c[2] - 0.004], [0.008, 0.009, 0.006], MAIN(0.85), { seg: 8, rows: 5 });
+  },
+  /** 聽診器：掛在脖子上，兩邊垂到胸前（穿白袍） */
+  stethoscope: (b, d, body = 'man') => {
+    const g = 0.014;
+    const pts = [onFront(body, -0.05, 0.3, 0.012, g), onFront(body, -0.066, 0.43, 0.012, g), [-0.07, 0.545, -0.02], [0, 0.565, 0.085], [0.07, 0.545, -0.02], onFront(body, 0.066, 0.43, 0.012, g), onFront(body, 0.058, 0.33, 0.012, g)];
+    b.tube(pts, 0.0042, FIX('#24262b'), { seg: d > 0 ? 6 : 4 });
+    b.ellipsoid(onFront(body, -0.05, 0.29, 0.016, g), [0.013, 0.013, 0.006], FIX('#c9ced4'), { seg: 10, rows: 6 });
+  },
+  /** 相機：帶子掛在脖子上，相機在胸前（觀光客） */
+  camera: (b, d, body = 'man') => {
+    const c = onFront(body, 0, 0.3, 0.042);
+    b.tube([[-0.055, 0.32, c[2] + 0.01], onFront(body, -0.07, 0.44, 0.006), [-0.07, 0.545, -0.01], [0, 0.56, 0.085], [0.07, 0.545, -0.01], onFront(body, 0.07, 0.44, 0.006), [0.055, 0.32, c[2] + 0.01]], 0.004, FIX('#1d1e22'), { seg: 4 });
+    b.box(c, [0.12, 0.074, 0.05], FIX('#1b1c1f'), { p: 4, seg: d > 0 ? 16 : 8 });
+    b.box([c[0] - 0.035, c[1] + 0.04, c[2]], [0.03, 0.014, 0.034], FIX('#2b2d31'), { p: 4, seg: 8 });
+    b.tube([[c[0] + 0.01, c[1] - 0.004, c[2] - 0.02], [c[0] + 0.01, c[1] - 0.004, c[2] - 0.06]], 0.022, FIX('#2e3036'), { seg: d > 0 ? 14 : 8 });
+    b.disc([c[0] + 0.01, c[1] - 0.004, c[2] - 0.0605], 0.016, FIX('#4a6c8c'), 12);
+  },
+  /** 粗項鍊（金色、銀色） */
+  chain: (b, d) => {
+    b.tube(range(0, TAU, 26).map((a) => [sin(a) * 0.088, 0.53 - 0.085 * max(0, cos(a)), 0.012 - cos(a) * (0.088 + 0.03 * max(0, cos(a)))]), 0.0055, MAIN(), { seg: 6, caps: false, up: [0, 1, 0] });
+  },
   ring: (b) => {
     b.tube(range(0, TAU, 14).map((a) => [-0.0015 + sin(a) * 0.0102, -0.324, 0.0088 + cos(a) * 0.0102]), 0.0021, MAIN(), { seg: 6, caps: false, up: [0, 1, 0] });
   },
@@ -750,6 +781,67 @@ function capGeometry(d) {
   b.ellipsoid([0, 0.8925, 0.004], [0.008, 0.005, 0.008], MAIN(0.8), { seg: 8, rows: 5 });
   return b.build();
 }
+
+/** [職業] 頭上戴的帽子（路人的職業）：hardhat 工地安全帽、sunhat 寬邊草帽、beanie 毛帽、police 警帽 */
+const around = (hi, n) => range(-PI, PI, hi ? n : max(12, n / 3));
+/** 帽子的邊：前面 front、後面 back（從頭頂往下幾度） */
+const brimEdge = (front, back) => (a) => lerp(front, back, ss(-0.2, -1, cos(a)));
+/** 帽簷：從帽子的邊往外伸 out(a)，往下垂 drop */
+function hatBrim(b, us, edge, grow, out, drop, top, bottom) {
+  const at = (a, k, dy) => {
+    const p = skullAt(a, edge(a), grow);
+    const o = out(a) * k;
+    return [p[0] + sin(a) * o, p[1] - drop * k * k + dy, p[2] - cos(a) * o];
+  };
+  b.surface(us, [0, 0.5, 1], (a, k) => at(a, k, 0.003), top);
+  b.surface(us, [0, 0.5, 1], (a, k) => at(a, k, 0), bottom, { flip: true });
+}
+const HATS = {
+  hardhat: (b, d) => {
+    const hi = d > 0;
+    const us = around(hi, 40);
+    const edge = brimEdge(1.22, 1.42);
+    b.surface(us, range(0, 1, hi ? 10 : 5), (a, k) => skullAt(a, k * edge(a), 0.03 + 0.008 * sin(k * PI)), MAIN(), { flip: true });
+    hatBrim(b, us, edge, 0.032, (a) => 0.018 + 0.04 * ss(0.3, 1, cos(a)), 0.006, MAIN(0.92), MAIN(0.6));
+    b.tube(range(-1.15, 1.25, hi ? 10 : 5).map((t) => skullAt(0, t, 0.038 + 0.006 * cos(t))), 0.009, MAIN(0.96), { seg: hi ? 8 : 4 }); // 中間的凸條
+  },
+  sunhat: (b, d) => {
+    const hi = d > 0;
+    const us = around(hi, 40);
+    const edge = brimEdge(1.08, 1.2);
+    b.surface(us, range(0, 1, hi ? 8 : 4), (a, k) => skullAt(a, k * edge(a), 0.03 + 0.012 * sin(k * PI) * ss(0.2, 0.6, k)), MAIN(), { flip: true });
+    b.surface(us, [0, 1], (a, k) => skullAt(a, edge(a) - 0.16 + k * 0.16, 0.034), FIX('#4a3326')); // 帽帶
+    hatBrim(b, us, edge, 0.032, () => 0.115, 0.03, MAIN(0.95), MAIN(0.75));
+  },
+  beanie: (b, d) => {
+    const hi = d > 0;
+    const us = around(hi, 40);
+    const edge = brimEdge(1.3, 1.55);
+    b.surface(us, range(0, 1, hi ? 10 : 5), (a, k) => skullAt(a, k * edge(a), 0.016 + 0.01 * sin(k * PI) * (1 - k)), (a) => MAIN(hi && abs(sin(a * 14)) < 0.25 ? 0.88 : 1), { flip: true });
+    b.surface(us, range(0, 1, 3), (a, k) => skullAt(a, edge(a) - 0.24 * (1 - k), 0.024), MAIN(0.82), { flip: true }); // 反摺
+  },
+  police: (b, d) => {
+    const hi = d > 0;
+    const us = around(hi, 36);
+    const edge = brimEdge(1.2, 1.36);
+    const band = (a, k) => skullAt(a, edge(a) - 0.3 * k, 0.018);
+    b.surface(us, [0, 1], band, FIX('#121419'), { flip: true }); // 黑色帽帶
+    // 帽頂往外撐開
+    const rim = (a) => [sin(a) * 0.118, 0.9, 0.006 - cos(a) * 0.126];
+    b.surface(us, range(0, 1, 3), (a, k) => {
+      const p = band(a, 1);
+      const q = rim(a);
+      return [lerp(p[0], q[0], k), lerp(p[1], q[1], k) + 0.01 * sin(k * PI), lerp(p[2], q[2], k)];
+    }, MAIN(0.9), { flip: true });
+    b.surface(us, range(0, 1, 3), (a, k) => {
+      const q = rim(a);
+      return [q[0] * (1 - k), 0.9 + 0.006 * k, 0.006 + (q[2] - 0.006) * (1 - k)];
+    }, MAIN(), { flip: true });
+    hatBrim(b, range(-1.1, 1.1, hi ? 14 : 6), edge, 0.02, (a) => 0.05 * cos(a / 1.25), 0.014, FIX('#0c0d10'), FIX('#0c0d10')); // 帽簷
+    b.ellipsoid(skullAt(0, edge(0) - 0.42, 0.026), [0.013, 0.016, 0.004], FIX('#d8b25a'), { seg: 10, rows: 6 }); // 帽徽
+  },
+};
+export const HAT_IDS = Object.keys(HATS);
 
 // ---------------------------------------------------------------------------
 // 上半身
@@ -1002,6 +1094,18 @@ const JACKETS = {
   /** 背心 */
   vest: (b, d, body) => {
     jacketShell(b, d, body, { grow: 0.016, y0: -0.06, open: 0.16, puff: 0.006, y1: 0.47 });
+  },
+  /** [職業] 工地的反光背心：螢光色，腰上和胸口各一圈反光條 */
+  safety: (b, d, body) => {
+    jacketShell(b, d, body, { grow: 0.017, y0: -0.07, open: 0.1, y1: 0.47 });
+    for (const y of [0.02, 0.3]) b.loft([y, y + 0.032], torsoShape(body, 0.021), FIX('#e4ebee'), { seg: d > 0 ? 40 : 12, from: 0.12, to: TAU - 0.12, warp: torsoWarp(body, 0) });
+  },
+  /** [職業] 醫生的白袍：長到大腿、翻領 */
+  labcoat: (b, d, body) => {
+    jacketShell(b, d, body, { grow: 0.014, y0: -0.36, open: 0.26 });
+    for (const s of [-1, 1]) b.surface(range(0, 1, 3), range(0, 1, d > 0 ? 10 : 4), (u, k) => onFront(body, s * (lerp(0.05, 0.03, k) + u * 0.038 * (1 - k)), lerp(0.525, 0.21, k), 0.006 + 0.003 * sin(u * PI), 0.014), MAIN(0.9), { flip: s < 0 });
+    neckBand(b, d, MAIN(0.92), 0.018);
+    if (d > 0) pocket(b, body, -0.08, 0.36, 0.055, 0.06, MAIN(0.8), 0.014);
   },
 };
 export const JACKET_IDS = Object.keys(JACKETS);
@@ -1331,6 +1435,9 @@ export function part(name, detail = 1, option = undefined) {
       break;
     case 'cap':
       geometry = capGeometry(detail);
+      break;
+    case 'hat':
+      geometry = from(HATS);
       break;
     case 'backpack':
       geometry = backpackGeometry(detail);

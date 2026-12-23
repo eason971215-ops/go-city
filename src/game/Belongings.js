@@ -1,5 +1,5 @@
 import { HeadphoneMusic } from '../audio/HeadphoneMusic.js';
-import { findGear, findOutfit, ownedGear, ownedOutfits } from './Outfits.js';
+import { findGear, findOutfit, ownedGear, ownedOutfits, FACE_SHAPES, SKIN_TONES, currentAppearance } from './Outfits.js';
 import { DELIVERY_FOOD } from './Shops.js';
 
 /**
@@ -156,6 +156,7 @@ export class Belongings {
     const homes = data.homes ?? [];
     const items = [
       { label: '衣服和配件', detail: `現在穿：${findOutfit(data.outfit).name}`, note: `${ownedOutfits(data.wardrobe).length + ownedGear(data.wardrobe).length} 件`, action: () => shops._sub(() => this._clothes()) },
+      { label: '外型：膚色和臉型', detail: (({ skin, face }) => `現在：${skin.name}、${face.name}（免費換）`)(currentAppearance(data.appearance)), note: '', action: () => shops._sub(() => this._appearance()) },
     ];
     if (homes.length) items.push({ label: '我的房子', detail: '導航回家、換主要的家、賣房子', note: `${homes.length} 間`, action: () => shops._sub(() => this._homes()) });
     for (const [name, count] of owned) items.push(this.item(name, count));
@@ -327,6 +328,36 @@ export class Belongings {
           shops._done(on ? '換回衣服原本的鞋子和包包' : `換上了${g.name}`);
           return 'keep';
         },
+      });
+    }
+    return items;
+  }
+
+  /** [外型] 換膚色、臉型（免費，馬上換） */
+  _appearance() {
+    const { game, life } = this;
+    const { shops } = game;
+    const now = currentAppearance(life.data.appearance);
+    const set = (change, message) => {
+      life.setAppearance({ skin: now.skin.id, face: now.face.id, ...change });
+      game._applyLook();
+      shops._done(message);
+      return 'keep';
+    };
+    const items = SKIN_TONES.map((skin) => ({
+      label: `膚色：${skin.name}`,
+      detail: skin.id === now.skin.id ? '現在的膚色' : '換成這個膚色',
+      note: skin.id === now.skin.id ? '使用中' : '換上',
+      disabled: skin.id === now.skin.id,
+      action: () => set({ skin: skin.id }, `膚色換成${skin.name}`),
+    }));
+    for (const face of FACE_SHAPES) {
+      items.push({
+        label: `臉型：${face.name}`,
+        detail: face.id === now.face.id ? '現在的臉型' : face.detail,
+        note: face.id === now.face.id ? '使用中' : '換上',
+        disabled: face.id === now.face.id,
+        action: () => set({ face: face.id }, `臉型換成${face.name}`),
       });
     }
     return items;
