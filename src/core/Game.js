@@ -229,6 +229,11 @@ export class Game {
     });
     this._applyQuality();
     window.addEventListener('resize', this._onResize);
+    // [手機觸控] 轉螢幕、從別的 App 切回來：有些手機的瀏覽器過一下子才給正確的畫面大小，晚一點再量一次
+    const resizeLater = () => [150, 500].forEach((ms) => setTimeout(this._onResize, ms));
+    window.addEventListener('orientationchange', resizeLater);
+    document.addEventListener('visibilitychange', () => !document.hidden && resizeLater());
+    document.addEventListener('fullscreenchange', resizeLater);
 
     this.world = new World({
       scene: this.scene,

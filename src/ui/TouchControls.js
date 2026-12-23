@@ -94,6 +94,14 @@ export class TouchControls {
     };
     window.addEventListener('pointerdown', this._autoEnable, true);
 
+    // 跳出視窗再回來：瀏覽器會自己離開全螢幕（上面多出網址列，畫面變矮）。手指再碰一下螢幕就切回全螢幕
+    window.addEventListener('pointerdown', (event) => {
+      if (!this._wantFullscreen || event.pointerType !== 'touch') return;
+      if (document.fullscreenElement || document.webkitFullscreenElement) return;
+      this._triedFullscreen = false;
+      this.enterFullscreen();
+    }, true);
+
     // 切到別的 App、來電：手指的狀態不會再傳過來，全部放開，角色才不會一直往前走
     window.addEventListener('blur', () => this.releaseAll());
     document.addEventListener('visibilitychange', () => {
@@ -120,6 +128,7 @@ export class TouchControls {
     try {
       const result = request.call(el, { navigationUI: 'hide' });
       result?.then?.(() => {
+        this._wantFullscreen = true; // 全螢幕成功過：之後被切出去（跳出 App、轉螢幕）手指一碰就切回來
         const phone = Math.min(screen.width, screen.height) < 600; // 平板直的也能玩，只有手機轉橫的
         if (phone) screen.orientation?.lock?.('landscape')?.catch?.(() => {});
       })?.catch?.(() => {});

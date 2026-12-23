@@ -415,6 +415,77 @@
   }
 }
 
+/* 很矮的橫螢幕（瀏覽器網址列、App 內建瀏覽器的標題列佔掉上面）：
+   所有東西再縮小，右上角按鈕列和右下角動作按鈕才不會疊在一起 */
+@media (max-height: 340px) {
+  .is-touch .minimap {
+    width: 78px;
+    height: 78px;
+  }
+
+  .is-touch .map-credit {
+    top: calc(90px + env(safe-area-inset-top));
+    max-width: 170px;
+    font-size: 8px;
+  }
+
+  .is-touch .hud-mission,
+  .is-touch .nav-panel {
+    left: calc(100px + env(safe-area-inset-left));
+  }
+
+  .is-touch .hud-stats {
+    top: calc(4px + env(safe-area-inset-top));
+    padding: 3px 7px;
+    font-size: 9px;
+  }
+
+  .is-touch .hud-money {
+    top: calc(42px + env(safe-area-inset-top));
+    font-size: 17px;
+  }
+
+  .is-touch .hud-money-delta {
+    top: calc(44px + env(safe-area-inset-top));
+  }
+
+  .is-touch .hud-health {
+    top: calc(48px + env(safe-area-inset-top));
+  }
+
+  .touch-bar {
+    top: calc(62px + env(safe-area-inset-top));
+    gap: 4px;
+  }
+
+  .touch-bar-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    font-size: 11px;
+  }
+
+  .touch-bar-btn .touch-btn-key {
+    font-size: 8px;
+  }
+
+  .touch-actions {
+    transform: scale(0.64);
+    bottom: calc(8px + env(safe-area-inset-bottom));
+  }
+
+  .touch-stick {
+    left: calc(64px + env(safe-area-inset-left));
+    bottom: calc(4px + env(safe-area-inset-bottom));
+  }
+
+  .is-touch .hud-speed {
+    transform: translateX(-50%) scale(0.75);
+    transform-origin: center bottom;
+    bottom: calc(4px + env(safe-area-inset-bottom));
+  }
+}
+
 /* 直的手機：右上角按鈕排成兩排 */
 @media (max-width: 500px) {
   .touch-bar {
