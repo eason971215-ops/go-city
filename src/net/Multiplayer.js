@@ -8,6 +8,7 @@ import { makeWeaponModel } from '../weapons/WeaponModels.js';
 import { WEAPON } from '../weapons/weaponDefs.js';
 import { seatLabel, seatsFor } from '../vehicles/Seats.js';
 import { Signal } from './Signal.js';
+import { RemotePolice } from './RemotePolice.js';
 import './net.css';
 
 /**
@@ -17,6 +18,8 @@ import './net.css';
  * - 看得到別人走路、開車、穿的衣服、手上的武器；可以打字聊天；時間和天氣跟著房主。
  * - 別人開的車：我這邊城市裡「同一台」停著的車會藏起來（不會疊兩台）；走到他的車旁邊按 F 可以坐上去。
  * - 武器打得到別的玩家（血是被打的人自己那邊扣）。
+ * - 警察：誰被通緝，追他的警察由他自己的遊戲控制，位置傳給大家（RemotePolice.js），大家看得到同一批警察；
+ *   沒犯罪的人不會被追（通緝星星是每個人自己的），名字旁邊顯示他的通緝星星。
  * - 路上的 NPC 車流、行人、警察、任務、錢還是每個人自己的（之後的版本再同步）。
  * - 房主關掉遊戲（或離開），世界就結束了。
  * - 有些網路（例如部分行動網路）不允許瀏覽器直接連線，會連不上：換 Wi-Fi 再試。
@@ -25,6 +28,7 @@ import './net.css';
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const MAX_PLAYERS = 6;
 const SEND_RATE = 1 / 10;
+const COP_RATE = 0.15; // 自己的警察多久傳一次
 const ENV_RATE = 4;
 const ICE = [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }, { urls: 'stun:global.stun.twilio.com:3478' }];
 const NAME_KEY = 'gocity.netName';
@@ -217,9 +221,27 @@ class Avatar {
     this.character.setColors(look ?? null);
   }
 
+  /** 頭上的名字（被通緝時後面加上星星） */
+  retag() {
+    const old = this.tag;
+    const stars = this.stars ?? 0;
+    this.tag = nameTag(stars > 0 ? `${this.name} ${'★'.repeat(Math.min(5, stars))}` : this.name);
+    this.tag.visible = old.visible;
+    this.tag.position.copy(old.position);
+    this.scene.add(this.tag);
+    this.scene.remove(old);
+    old.material.map.dispose();
+    old.material.dispose();
+  }
+
   /** 收到他的最新位置 */
   receive(s) {
     const first = !this.state || this.state.m !== s.m;
+    const stars = Math.max(0, Math.min(5, Number(s.st) || 0));
+    if (stars !== (this.stars ?? 0)) {
+      this.stars = stars;
+      this.retag();
+    }
     this.state = s;
     this.seen = performance.now();
     if (s.m === 'foot') {
@@ -465,7 +487,10 @@ export class Multiplayer {
     this.signal?.close();
     this.signal = null;
     if (this.riding) this._stopRide('');
-    for (const p of this.players.values()) p.avatar?.dispose();
+    for (const p of this.players.values()) {
+      p.avatar?.dispose();
+      p.police?.clear();
+    }
     this.players.clear();
     this._hideTakenCars(true);
     this.rideNear = null;
@@ -527,6 +552,9 @@ export class Multiplayer {
       this._broadcast(data, link);
     } else if (data.t === 'fx') {
       this._onFx(data);
+      this._broadcast(data, link);
+    } else if (data.t === 'cops') {
+      this._onCops(data);
       this._broadcast(data, link);
     } else if (data.t === 'hit') {
       if (data.to === this.id) this._onHit(data);
@@ -594,6 +622,7 @@ export class Multiplayer {
     else if (data.t === 'env') this._applyEnv(data);
     else if (data.t === 'look' || data.t === 'rename') this._applyInfo(data);
     else if (data.t === 'fx') this._onFx(data);
+    else if (data.t === 'cops') this._onCops(data);
     else if (data.t === 'rules') this._applyRules(data);
     else if (data.t === 'hit' && data.to === this.id) this._onHit(data);
     else if (data.t === 'end') {
@@ -635,6 +664,7 @@ export class Multiplayer {
     const p = this.players.get(id);
     if (!p) return;
     p.avatar.dispose();
+    p.police?.clear();
     this.players.delete(id);
     this._changed();
   }
@@ -648,13 +678,7 @@ export class Multiplayer {
     } else if (data.name) {
       p.name = String(data.name).slice(0, 12);
       p.avatar.name = p.name;
-      const old = p.avatar.tag;
-      p.avatar.tag = nameTag(p.name);
-      p.avatar.tag.visible = old.visible;
-      this.game.scene.add(p.avatar.tag);
-      this.game.scene.remove(old);
-      old.material.map.dispose();
-      old.material.dispose();
+      p.avatar.retag();
     }
     this._changed();
   }
@@ -704,7 +728,12 @@ export class Multiplayer {
 
   update(dt) {
     if (!this.connected) return;
-    for (const p of this.players.values()) p.avatar.update(dt);
+    const inside = Boolean(this.game.interiors?.active);
+    for (const p of this.players.values()) {
+      p.avatar.update(dt);
+      p.police?.update(dt, inside);
+    }
+    this._sendCops(dt);
     this._updateRide();
     this._hideTakenCars();
     this.rideNear = this._findRide();
@@ -749,6 +778,14 @@ export class Multiplayer {
         }
       }
     }
+    if (!clear) {
+      const mine = this.game.vehicle;
+      for (const p of this.players.values()) {
+        for (const spot of p.police?.carSpots() ?? []) {
+          for (const car of vehicles.cars) if (car !== mine && !car.driven && !car.ai && (car.position.x - spot.x) ** 2 + (car.position.z - spot.z) ** 2 < 2.5 * 2.5) hide.add(car);
+        }
+      }
+    }
     for (const car of this._hidden ?? []) {
       if (hide.has(car)) continue;
       const at = this._parkAt?.get(car);
@@ -768,6 +805,43 @@ export class Multiplayer {
     if (data.m === 'ride' && data.of === this.id && !(was?.m === 'ride' && was.of === this.id)) this.game.hud.showToast(`${p.name} 坐上你的車了`, 2400);
     if (was?.m === 'ride' && was.of === this.id && !(data.m === 'ride' && data.of === this.id)) this.game.hud.showToast(`${p.name} 下車了`, 2000);
     p.avatar.receive(data);
+  }
+
+  // ---------- 警察 ----------
+
+  /** 我被通緝時：把追我的警車、警察的位置傳給大家（沒有警察時傳一次空的，讓大家收起來） */
+  _sendCops(dt) {
+    this._copTimer = (this._copTimer ?? 0) - dt;
+    if (this._copTimer > 0) return;
+    this._copTimer = COP_RATE;
+    const g = this.game;
+    const police = g.police;
+    const r = (v) => Math.round(v * 100) / 100;
+    const c = [];
+    const o = [];
+    if (police) {
+      // 我躲進室內時，外面的警車還是在路上等我：照樣傳（室內衝進來的警察不傳，別人看不到室內）
+      for (const cop of police.cars?.cops ?? []) {
+        if (!cop.active || cop.car === g.vehicle) continue;
+        const car = cop.car;
+        c.push([car.type, r(car.position.x), r(car.position.y), r(car.position.z), r(car.yaw)]);
+      }
+      for (const officer of police.officers?.list ?? []) {
+        const b = officer.body.position;
+        o.push([r(b.x), r(b.y), r(b.z), r(officer.ped?.yaw ?? 0)]);
+      }
+    }
+    const any = c.length + o.length > 0;
+    if (!any && !this._copsSent) return;
+    this._copsSent = any;
+    this._broadcast({ t: 'cops', id: this.id, c, o });
+  }
+
+  _onCops(data) {
+    const p = this.players.get(data.id);
+    if (!p) return;
+    p.police ??= new RemotePolice(this.game.scene);
+    p.police.receive(data);
   }
 
   // ---------- 世界規則 ----------
@@ -796,6 +870,8 @@ export class Multiplayer {
     const list = (minimap.players ??= []);
     list.length = 0;
     for (const p of this.mapPlayers()) list.push({ x: p.x, z: p.z, color: PLAYER_COLOR, label: p.label });
+    // 別人那邊的警察也畫在小地圖上（接在自己的警察後面；警察系統每格會重新填）
+    if (Array.isArray(minimap.police) && !this.game.interiors?.active) for (const p of this.players.values()) p.police?.markers(minimap.police);
   }
 
   /** 地圖上要畫的玩家（大地圖也用） */
@@ -814,7 +890,7 @@ export class Multiplayer {
         color: PLAYER_COLOR,
         x: where.x,
         z: where.z,
-        what: m === 'car' ? '世界裡的玩家（正在開車）' : m === 'ride' ? '世界裡的玩家（坐在別人的車上）' : '世界裡的玩家',
+        what: (m === 'car' ? '世界裡的玩家（正在開車）' : m === 'ride' ? '世界裡的玩家（坐在別人的車上）' : '世界裡的玩家') + (a.stars > 0 ? `・被通緝 ${'★'.repeat(a.stars)}` : ''),
         follow: () => a.where,
       });
     }
@@ -1005,7 +1081,7 @@ export class Multiplayer {
   _myState() {
     const g = this.game;
     const r = (v) => Math.round(v * 100) / 100;
-    const s = { t: 's', id: this.id };
+    const s = { t: 's', id: this.id, st: g.police?.stars || 0 };
     const car = g.vehicle;
     if (g.interiors?.active) s.m = 'none';
     else if (this.riding && car === this.riding.car) Object.assign(s, { m: 'ride', of: this.riding.id, seat: this.riding.seat, x: r(car.position.x), y: r(car.position.y), z: r(car.position.z) });
