@@ -215,10 +215,15 @@ export class PlaneCockpit {
     b.box(-0.25, FLOOR, -16.6, 0.25, 2.95, -14.7, mat.panel);
     b.box(-0.23, 2.95, -16.58, 0.23, 3.1, -15.92, mat.panel); // 油門那一段比較高
     for (const x of [-0.17, 0.17]) b.box(x - 0.012, 3.1, -16.5, x + 0.012, 3.112, -16.0, mat.metal); // 油門桿的滑槽邊
-    // 襟翼桿（右邊）、減速板桿（左邊）
-    b.slab(0.2, 3.2, -16.1, 0.02, 0.2, 0.02, mat.metal, -0.2);
-    b.slab(0.2, 3.3, -16.12, 0.07, 0.04, 0.05, mat.white);
+    // 減速板桿（左邊）；襟翼桿在下面另外做（會動）
     b.slab(-0.2, 3.2, -16.3, 0.02, 0.2, 0.02, mat.metal, 0.25);
+    // [飛機啟動] 襟翼桿的刻度（UP、T/O）
+    b.box(0.16, 3.1, -16.32, 0.24, 3.104, -15.9, mat.black);
+    b.box(0.245, 3.1, -16.26, 0.27, 3.106, -16.24, mat.white);
+    b.box(0.245, 3.1, -16.02, 0.27, 3.106, -16.0, mat.white);
+    // [飛機啟動] 燃油控制開關的底座、停留煞車的槽
+    b.box(-0.12, 2.955, -15.86, 0.12, 2.99, -15.62, mat.black);
+    b.box(-0.235, 2.955, -15.5, -0.13, 2.975, -15.3, mat.black);
     b.slab(-0.2, 3.3, -16.27, 0.08, 0.035, 0.04, mat.black);
 
     // ---- 座位（機長在左、副駕駛在右） ----
@@ -250,12 +255,24 @@ export class PlaneCockpit {
     db.build(door, 'PlaneCockpit-door');
     this._door = door;
 
-    // 頭頂面板的開關（畫在面板下面那一面）
-    const overhead = this._staticTexture(512, 600, drawOverhead);
-    const oh = new Mesh(new PlaneGeometry(1.3, 1.56), new MeshBasicMaterial({ map: overhead, color: '#b8bcc2' }));
+    // [飛機啟動] 頭頂面板：真的會動的開關（電瓶、APU、燃油泵、引擎啟動、外部燈光），燈號跟著系統狀態亮
+    this.oh = canvasTexture(512, 600);
+    const oh = new Mesh(new PlaneGeometry(1.3, 1.56), new MeshBasicMaterial({ map: this.oh.texture, color: '#d6d9de', toneMapped: false }));
     oh.position.set(0, 4.605, -15.4);
     oh.rotation.set(Math.PI / 2 - 0.17, 0, 0);
     root.add(oh);
+    drawOverhead(this.oh.ctx, 512, 600, null, 0);
+    this.oh.texture.needsUpdate = true;
+    // 看得到、按得到的開關：瞄準之後按 E（或點滑鼠左鍵）
+    this.hotspots = [];
+    const hotMat = new MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false });
+    for (const [id, [x, y, w, h]] of Object.entries(OVERHEAD_LAYOUT)) {
+      const hit = new Mesh(new BoxGeometry((w / 512) * 1.3, (h / 600) * 1.56, 0.04), hotMat);
+      hit.position.set(((x + w / 2) / 512 - 0.5) * 1.3, (0.5 - (y + h / 2) / 600) * 1.56, 0.01);
+      hit.userData.sw = id;
+      oh.add(hit);
+      this.hotspots.push(hit);
+    }
     // 中央操縱台上面的無線電面板
     const pedestal = this._staticTexture(256, 512, drawPedestal);
     const ped = new Mesh(new PlaneGeometry(0.48, 1.18), new MeshBasicMaterial({ map: pedestal, color: '#c4c8cd' }));
@@ -352,6 +369,54 @@ export class PlaneCockpit {
       this._levers.push(lever);
     }
 
+    // [飛機啟動] 會動的：襟翼桿、兩支燃油控制開關（往上 RUN、往下 CUTOFF）、停留煞車把手（拉起來 = 煞住）
+    const flap = new Group();
+    flap.position.set(0.2, 3.1, -16.12);
+    const fb = new Batch();
+    fb.slab(0, 0.1, 0, 0.02, 0.2, 0.02, mat.metal);
+    fb.slab(0, 0.2, 0, 0.075, 0.045, 0.055, mat.white);
+    fb.build(flap, 'PlaneCockpit-flap');
+    root.add(flap);
+    this._flap = flap;
+    this._fuel = [];
+    for (const x of [-0.06, 0.06]) {
+      const lever = new Group();
+      lever.position.set(x, 2.99, -15.74);
+      const fl = new Batch();
+      fl.slab(0, 0.05, 0, 0.018, 0.1, 0.018, mat.metal);
+      fl.slab(0, 0.1, 0, 0.04, 0.03, 0.03, mat.red);
+      fl.build(lever, 'PlaneCockpit-fuel');
+      root.add(lever);
+      this._fuel.push(lever);
+    }
+    const park = new Group();
+    park.position.set(-0.18, 2.975, -15.4);
+    const pk = new Batch();
+    pk.slab(0, 0.04, 0, 0.02, 0.08, 0.02, mat.metal);
+    pk.slab(0, 0.085, 0, 0.12, 0.03, 0.035, mat.red);
+    pk.build(park, 'PlaneCockpit-park');
+    root.add(park);
+    this._park = park;
+    // 操縱台上的開關也按得到
+    const pedHot = new MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false });
+    for (const [id, x, y, z, w, h, d] of [
+      ['flaps', 0.2, 3.25, -16.1, 0.12, 0.3, 0.45],
+      ['eng0', -0.06, 3.05, -15.74, 0.09, 0.16, 0.14],
+      ['eng1', 0.06, 3.05, -15.74, 0.09, 0.16, 0.14],
+      ['park', -0.18, 3.03, -15.4, 0.18, 0.14, 0.16],
+    ]) {
+      const hit = new Mesh(new BoxGeometry(w, h, d), pedHot);
+      hit.position.set(x, y, z);
+      hit.userData.sw = id;
+      root.add(hit);
+      this.hotspots.push(hit);
+    }
+    // [飛機啟動] 遮光板上的警示燈板：停留煞車、APU、引擎啟動中、燃油壓力低…
+    this.ann = canvasTexture(1024, 40);
+    const ann = new Mesh(new PlaneGeometry(1.5, 0.058), new MeshBasicMaterial({ map: this.ann.texture, toneMapped: false }));
+    ann.position.set(0, 0.299, 0.013);
+    panel.add(ann);
+
     // 擋風玻璃（很淡的一層，看得出有玻璃）
     const glass = new Mesh(
       new PlaneGeometry(2.9, 0.86),
@@ -399,7 +464,27 @@ export class PlaneCockpit {
     }
     const lever = 0.5 - state.throttle * 1.0; // 收油門：往後（駕駛這邊）；全開：往前
     for (const l of this._levers) l.rotation.x = lever;
-    for (let i = 0; i < 2; i++) this._n1[i] += (22 + state.throttle * 76 - this._n1[i]) * Math.min(1, dt * (0.9 + i * 0.1));
+    const sys = state.sys;
+    for (let i = 0; i < 2; i++) {
+      // [飛機啟動] 引擎轉速：啟動中慢慢爬到慢車（22%），轉起來以後跟著油門
+      const run = sys ? sys.eng[i] : 1;
+      const target = run < 1 ? run * 22 : 22 + state.throttle * 76;
+      this._n1[i] += (target - this._n1[i]) * Math.min(1, dt * (run < 1 ? 4 : 0.9 + i * 0.1));
+    }
+    // [飛機啟動] 會動的開關跟著系統
+    if (sys) {
+      this._flap.rotation.x += ((sys.flaps ? 0.45 : -0.15) - this._flap.rotation.x) * k;
+      for (let i = 0; i < 2; i++) this._fuel[i].rotation.x += ((sys.engOn[i] ? 0 : 1.2) - this._fuel[i].rotation.x) * k;
+      this._park.position.y += ((sys.park ? 3.02 : 2.975) - this._park.position.y) * k;
+    }
+    const ohKey = sys ? `${sys.version}|${Math.floor(this._blink * 2) % 2}` : 'none';
+    if (ohKey !== this._ohKey && this.oh) {
+      this._ohKey = ohKey;
+      drawOverhead(this.oh.ctx, 512, 600, sys, this._blink, this.hover);
+      this.oh.texture.needsUpdate = true;
+      drawAnnunciators(this.ann.ctx, sys, state);
+      this.ann.texture.needsUpdate = true;
+    }
     this._blink += dt;
     // 晚上：駕駛艙的燈（儀表板背光、頂燈）讓內裝看得清楚（只調自發光，不加真的燈，免得整個城市的材質重新編譯）
     const night = Math.round((state.night ?? 0) * 20) / 20;
@@ -413,6 +498,19 @@ export class PlaneCockpit {
     this._timer -= dt;
     if (this._timer > 0) return;
     this._timer = DISPLAY_INTERVAL;
+    // [飛機啟動] 沒有電：所有螢幕都是黑的
+    if (sys && !sys.powered) {
+      if (!this._dark) {
+        this._dark = true;
+        for (const t of [this.pfd, this.nd, this.eng, this.stby, this.mcp]) {
+          t.ctx.fillStyle = '#020304';
+          t.ctx.fillRect(0, 0, t.canvas.width, t.canvas.height);
+          t.texture.needsUpdate = true;
+        }
+      }
+      return;
+    }
+    this._dark = false;
     drawPfd(this.pfd.ctx, state, this._blink);
     this.pfd.texture.needsUpdate = true;
     drawNd(this.nd.ctx, state);
@@ -852,13 +950,24 @@ function drawEngines(ctx, s, n1) {
   if (s.airborne && s.height < 80 && s.vs < -7) lines.push(['下降太快：拉機頭', '#ffb020']);
   if (Math.abs(s.roll) > 0.75) lines.push(['傾斜太大', '#ffb020']);
   if (s.hijacked) lines.push(['塔台：GO 航空 劫機，請立刻降落！', '#ffb020']);
+  const sys = s.sys; // [飛機啟動]
+  if (sys) {
+    if (sys.park && !s.airborne) lines.push(['停留煞車 拉起', '#ffb020']);
+    if (sys.bat && !sys.pump) lines.push(['燃油泵 壓力低', '#ffb020']);
+    for (let i = 0; i < 2; i++) {
+      if (sys.engOn[i] && sys.eng[i] < 1) lines.push([`引擎 ${i + 1} 啟動中`, '#3fe0ff']);
+      else if (!sys.engOn[i]) lines.push([`引擎 ${i + 1} 關閉`, s.airborne ? '#ff3a2a' : '#9aa3ad']);
+    }
+    if (sys.apuOn) lines.push([sys.apu < 1 ? 'APU 啟動中' : 'APU 運轉', sys.apu < 1 ? '#3fe0ff' : '#ffffff']);
+    if (sys.flaps) lines.push(['襟翼 起飛位置', '#3fe06a']);
+  }
   if (s.brake && !s.airborne) lines.push(['煞車中', '#3fe0ff']);
   if (!s.airborne && s.speed * 3.6 > 230) lines.push(['可以起飛：拉機頭', '#3fe06a']);
   if (!lines.length) lines.push([s.airborne ? '飛行中　一切正常' : '地面滑行', '#3fe06a']);
-  ctx.font = `700 15px ${FONT}`;
-  lines.slice(0, 5).forEach(([text, color], i) => {
+  ctx.font = `700 14px ${FONT}`;
+  lines.slice(0, 6).forEach(([text, color], i) => {
     ctx.fillStyle = color;
-    ctx.fillText(text, 24, 252 + i * 24);
+    ctx.fillText(text, 24, 248 + i * 21);
   });
 }
 
@@ -976,68 +1085,191 @@ function drawMcp(ctx, s) {
 // ---------------------------------------------------------------------------
 // 不會動的面板（畫一次）
 
-function drawOverhead(ctx, w, h) {
-  ctx.fillStyle = '#4a4f57';
+/** [飛機啟動] 頭頂面板上每個開關的位置（畫布座標 x, y, 寬, 高；也是瞄準按 E 的範圍） */
+const OVERHEAD_LAYOUT = {
+  bat: [40, 52, 96, 96],
+  apu: [176, 52, 140, 96],
+  pump: [40, 196, 276, 96],
+  eng0: [40, 340, 130, 100],
+  eng1: [186, 340, 130, 100],
+  lights: [352, 52, 128, 240],
+};
+
+/**
+ * [飛機啟動] 頭頂面板（sys = null 時全部關著）：每個區塊有標題、撥桿或旋鈕、狀態燈；旁邊標數字鍵。
+ * 右下角是裝飾用的液壓、空調、防冰。
+ */
+function drawOverhead(ctx, w, h, sys, blink = 0, hover = null) {
+  ctx.fillStyle = '#454a52';
   ctx.fillRect(0, 0, w, h);
-  const rand = mulberry(7);
-  const labels = ['電力', '燃油', '液壓', '空調', '防冰', '燈光', '引擎啟動', '氧氣'];
-  let y = 14;
-  let row = 0;
-  while (y < h - 40) {
-    const cols = 3;
-    const bw = (w - 24) / cols;
-    for (let c = 0; c < cols; c++) {
-      const x = 12 + c * bw;
-      const bh = 64;
-      ctx.strokeStyle = '#d8dce0';
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(x + 3, y, bw - 6, bh);
-      ctx.fillStyle = '#e6e9ec';
-      ctx.font = `600 12px ${FONT}`;
-      ctx.textAlign = 'left';
-      ctx.fillText(labels[(row * cols + c) % labels.length], x + 8, y + 14);
-      const n = 3 + Math.floor(rand() * 3);
-      for (let k = 0; k < n; k++) {
-        const sx = x + 16 + k * ((bw - 30) / n);
-        const kind = rand();
-        if (kind < 0.45) {
-          // 撥桿開關
-          ctx.fillStyle = '#1b1d20';
-          ctx.beginPath();
-          ctx.arc(sx + 6, y + 42, 7, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = '#c8ccd0';
-          ctx.fillRect(sx + 4, y + 26, 4, 16);
-        } else if (kind < 0.8) {
-          // 亮燈按鈕
-          const lit = rand() < 0.35;
-          ctx.fillStyle = '#16181b';
-          ctx.fillRect(sx - 2, y + 24, 24, 28);
-          ctx.fillStyle = lit ? (rand() < 0.5 ? '#3fe0ff' : '#f2f4f7') : '#2a2d31';
-          ctx.fillRect(sx, y + 40, 20, 9);
-          ctx.fillStyle = '#5a6068';
-          ctx.fillRect(sx, y + 27, 20, 9);
-        } else {
-          // 旋鈕
-          ctx.fillStyle = '#16181b';
-          ctx.beginPath();
-          ctx.arc(sx + 8, y + 40, 10, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.strokeStyle = '#ffffff';
-          ctx.beginPath();
-          ctx.moveTo(sx + 8, y + 40);
-          ctx.lineTo(sx + 8 + Math.cos(rand() * 6) * 9, y + 40 + Math.sin(rand() * 6) * 9);
-          ctx.stroke();
-        }
-      }
+  const flash = Math.floor(blink * 2) % 2 === 0;
+  const st = (id) => (sys ? sys.status(id) : 'off');
+  const frame = (x, y, bw, bh, title, key) => {
+    ctx.strokeStyle = '#d8dce0';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(x - 10, y - 36, bw + 20, bh + 48);
+    ctx.fillStyle = '#e6e9ec';
+    ctx.font = `700 15px ${FONT}`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText(title, x - 4, y - 18);
+    if (key) {
+      ctx.fillStyle = '#e8c66a';
+      ctx.font = `700 13px ${MONO}`;
+      ctx.textAlign = 'right';
+      ctx.fillText(`[${key}]`, x + bw + 6, y - 18);
     }
-    y += 74;
-    row += 1;
+  };
+  // 撥桿：on 往上（朝機頭）
+  const toggle = (cx, cy, on, label) => {
+    ctx.fillStyle = '#1b1d20';
+    ctx.beginPath();
+    ctx.arc(cx, cy + 6, 13, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#d4d8dc';
+    ctx.fillRect(cx - 4, on ? cy - 26 : cy + 6, 8, 26);
+    ctx.beginPath();
+    ctx.arc(cx, on ? cy - 26 : cy + 32, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#c8ccd0';
+    ctx.font = `600 11px ${MONO}`;
+    ctx.textAlign = 'center';
+    ctx.fillText(on ? 'ON' : 'OFF', cx, cy + 52);
+    if (label) {
+      ctx.font = `600 11px ${MONO}`;
+      ctx.fillText(label, cx, cy - 38, 40);
+    }
+  };
+  // 亮燈按鈕（上面一格、下面一格）
+  const lamp = (x, y, text, color) => {
+    ctx.fillStyle = '#141619';
+    ctx.fillRect(x, y, 58, 26);
+    ctx.fillStyle = color ?? '#26292d';
+    ctx.fillRect(x + 3, y + 3, 52, 20);
+    ctx.fillStyle = color ? '#0b0c0d' : '#545a62';
+    ctx.font = `700 10px ${MONO}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, x + 29, y + 13.5, 50);
+    ctx.textBaseline = 'alphabetic';
+  };
+  // 引擎啟動的旋鈕
+  const knob = (cx, cy, on) => {
+    ctx.fillStyle = '#16181b';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 24, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#d4d8dc';
+    ctx.lineWidth = 6;
+    const a = on ? -Math.PI * 0.75 : -Math.PI / 2;
+    ctx.beginPath();
+    ctx.moveTo(cx - Math.cos(a) * 14, cy - Math.sin(a) * 14);
+    ctx.lineTo(cx + Math.cos(a) * 20, cy + Math.sin(a) * 20);
+    ctx.stroke();
+    ctx.lineWidth = 1.5;
+    ctx.fillStyle = '#c8ccd0';
+    ctx.font = `600 10px ${MONO}`;
+    ctx.textAlign = 'center';
+    ctx.fillText('GRD', cx - 30, cy - 22);
+    ctx.fillText('OFF', cx, cy - 30);
+  };
+  const highlight = (id) => {
+    if (hover !== id) return;
+    const [x, y, bw, bh] = OVERHEAD_LAYOUT[id];
+    ctx.strokeStyle = '#ffe14a';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(x - 4, y - 4, bw + 8, bh + 8);
+    ctx.lineWidth = 1.5;
+  };
+
+  // 電瓶
+  const [bx, by, bw, bh] = OVERHEAD_LAYOUT.bat;
+  frame(bx, by, bw, bh, '電瓶 BAT', '1');
+  toggle(bx + 26, by + 40, sys?.bat, '');
+  lamp(bx + 48, by + 34, 'ON', sys?.bat ? '#e9f3ff' : null);
+  highlight('bat');
+  // APU
+  const [ax, ay, aw, ah] = OVERHEAD_LAYOUT.apu;
+  frame(ax, ay, aw, ah, '輔助動力 APU', '2');
+  toggle(ax + 26, ay + 40, sys?.apuOn, '');
+  const starting = sys && sys.apuOn && sys.apu < 1;
+  lamp(ax + 66, ay + 14, 'START', starting && flash ? '#3fb8ff' : null);
+  lamp(ax + 66, ay + 52, 'RUN', sys && sys.apu >= 1 ? '#3fe06a' : null);
+  highlight('apu');
+  // 燃油泵（左右兩個泵，一起開關）
+  const [px, py, pw, ph] = OVERHEAD_LAYOUT.pump;
+  frame(px, py, pw, ph, '燃油泵 FUEL PUMP', '3');
+  const low = sys?.bat && !sys.pump;
+  for (const [i, side] of [[0, 'L'], [1, 'R']]) {
+    const x0 = px + 20 + i * 140;
+    toggle(x0, py + 40, sys?.pump, side);
+    lamp(x0 + 26, py + 34, 'LOW PRESS', low ? '#ffb020' : null);
   }
+  highlight('pump');
+  // 引擎啟動
+  for (const i of [0, 1]) {
+    const id = `eng${i}`;
+    const [ex, ey, ew, eh] = OVERHEAD_LAYOUT[id];
+    frame(ex, ey, ew, eh, `引擎 ${i + 1} 啟動`, String(4 + i));
+    const on = sys?.engOn[i];
+    knob(ex + 34, ey + 52, on);
+    const spooling = on && sys.eng[i] < 1;
+    lamp(ex + 66, ey + 22, 'VALVE', spooling ? '#3fb8ff' : null);
+    lamp(ex + 66, ey + 58, 'RUN', on && sys.eng[i] >= 1 ? '#3fe06a' : null);
+    highlight(id);
+  }
+  // 外部燈光
+  const [lx, ly, lw, lh] = OVERHEAD_LAYOUT.lights;
+  frame(lx, ly, lw, lh, '外部燈光', '6');
+  const lights = sys?.lights;
+  ['BEACON', 'NAV', 'STROBE'].forEach((label, i) => toggle(lx + 22 + i * 42, ly + 66, lights, label));
+  lamp(lx + 34, ly + 150, 'BEACON', lights && flash ? '#ff3a2a' : null);
+  lamp(lx + 34, ly + 186, 'STROBE', lights && !flash ? '#f2f4f7' : null);
+  highlight('lights');
+  // 裝飾：液壓、空調、防冰（沒有作用，只是讓面板像真的）
+  ctx.strokeStyle = '#8c939b';
+  ctx.strokeRect(342, 316, 158, 140);
+  ctx.fillStyle = '#c9ccd1';
+  ctx.font = `600 12px ${FONT}`;
+  ctx.textAlign = 'left';
+  ctx.fillText('液壓　空調　防冰', 352, 336);
+  for (let k = 0; k < 6; k++) lamp(352 + (k % 2) * 76, 348 + Math.floor(k / 2) * 34, ['HYD A', 'HYD B', 'PACK L', 'PACK R', 'WING', 'ENG'][k], sys?.powered && k < 4 ? '#3a5466' : null);
   ctx.fillStyle = '#e6e9ec';
   ctx.font = `700 14px ${FONT}`;
   ctx.textAlign = 'center';
-  ctx.fillText('GO CITY 航空工業　GC-200', w / 2, h - 14);
+  ctx.fillText('GO CITY 航空工業　GC-200', w / 2, h - 22);
+  ctx.fillStyle = '#b8bec5';
+  ctx.font = `500 12px ${FONT}`;
+  ctx.fillText('瞄準開關按 E（或點左鍵）・數字鍵 1～9', w / 2, h - 46);
+}
+
+/** [飛機啟動] 遮光板下面的警示燈板 */
+function drawAnnunciators(ctx, sys, s) {
+  const W = ctx.canvas.width;
+  const H = ctx.canvas.height;
+  ctx.fillStyle = '#0c0d0f';
+  ctx.fillRect(0, 0, W, H);
+  const items = [
+    ['停留煞車', sys?.park && !s.airborne, '#ffb020'],
+    ['APU', sys?.apu >= 1, '#3fe06a'],
+    ['引擎 1', sys?.engOn[0] && sys.eng[0] < 1, '#3fb8ff'],
+    ['引擎 2', sys?.engOn[1] && sys.eng[1] < 1, '#3fb8ff'],
+    ['燃油', sys?.bat && !sys.pump, '#ffb020'],
+    ['襟翼', sys?.flaps, '#3fe06a'],
+    ['失速', s.stall, '#ff3a2a'],
+  ];
+  const w = W / items.length;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `700 22px ${FONT}`;
+  items.forEach(([text, on, color], i) => {
+    const x = i * w;
+    ctx.fillStyle = on && sys?.powered ? color : '#1d2024';
+    ctx.fillRect(x + 5, 6, w - 10, H - 12);
+    ctx.fillStyle = on && sys?.powered ? '#0b0c0d' : '#4b5159';
+    ctx.fillText(text, x + w / 2, H / 2 + 1, w - 16);
+  });
+  ctx.textBaseline = 'alphabetic';
 }
 
 function drawPedestal(ctx, w, h) {

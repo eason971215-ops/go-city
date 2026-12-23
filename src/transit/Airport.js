@@ -34,7 +34,7 @@ const LIFT = { grass: 0.07, apron: 0.09, taxiway: 0.11, runway: 0.12, paint: 0.1
 const CYCLE = 70; // 每隔幾秒一架起飛或降落
 const TOUR_FARE = 1200; // 觀光飛行的票價
 const TOUR_SPEED = 95; // 空中的速度（公尺／秒，比真的快一點，免得飛太久）
-const LIVERIES = [
+export const LIVERIES = [
   { body: '#f4f6f8', stripe: '#1f6fd1', tail: '#1f6fd1' },
   { body: '#f4f6f8', stripe: '#d6283a', tail: '#d6283a' },
   { body: '#f4f6f8', stripe: '#2f9e6a', tail: '#2f9e6a' },
@@ -103,9 +103,11 @@ export class Airport {
     }
     this._runwayNumbers(h);
     this._parkPlanes(h);
+    this.baseSlots = this.slots.length; // [副駕駛] 一開始就停在停機坪的飛機：每個人的城市一樣（多人連線用編號找同一架）
     // 起降用的飛機
     this.mover = makeAirliner(LIVERIES[0]);
     this.mover.name = 'AirlinerFlying';
+    this.mover.userData.lightsOn = true; // [飛機啟動] 起降中的飛機燈都開著
     this.mover.visible = false;
     this.group.add(this.mover);
   }
@@ -242,7 +244,9 @@ export class Airport {
   /** [飛機破圖] 離鏡頭 450 公尺以上的飛機：窗戶、線條不畫（太遠了會和機身搶著畫，變成破碎的虛線） */
   _lod() {
     const cam = this.game.camera.position;
+    const time = performance.now() / 1000;
     for (const plane of this.group.children) {
+      updatePlaneLamps(plane, time); // [飛機啟動] 外部燈光
       const decals = plane.userData.decals;
       if (!decals || !plane.visible) continue;
       const near = plane.position.distanceToSquared(cam) < 450 * 450;
@@ -743,6 +747,25 @@ function sharedGeometry() {
   return shared;
 }
 
+let _lampGeometry = null;
+function lampGeometry() {
+  _lampGeometry ??= new SphereGeometry(0.2, 10, 8);
+  return _lampGeometry;
+}
+
+/** [飛機啟動] 外部燈光閃爍：航行燈一直亮、防撞燈每秒閃一下、閃光燈每 1.2 秒閃兩下 */
+export function updatePlaneLamps(plane, time) {
+  const lamps = plane.userData.lamps;
+  if (!lamps) return;
+  const on = Boolean(plane.userData.lightsOn) && plane.visible;
+  const beacon = on && time % 1 < 0.14;
+  const t = time % 1.2;
+  const strobe = on && (t < 0.05 || (t > 0.12 && t < 0.17));
+  for (const m of lamps.nav) m.visible = on;
+  for (const m of lamps.beacon) m.visible = beacon;
+  for (const m of lamps.strobe) m.visible = strobe;
+}
+
 /** 後掠的機翼（從機身往右伸 span 公尺；左邊用 scale.x = −1） */
 function wingGeometry(span, root, tip, thick) {
   const sweep = span * 0.45;
@@ -839,9 +862,26 @@ export function makeAirliner(livery) {
     gear.push(add(g.gear, dark, x, 0.4, z));
   }
   plane.userData.gear = gear; // [飛機] 起落架：飛高了收起來
+  // [飛機啟動] 外部燈光：防撞燈（機身上下、紅色閃）、航行燈（左翼尖紅、右翼尖綠）、閃光燈（翼尖、機尾白色閃）
+  const lamp = (color, x, y, z, r = 0.22) => {
+    const mesh = new Mesh(lampGeometry(), new MeshBasicMaterial({ color, toneMapped: false }));
+    mesh.position.set(x, y, z);
+    mesh.scale.setScalar(r / 0.2);
+    mesh.visible = false;
+    plane.add(mesh);
+    return mesh;
+  };
+  plane.userData.lamps = {
+    beacon: [lamp('#ff2a1a', 0, Y + 2.05, 2), lamp('#ff2a1a', 0, Y - 2.05, 2)],
+    nav: [lamp('#ff2a1a', -18.35, Y - 1.2, 6.4), lamp('#2aff6a', 18.35, Y - 1.2, 6.4)],
+    strobe: [lamp('#ffffff', -18.35, Y - 1.2, 7.4, 0.26), lamp('#ffffff', 18.35, Y - 1.2, 7.4, 0.26), lamp('#ffffff', 0, Y + 1.15, 22.8, 0.26)],
+  };
+  plane.userData.lightsOn = false;
+  plane.userData.liveryIndex = Math.max(0, LIVERIES.indexOf(livery)); // [副駕駛] 別人那邊用同一個塗裝
   plane.userData.setLivery = (l) => {
     stripe.color.set(l.stripe);
     tail.color.set(l.tail);
+    plane.userData.liveryIndex = Math.max(0, LIVERIES.indexOf(l));
   };
   return plane;
 }

@@ -632,6 +632,7 @@ export class Game {
       if (!inside) this.boarding.hold(); // [上下車] 正在上下車的車子停著等
       if (this.boarding.active) this.boarding.update(dt, mouse); // [上下車] 動作中：代替走路／開車
       else if (this.mode === 'flying') this.transit.pilot.update(dt, mouse); // [飛機] 自己開飛機
+      else if (this.mode === 'copilot') this.multiplayer.planes.updateCopilot(dt, mouse); // [副駕駛] 坐別人的飛機
       else if (this.skydive.active) this.skydive.update(dt, mouse); // [跳傘] 自由落體、降落傘（代替走路）
       else if (this.mode === 'driving') this._updateDriving(dt, mouse);
       else this._updateOnFoot(dt, mouse);
@@ -851,7 +852,9 @@ export class Game {
   /** F 鍵：走路時上車（路上停著的車也搶得到）；開車時下車（車速太快會先自動煞車，再按一次 F 取消） */
   _onUseKey() {
     if (this.skydive?.active) return void this.skydive.pull(); // [跳傘] F：打開降落傘
+    if (this.mode === 'copilot') return void this.multiplayer.planes.onUse(); // [副駕駛] 下飛機／跳傘
     if (this.interiors.active) return; // 室內沒有車
+    if (this.mode === 'onFoot' && this.multiplayer?.planes?.tryBoard()) return; // [副駕駛] 別的玩家的飛機旁邊：坐副駕駛
     if (this.transit?.pilot?.onUse()) return; // [飛機] 停機坪上的飛機：上飛機／停好後下飛機
     if (this.mode === 'onFoot') {
       const p = this.player.position;
@@ -1458,6 +1461,7 @@ export class Game {
     if ((this.police?.stars ?? 0) > 0) return no('被通緝時不能傳送回家，先甩掉警察');
     if (this.jobs?.active) return no('打工中不能傳送回家（按 J 可以結束打工）');
     if (this.transit?.pilot?.active) return no('開飛機時不能傳送回家，先降落下飛機');
+    if (this.mode === 'copilot') return no('坐在飛機上不能傳送回家，先下飛機'); // [副駕駛]
     if (this.transit?.busRide?.riding) return no('坐公車時不能傳送回家，先下車');
     const inside = this.interiors.active;
     const variant = this.interiors.variant;
@@ -1572,6 +1576,7 @@ export class Game {
     if (driving) this.vehicleRig.reset(this.vehicle);
     // 駕駛座視角看儀表板就好，畫面上的時速表收起來；第一人稱騎機車時不畫自己的騎士
     this.hud.setMode({ driving, crosshair: !driving && first, speed: driving && !first });
+    if (this.mode === 'copilot') this.multiplayer?.planes?.applyHud(); // [副駕駛] 走路的按鍵說明收起來
     this.vehicles.setHiddenRider(driving && first && this.seat === 'driver' ? this.vehicle : null); // [座位] 乘客由 _updateSeat 決定
     this._prompt = null;
     this.hud.setPrompt(null);
@@ -1579,12 +1584,13 @@ export class Game {
 
   _updateCamera(dt) {
     // [飛機破圖] 開飛機看機外（鏡頭離飛機 50 公尺）：鏡頭的最近距離拉到 1 公尺，遠處的深度精準很多，飛機、城市不會閃爍破圖
-    const near = this.mode === 'flying' && this.view !== 'first' ? 1 : this.config.camera.near;
+    const near = (this.mode === 'flying' || this.mode === 'copilot') && this.view !== 'first' ? 1 : this.config.camera.near;
     if (this.camera.near !== near) {
       this.camera.near = near;
       this.camera.updateProjectionMatrix();
     }
     if (this.mode === 'flying') return this.transit.pilot.updateCamera(dt); // [飛機]
+    if (this.mode === 'copilot') return this.multiplayer.planes.updateCamera(dt); // [副駕駛]
     if (this.mode === 'driving') this.vehicleRig.update(dt, this.vehicle, this.view);
     else if (this.view === 'first') this.firstPersonRig.update(dt, this.player);
     else this.thirdPersonRig.update(dt, this.player);
@@ -1709,7 +1715,7 @@ export class Game {
     const position = this._worldPosition();
     const speed = driving ? this.vehicle.forwardSpeed : 0;
     const status = this._missionStatus;
-    const flying = this.mode === 'flying'; // [飛機] 開飛機時不會碰到任務光柱
+    const flying = this.mode === 'flying' || this.mode === 'copilot'; // [飛機] 開飛機時不會碰到任務光柱
     status.x = flying ? 1e7 : position.x;
     status.z = flying ? 1e7 : position.z;
     status.driving = driving;
@@ -1800,6 +1806,7 @@ export class Game {
       } else if (door) prompt = `door:${door.id}:${this._nearbyVehicle ? 1 : 0}`; // 店家門口（旁邊剛好有車時兩個提示一起顯示）
       else if (this._nearbyVehicle) prompt = 'enter';
       else if (this.mode === 'onFoot' && this.multiplayer?.rideNear) prompt = `ride:${this.multiplayer.rideNear.name}`; // [多人連線]
+      else if (this.mode === 'onFoot' && this.multiplayer?.planes?.near) prompt = `copilot:${this.multiplayer.planes.near.name}`; // [副駕駛]
       else if (this.mode === 'onFoot' && this.transit?.pilot?.nearby) prompt = 'plane'; // [飛機]
     }
     if (prompt !== this._prompt) {
@@ -1812,6 +1819,8 @@ export class Game {
         this.hud.setPrompt('door', `<kbd>E</kbd> ${escapeHtml(this.interiors.nearest.label)}`);
       } else if (prompt?.startsWith('ride:')) {
         this.hud.setPrompt('door', `<kbd>F</kbd> 坐 ${escapeHtml(prompt.slice(5))} 的車`); // [多人連線]
+      } else if (prompt?.startsWith('copilot:')) {
+        this.hud.setPrompt('door', `<kbd>F</kbd> 坐 ${escapeHtml(prompt.slice(8))} 的飛機（副駕駛）`); // [副駕駛]
       } else if (prompt === 'plane') {
         this.hud.setPrompt('door', '<kbd>F</kbd> 開飛機'); // [飛機]
       } else this.hud.setPrompt(prompt);

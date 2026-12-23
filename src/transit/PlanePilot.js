@@ -1,8 +1,12 @@
-import { Euler, Quaternion, Vector3 } from 'three';
+import { Euler, Quaternion, Raycaster, Vector3 } from 'three';
 import { PlaneEngine } from './PlaneEngine.js';
 import { COCKPIT_EYE, COCKPIT_LOOK_DOWN, PlaneCockpit } from './PlaneCockpit.js'; // [駕駛艙] 第一人稱的駕駛艙內飾
-import { CockpitScene } from './HijackScene.js';
-import { MIN_JUMP_HEIGHT } from '../player/Skydive.js'; // [跳傘] // [劫機] 機長、副駕駛舉手出去的劇情
+import { CockpitScene } from './HijackScene.js'; // [劫機] 機長、副駕駛舉手出去的劇情
+import { MIN_JUMP_HEIGHT } from '../player/Skydive.js'; // [跳傘]
+import { PlaneSystems, SWITCHES } from './PlaneSystems.js'; // [飛機啟動] 電瓶、APU、燃油泵、引擎啟動…
+
+const _ray = new Raycaster();
+const _center = { x: 0, y: 0 };
 
 /**
  * [飛機] 自己開飛機：走到停機坪上的飛機旁邊按 F 坐進駕駛艙（Game 的 mode = 'flying'）。
@@ -25,6 +29,8 @@ const DRAG = 0.00036; // 空氣阻力係數（平飛最高速約 108 m/s，時�
 const ROLL_FRICTION = 0.35; // 地上的滾動阻力（m/s²）
 const BRAKE = 4.5; // 煞車（m/s²）
 const LIFTOFF = 65; // 抬頭起飛的速度（m/s）
+const LIFTOFF_FLAPS = 60; // [飛機啟動] 襟翼放到起飛位置（時速 215 公里）
+const LIFTOFF_CLEAN = 72; // [飛機啟動] 襟翼收起（時速 260 公里）
 const STALL = 55; // 低於這個速度在空中會失速
 const MAX_ROLL = 1.05; // 最大傾斜角（60 度）
 const MAX_PITCH = 0.6;
@@ -68,6 +74,86 @@ export class PlanePilot {
     this.vs = 0; // [駕駛艙] 爬升率（m/s）
     this.flightTime = 0;
     this._cockpitState = {};
+    // [飛機啟動] 系統開關＋左邊的檢查表（手機點得到）
+    this.sys = new PlaneSystems();
+    this.checklist = document.createElement('div');
+    this.checklist.className = 'plane-checklist';
+    this.checklist.hidden = true;
+    this.checklist.addEventListener('pointerdown', (event) => {
+      const btn = event.target.closest('[data-sw]');
+      if (!btn) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (this.plane) this.press(btn.dataset.sw);
+      else this.game.multiplayer?.planes?.press(btn.dataset.sw); // [副駕駛] 幫機長按
+    });
+    (document.getElementById('hud') ?? document.body).appendChild(this.checklist);
+    this._listVersion = -1;
+  }
+
+  /** [飛機啟動] 抬頭起飛要多快（看襟翼） */
+  get liftoff() {
+    return this.sys.flaps ? LIFTOFF_FLAPS : LIFTOFF_CLEAN;
+  }
+
+  /** [飛機啟動] 按一個開關（數字鍵 1～9、點檢查表） */
+  press(id, by = '') {
+    const game = this.game;
+    if (!this.plane || this.scene) return;
+    if (by && !SWITCHES.some((s) => s.id === id) && id !== 'auto') return;
+    const say = (text, ms) => game.hud.showToast(by ? `副駕駛 ${by}：${text}` : text, ms); // [副駕駛] 別的玩家幫忙按
+    if (id === 'auto') {
+      say(this.sys.startAuto(), 2200);
+      return;
+    }
+    if (id === 'flaps' && this.airborne && this.speed > 90 && !this.sys.flaps) {
+      say('太快了，時速 320 公里以上不能放襟翼', 2000);
+      return;
+    }
+    const r = this.sys.toggle(id, { airborne: this.airborne });
+    if (r.text) say(r.text, 2200);
+    if (r.ok) game.audio?.chime?.('toggle');
+  }
+
+  /** [飛機啟動] 駕駛艙視角：準心對到頭頂面板、操縱台的開關 → 按 E（或滑鼠左鍵）撥它 */
+  _aimSwitch(input) {
+    const game = this.game;
+    const cockpit = this.cockpit;
+    let id = null;
+    if (game.view === 'first' && !this.scene && cockpit.hotspots?.length && cockpit.plane) {
+      _ray.setFromCamera(_center, game.camera);
+      _ray.far = 2.2;
+      const hit = _ray.intersectObjects(cockpit.hotspots, false)[0];
+      id = hit?.object.userData.sw ?? null;
+    }
+    if (id !== cockpit.hover) {
+      cockpit.hover = id;
+      cockpit._ohKey = null; // 重畫頭頂面板（框起來）
+      const sw = SWITCHES.find((s) => s.id === id);
+      game.hud.setPrompt(sw ? 'custom' : null, sw ? `<kbd>E</kbd> ${sw.label}（${this.sys.status(id) === 'on' ? '關掉' : '打開'}）` : null);
+    }
+    if (id && (input.wasPressed('KeyE') || input.wasPressed('Mouse0'))) {
+      this.press(id);
+      const sw = SWITCHES.find((s) => s.id === id);
+      game.hud.setPrompt('custom', `<kbd>E</kbd> ${sw.label}（${this.sys.status(id) === 'on' ? '關掉' : '打開'}）`);
+    }
+  }
+
+  /** [飛機啟動] 檢查表：每一項的狀態（有變才重畫） */
+  _updateChecklist(sys = this.sys, show = Boolean(this.plane) && !this.scene && !(this.airborne && this.sys.running) && this.game.playing, title = '啟動檢查表') {
+    const el = this.checklist;
+    if (el.hidden === show) el.hidden = !show;
+    const key = `${title}|${sys.version}`;
+    if (!show || this._listVersion === key) return;
+    this._listVersion = key;
+    const touch = this.game.touchMode;
+    const mark = { on: '✔', busy: '…', off: '○', blocked: '－' };
+    const rows = SWITCHES.map((sw) => {
+      const st = sys.status(sw.id);
+      return `<button type="button" class="pc-row is-${st}" data-sw="${sw.id}"><kbd>${sw.key}</kbd><span>${sw.label}<small>${sw.en}</small></span><i>${mark[st]}</i></button>`;
+    }).join('');
+    const auto = sys.autoRunning ? '自動檢查中…' : '自動檢查（照順序全部打開）';
+    el.innerHTML = `<b>${title}</b>${rows}<button type="button" class="pc-row pc-auto" data-sw="auto"><kbd>9</kbd><span>${auto}</span></button><small class="pc-tip">${touch ? '點一下開關' : '按數字鍵 1～9，或按住滑鼠右鍵看頭頂、操縱台的開關，對準按 E'}</small>`;
   }
 
   get active() {
@@ -82,7 +168,7 @@ export class PlanePilot {
     const p = game.player.position;
     let best = ENTER_DISTANCE;
     for (const slot of this.airport.slots) {
-      if (!slot.object.visible) continue;
+      if (!slot.object.visible || slot.remote) continue; // [副駕駛] 別的玩家正在開的那架（藏起來了）
       const o = slot.object.position;
       const d = Math.hypot(o.x - p.x, o.z - p.z);
       if (d < best && Math.abs(o.y - p.y) < 6) {
@@ -174,7 +260,15 @@ export class PlanePilot {
     game._prompt = null;
     game.audio?.door();
     this.engine.start();
-    game.hud.showToast(game.touchMode ? '搖桿上下 油門｜左右 傾斜轉彎｜時速 230 公里以上按住「抬頭」起飛' : 'W／S 油門｜A／D 傾斜轉彎｜滑鼠上下 機頭｜時速 230 公里以上拉機頭起飛｜V 換視角', 6000); // [手機觸控] 手機的說明不一樣
+    // [飛機啟動] 停機坪上的飛機是冷艙：照檢查表打開電瓶、APU、燃油泵、引擎…（劫機接手時已經在飛，全部是開的）
+    if (hijack) this.sys.hot();
+    else this.sys.cold();
+    this._look = { yaw: 0, pitch: 0, on: false };
+    this._listVersion = -1;
+    if (!hijack) {
+      game.view = 'first'; // 一上飛機先坐在駕駛艙，看得到開關
+      game.hud.showToast(game.touchMode ? '冷艙：照左邊的檢查表一個一個點開，或點「自動檢查」' : '冷艙：照左邊的檢查表按 1～8 啟動，或按 9 自動檢查（按住滑鼠右鍵看頭頂的開關、對準按 E）｜引擎轉起來後 8 放開停留煞車、W 加油門', 7000);
+    }
     this.panel.hidden = false;
     this._syncPlayer();
   }
@@ -189,6 +283,9 @@ export class PlanePilot {
     this.hijacked = false; // [劫機]
     this.plane = null;
     this.panel.hidden = true;
+    this.checklist.hidden = true; // [飛機啟動]
+    this.cockpit.hover = null;
+    o.userData.lightsOn = false;
     game.mode = 'onFoot';
     // 從左邊機門下來
     const side = { x: Math.cos(this.yaw), z: -Math.sin(this.yaw) };
@@ -218,6 +315,9 @@ export class PlanePilot {
     this.hijacked = false;
     this.plane = null;
     this.panel.hidden = true;
+    this.checklist.hidden = true; // [飛機啟動]
+    this.cockpit.hover = null;
+    o.userData.lightsOn = false;
     const side = { x: Math.cos(this.yaw), z: -Math.sin(this.yaw) };
     const keep = 0.35; // 跳出去的瞬間帶著的飛機速度（往後被風吹慢）
     game.skydive.start({
@@ -273,6 +373,9 @@ export class PlanePilot {
     game.audio?.crash?.(14);
     this.plane = null;
     this.panel.hidden = true;
+    this.checklist.hidden = true; // [飛機啟動]
+    this.cockpit.hover = null;
+    o.userData.lightsOn = false;
     game.mode = 'onFoot';
     const x = o.position.x;
     const z = o.position.z;
@@ -304,7 +407,22 @@ export class PlanePilot {
     if (key('KeyS')) this.throttle = Math.max(0, this.throttle - dt * 0.8);
     let rollIn = (key('KeyD') || key('ArrowRight') ? 1 : 0) - (key('KeyA') || key('ArrowLeft') ? 1 : 0);
     const pitchKeys = (key('ArrowUp') ? 1 : 0) - (key('ArrowDown') ? 1 : 0); // ↑ 抬頭、↓ 壓機頭（跟滑鼠一樣：往上看 = 往上飛）
-    let pitchIn = Math.max(-1, Math.min(1, pitchKeys - (mouse?.y ?? 0) * 0.02));
+    // [飛機啟動] 駕駛艙裡按住滑鼠右鍵：環顧四周（看頭頂的開關），這時候滑鼠不控制機頭
+    const look = (this._look ??= { yaw: 0, pitch: 0, on: false });
+    const free = !this.scene && game.view === 'first' && key('Mouse2');
+    if (free) {
+      look.yaw = Math.max(-2.2, Math.min(2.2, look.yaw - (mouse?.x ?? 0) * 0.0025));
+      look.pitch = Math.max(-0.9, Math.min(1.35, look.pitch - (mouse?.y ?? 0) * 0.0025));
+    } else {
+      const k = Math.min(1, dt * 6);
+      look.yaw -= look.yaw * k;
+      look.pitch -= look.pitch * k;
+    }
+    if (free !== look.on) {
+      look.on = free;
+      game.hud.setMode({ driving: true, crosshair: free, speed: false });
+    }
+    let pitchIn = Math.max(-1, Math.min(1, pitchKeys - (free ? 0 : mouse?.y ?? 0) * 0.02));
     let brake = key('Space');
     if (this.scene) {
       // [劫機] 劇情中：沒有人操作，飛機自己平飛（在地上就煞車）
@@ -321,11 +439,27 @@ export class PlanePilot {
     this.brake = brake;
     this.flightTime += dt;
     if (brake && !this.airborne) this.throttle = Math.max(0, this.throttle - dt * 2); // 地上踩煞車：油門一起收掉
-    this.engine.update(dt, { throttle: this.throttle, speed: this.speed, cockpit: game.view === 'first' });
+    // [飛機啟動] 數字鍵：開關；APU、引擎轉速
+    if (!this.scene) {
+      for (const sw of SWITCHES) if (input.wasPressed(`Digit${sw.key}`) || input.wasPressed(`Numpad${sw.key}`)) this.press(sw.id);
+      if (input.wasPressed('Digit9') || input.wasPressed('Numpad9')) this.press('auto');
+    }
+    this._aimSwitch(input);
+    const autoText = this.sys.update(dt);
+    if (autoText) game.hud.showToast(autoText, 2400);
+    const sys = this.sys;
+    if (!this.airborne && this.throttle > 0.3 && this.speed < 1 && !this._nagged) {
+      this._nagged = true;
+      if (!sys.running) game.hud.showToast(game.touchMode ? '引擎還沒啟動：點左邊檢查表的「自動檢查」' : '引擎還沒啟動：按 9 自動檢查，或照 1～8 的順序', 3000);
+      else if (sys.park) game.hud.showToast(game.touchMode ? '停留煞車還拉著：點「放開停留煞車」' : '停留煞車還拉著：按 8 放開', 2600);
+    }
+    if (this.throttle < 0.1) this._nagged = false;
+    this.engine.update(dt, { throttle: this.throttle, speed: this.speed, cockpit: game.view === 'first', power: (sys.eng[0] + sys.eng[1]) / 2 });
+    this._updateChecklist();
 
     // ---- 速度 ----
-    let accel = THRUST * this.throttle - DRAG * this.speed * this.speed - G * Math.sin(this.pitch);
-    if (!this.airborne) accel -= ROLL_FRICTION + (brake ? BRAKE : 0);
+    let accel = THRUST * this.throttle * sys.thrust - DRAG * this.speed * this.speed - G * Math.sin(this.pitch); // [飛機啟動] 引擎沒轉就沒有推力
+    if (!this.airborne) accel -= ROLL_FRICTION + (brake ? BRAKE : 0) + (sys.park ? BRAKE * 2 : 0); // [飛機啟動] 停留煞車拉著不會動
     this.speed = Math.max(0, this.speed + accel * dt);
 
     // ---- 姿態 ----
@@ -334,9 +468,9 @@ export class PlanePilot {
       const steer = rollIn * Math.min(0.6, 6 / Math.max(this.speed, 6)) * Math.min(1, this.speed / 2);
       this.yaw -= steer * dt;
       this.roll += (0 - this.roll) * Math.min(1, dt * 4);
-      const want = this.speed > LIFTOFF ? Math.max(0, pitchIn) * 0.25 : 0;
+      const want = this.speed > this.liftoff ? Math.max(0, pitchIn) * 0.25 : 0;
       this.pitch += (want - this.pitch) * Math.min(1, dt * 2);
-      if (this.speed > LIFTOFF && this.pitch > 0.05) this.airborne = true;
+      if (this.speed > this.liftoff && this.pitch > 0.05) this.airborne = true;
     } else {
       this.roll += (rollIn * MAX_ROLL - this.roll) * Math.min(1, dt * 1.6);
       const authority = Math.min(1, this.speed / LIFTOFF);
@@ -389,6 +523,7 @@ export class PlanePilot {
     if (building && pos.y < ground + (building.h ?? 10) && !building.aero && (this.airborne || this.speed > 8)) return this._crash('撞到大樓');
     if (!this.airborne && this.speed > 5 && building && !building.aero) return this._crash('撞到建築');
 
+    o.userData.lightsOn = this.sys.lights; // [飛機啟動] 外部燈光（Airport 讓它閃）
     // ---- 模型 ----
     _euler.set(this.pitch, this.yaw, -this.roll, 'YXZ');
     o.quaternion.setFromEuler(_euler);
@@ -425,6 +560,7 @@ export class PlanePilot {
     s.z = pos.z;
     s.flightTime = this.flightTime;
     s.hijacked = this.hijacked;
+    s.sys = this.sys; // [飛機啟動] 螢幕有沒有電、引擎轉速、開關
     s.night = this.game.dayNight?.lights ?? 0;
     const pts = this.airport.runway?.pts;
     s.runway = pts ? [pts[0], pts[pts.length - 1]] : null;
@@ -473,7 +609,9 @@ export class PlanePilot {
       if (this.scene) this.scene.camera(_offset, _target); // [劫機] 劇情中的鏡頭（飛機座標）
       else {
         _offset.copy(COCKPIT_EYE);
-        _target.set(COCKPIT_EYE.x, COCKPIT_EYE.y - Math.sin(COCKPIT_LOOK_DOWN) * 10, COCKPIT_EYE.z - Math.cos(COCKPIT_LOOK_DOWN) * 10);
+        const ly = this._look?.yaw ?? 0; // [飛機啟動] 按住右鍵環顧
+        const lp = (this._look?.pitch ?? 0) - COCKPIT_LOOK_DOWN;
+        _target.set(COCKPIT_EYE.x - Math.sin(ly) * Math.cos(lp) * 10, COCKPIT_EYE.y + Math.sin(lp) * 10, COCKPIT_EYE.z - Math.cos(ly) * Math.cos(lp) * 10);
       }
       _offset.applyQuaternion(o.quaternion).add(o.position);
       cam.position.copy(_offset);
@@ -505,7 +643,8 @@ export class PlanePilot {
     if (this._panelTimer > 0) return;
     this._panelTimer = 0.1;
     const kmh = Math.round(this.speed * 3.6);
-    const state = !this.airborne ? (this.speed > LIFTOFF ? '可以起飛了：滑鼠往上（或按 ↑）抬頭' : '地面滑行') : this.speed < STALL ? '⚠ 失速！加油門、壓機頭' : '飛行中';
+    const sys = this.sys;
+    const state = !sys.running && !this.airborne ? '冷艙：照左邊的檢查表啟動引擎' : sys.park && !this.airborne ? '停留煞車拉著（8 放開）' : !this.airborne ? (this.speed > this.liftoff ? '可以起飛了：滑鼠往上（或按 ↑）抬頭' : '地面滑行') : this.speed < STALL ? '⚠ 失速！加油門、壓機頭' : !sys.running ? '⚠ 引擎沒有運轉：滑翔中' : '飛行中';
     this.panel.innerHTML = `<b>GO 航空 客機</b><span>時速 ${kmh} 公里</span><span>高度 ${Math.max(0, Math.round(height))} 公尺</span><span>油門 ${Math.round(this.throttle * 100)}%</span><em>${state}</em><small>W/S 油門・A/D 轉彎・滑鼠上下 機頭・空白鍵 煞車・V 視角・${this.airborne ? 'F 跳傘' : 'F 下飛機'}</small>`;
     this.panel.classList.toggle('warn', this.airborne && this.speed < STALL);
     this.panel.hidden = this.game.view === 'first'; // [駕駛艙] 駕駛艙視角看儀表板就好（右邊的螢幕不會被擋住）

@@ -142,7 +142,8 @@ export class TouchControls {
   update() {
     if (!this.enabled) return;
     const game = this.game;
-    const flying = game.mode === 'flying'; // [飛機]
+    const copilot = game.mode === 'copilot'; // [副駕駛] 坐別人的飛機：只有「下飛機／跳傘」
+    const flying = game.mode === 'flying' || copilot; // [飛機]
     const driving = game.mode === 'driving' || flying; // [飛機] 開飛機也算「在交通工具上」（走路的按鈕收起來）
     if (driving !== this._driving || flying !== this._flying) {
       this._driving = driving;
@@ -164,6 +165,7 @@ export class TouchControls {
     const autopilot = game.autopilot; // [自動駕駛]
     for (const { def, el } of this._buttons) {
       let show = !def.mode || def.mode === (flying ? 'fly' : driving ? 'drive' : 'foot'); // [飛機] 'fly'
+      if (show && copilot && def.mode === 'fly' && def.id !== 'planeExit') show = false; // [副駕駛]
       if (show && def.when === 'autopilot') show = Boolean(autopilot?.available && (autopilot.active || game.navigation?.target)); // [自動駕駛] 信義區、導航中（或已經在自動駕駛）
       else if (show && def.when === 'kidnap') show = Boolean(game.police?.kidnapReady); // [警察] 停在路人旁邊、或車上有人質
       else if (show && def.when === 'weapons') show = Boolean(game.weapons?.hasWeapon); // [武器]
@@ -191,7 +193,7 @@ export class TouchControls {
       this._byId.interact.querySelector('.touch-btn-label').textContent = interactLabel;
     }
     // [跳傘] 飛行中「下飛機」變「跳傘」；自由落體時「跳」變「開傘」
-    const bail = flying && Boolean(game.transit?.pilot?.airborne);
+    const bail = flying && Boolean(copilot ? game.multiplayer?.players.get(game.multiplayer.planes.cop?.id)?.avatar.state?.ab : game.transit?.pilot?.airborne);
     if (bail !== this._bail && this._byId.planeExit) {
       this._bail = bail;
       this._byId.planeExit.querySelector('.touch-btn-label').textContent = bail ? '跳傘' : '下飛機';

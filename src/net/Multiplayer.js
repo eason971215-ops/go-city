@@ -13,6 +13,7 @@ import { RemoteCars, buildShadowCar } from './RemoteCars.js';
 import { SharedTraffic } from './SharedTraffic.js';
 import { DRIVING, RIDING, SEATED, STAND, applyPose } from '../player/Poses.js';
 import { seatEye } from '../vehicles/Seats.js';
+import { SharedPlanes, seatAvatarInPlane } from './SharedPlanes.js'; // [副駕駛] 別人開的飛機、坐副駕駛
 import './net.css';
 
 /**
@@ -326,6 +327,11 @@ class Avatar {
     this.seated = true;
   }
 
+  /** [副駕駛] 坐在飛機駕駛艙的座位上 */
+  seatPlane(matrix, seat, pose) {
+    seatAvatarInPlane(this, matrix, seat, pose);
+  }
+
   /** 下車：姿勢換回站著 */
   unseat() {
     if (!this.seated) return;
@@ -412,6 +418,7 @@ export class Multiplayer {
     this.noWeapons = false; // 房主設定「禁止武器」：這個世界裡誰都不能拿武器
     this.riding = null; // 坐在別的玩家的車上：{ id, car, seat, borrowed }
     this.shared = new SharedTraffic(this); // 靠近的玩家看到同一批路上的車和路人
+    this.planes = new SharedPlanes(this); // [副駕駛] 別人開的飛機（影子飛機）、坐副駕駛
     this.rideNear = null; // 旁邊可以坐的別人的車（畫面提示「F 坐 ○○ 的車」）
     this.onChange = null; // 手機 App 重畫
   }
@@ -535,6 +542,7 @@ export class Multiplayer {
       p.police?.clear();
       p.cars?.clear();
     }
+    this.planes.clear(); // [副駕駛]
     this.players.clear();
     this.shared.clear();
     this._hideTakenCars(true);
@@ -611,6 +619,10 @@ export class Multiplayer {
     } else if (data.t === 'hit') {
       if (data.to === this.id) this._onHit(data);
       else this._linkOf(data.to)?.send(data);
+    } else if (data.t === 'psw') {
+      // [副駕駛] 副駕駛幫機長按開關
+      if (data.to === this.id) this.planes.onSwitch(data);
+      else this._linkOf(data.to)?.send(data);
     } else if (data.t === 'bye') {
       link.close();
     }
@@ -681,6 +693,7 @@ export class Multiplayer {
     else if (data.t === 'traffic') this.shared.receive(data);
     else if (data.t === 'rules') this._applyRules(data);
     else if (data.t === 'hit' && data.to === this.id) this._onHit(data);
+    else if (data.t === 'psw' && data.to === this.id) this.planes.onSwitch(data); // [副駕駛]
     else if (data.t === 'end') {
       this.link._events.onClose = null;
       this.leave('房主結束了這個世界');
@@ -805,6 +818,7 @@ export class Multiplayer {
     if (!this.shared.leaderId) this.shared.hideTaken();
     this._updateRide();
     this._seatAvatars(inside);
+    this.planes.update(dt, inside); // [副駕駛] 影子飛機、坐在駕駛艙裡的人（在 _seatAvatars 之後）
     this._hideTakenCars();
     this.rideNear = this._findRide();
     this._updateMap();
@@ -875,6 +889,10 @@ export class Multiplayer {
     const was = p.avatar.state;
     if (data.m === 'ride' && data.of === this.id && !(was?.m === 'ride' && was.of === this.id)) this.game.hud.showToast(`${p.name} 坐上你的車了`, 2400);
     if (was?.m === 'ride' && was.of === this.id && !(data.m === 'ride' && data.of === this.id)) this.game.hud.showToast(`${p.name} 下車了`, 2000);
+    // [副駕駛]
+    if (data.m === 'copilot' && data.of === this.id && !(was?.m === 'copilot' && was.of === this.id)) this.game.hud.showToast(`${p.name} 坐上你的副駕駛座了（他可以幫你按開關）`, 3000);
+    if (was?.m === 'copilot' && was.of === this.id && !(data.m === 'copilot' && data.of === this.id)) this.game.hud.showToast(data.m === 'foot' && this.game.transit?.pilot?.airborne ? `${p.name} 跳傘了！` : `${p.name} 下飛機了`, 2400);
+    this.planes.note(data);
     p.avatar.receive(data);
   }
 
@@ -924,6 +942,7 @@ export class Multiplayer {
     for (const p of this.players.values()) {
       const a = p.avatar;
       const s = a.state;
+      if (s?.m === 'plane' || s?.m === 'copilot') continue; // [副駕駛] 坐在飛機上：SharedPlanes 擺
       let target = null;
       let seat = 'driver';
       if (!inside && s && performance.now() - a.seen < 6000) {
@@ -1058,6 +1077,13 @@ export class Multiplayer {
   }
 
   /** 我打中了某位玩家 */
+  /** [副駕駛] 送給某一位玩家（房主直接送；加入的人送給房主轉過去） */
+  send(data) {
+    if (!this.connected) return;
+    if (this.role === 'host') this._linkOf(data.to)?.send(data);
+    else this.link?.send(data);
+  }
+
   hit(id, amount, weapon) {
     if (!this.connected) return;
     const data = { t: 'hit', id: this.id, to: id, dmg: Math.round(amount), w: weapon };
@@ -1236,7 +1262,11 @@ export class Multiplayer {
     const car = g.vehicle;
     if (g.interiors?.active) s.m = 'none';
     else if (this.riding && car === this.riding.car) Object.assign(s, { m: 'ride', of: this.riding.id, seat: this.riding.seat, x: r(car.position.x), y: r(car.position.y), z: r(car.position.z) });
-    else if (g.mode === 'driving' && car?.position) {
+    else if (g.mode === 'flying' && g.transit?.pilot?.plane) Object.assign(s, this.planes.myPlane()); // [副駕駛] 我在開飛機
+    else if (g.mode === 'copilot' && this.planes.cop) {
+      const p = g.player.position;
+      Object.assign(s, { m: 'copilot', of: this.planes.cop.id, x: r(p.x), y: r(p.y), z: r(p.z) });
+    } else if (g.mode === 'driving' && car?.position) {
       Object.assign(s, { m: 'car', k: `c${g.vehicles.cars.indexOf(car)}`, ci: g.vehicles.cars.indexOf(car), real: car.type, hx: r(car._home?.x ?? 1e6), hz: r(car._home?.z ?? 1e6), type: car.custom || CAR_TYPES[car.type] ? car.type : 'sports', color: car.color ?? '#c8ccd2', x: r(car.position.x), y: r(car.position.y), z: r(car.position.z), yaw: r(car.yaw) });
     } else if (g.mode === 'onFoot' && g.player?.position) {
       const p = g.player.position;

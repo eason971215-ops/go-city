@@ -84,13 +84,13 @@ export class PlaneEngine {
   }
 
   /** 每格畫面：throttle 油門 0～1、speed 速度（m/s）、cockpit 是不是駕駛艙視角 */
-  update(dt, { throttle, speed, cockpit }) {
+  update(dt, { throttle, speed, cockpit, power = 1 }) {
     const audio = this.audio;
     if (!audio?.ready || !audio.noise) return;
     if (!this.nodes) this._build();
     if (!this.running) return;
 
-    const target = IDLE + (1 - IDLE) * throttle;
+    const target = (IDLE + (1 - IDLE) * throttle) * power; // [飛機啟動] power：引擎轉起來了多少（0 = 熄火，只剩風聲）
     const rate = target > this.spool ? SPOOL_UP : SPOOL_DOWN;
     this.spool += (target - this.spool) * Math.min(1, dt * rate * (this.spool < IDLE ? 2.5 : 1));
     const s = this.spool;
