@@ -1,4 +1,4 @@
-import { CanvasTexture, Group, Mesh, Sprite, SpriteMaterial, Vector3 } from 'three';
+import { CanvasTexture, Group, Matrix4, Mesh, Quaternion, Sprite, SpriteMaterial, Vector3 } from 'three';
 import { CharacterModel } from '../player/CharacterModel.js';
 import { CAR_TYPES } from '../vehicles/carTypes.js';
 import { createVehicleMaterials, getVehicleModel, getWheelGeometry } from '../vehicles/VehicleModel.js';
@@ -9,6 +9,9 @@ import { WEAPON } from '../weapons/weaponDefs.js';
 import { seatLabel, seatsFor } from '../vehicles/Seats.js';
 import { Signal } from './Signal.js';
 import { RemotePolice } from './RemotePolice.js';
+import { RemoteCars, buildShadowCar } from './RemoteCars.js';
+import { DRIVING, RIDING, SEATED, STAND, applyPose } from '../player/Poses.js';
+import { seatEye } from '../vehicles/Seats.js';
 import './net.css';
 
 /**
@@ -40,6 +43,22 @@ const RIDE_REACH = 4.5; // 離別人的車多近可以按 F 坐上去
 const _fxA = new Vector3();
 const _fxB = new Vector3();
 const num = (v) => Number.isFinite(v) ? v : 0;
+const CARS_RATE = 2; // 自己停著的車多久傳一次
+const _seatV = new Vector3();
+const _seatQ = new Quaternion();
+const _seatEye = [0, 0, 0];
+const _up = new Vector3(0, 1, 0);
+const _one = new Vector3(1, 1, 1);
+
+/** 這個座位上的人腳底的位置（車身座標，和 Boarding.js 一樣）；沒有駕駛艙資料的車回傳 null */
+function seatRoot(model, spec, seat) {
+  const cabin = model?.cabin;
+  if (spec?.kind === 'scooter') return seat === 'driver' ? [0, 0.47, 0.3] : cabin ? [0, cabin.eye[1] - 1.18, cabin.eye[2] + 0.42] : [0, 0.5, 0.75];
+  if (!cabin?.eye) return null;
+  seatEye({ model, spec }, seat, _seatEye);
+  const x = seat === 'rear' && spec.kind !== 'bus' ? -Math.abs(cabin.eye[0]) : _seatEye[0];
+  return [x, _seatEye[1] - 1.255, _seatEye[2] - 0.02];
+}
 const randomId = (n = 8) => Array.from({ length: n }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');
 
 /** 等瀏覽器找好「怎麼連到我」的資料（最多等 3 秒） */
@@ -256,8 +275,7 @@ class Avatar {
       this._useCar(s.type, s.color);
       Object.assign(this.carTarget, { x: s.x, y: s.y, z: s.z, yaw: s.yaw });
       if (first) {
-        this.car.position.set(s.x, s.y, s.z);
-        this.car.rotation.y = s.yaw;
+        this._place(s.x, s.y, s.z, s.yaw);
       }
     }
   }
@@ -267,27 +285,53 @@ class Avatar {
     if (key === this.carKey) return;
     this._dropCar();
     this.carKey = key;
-    materials ??= createVehicleMaterials();
-    const model = getVehicleModel(CAR_TYPES[type] ? type : 'sports');
-    const group = new Group();
-    const paint = materials.paint.clone();
-    paint.color.set(color || '#c8ccd2');
-    this._paint = paint;
-    for (const [geometry, material] of [[model.paint, paint], [model.trim, materials.trim], [model.glass, materials.glass]]) {
-      const mesh = new Mesh(geometry, material);
-      mesh.castShadow = true;
-      group.add(mesh);
-    }
-    for (const w of model.wheels) {
-      const wheel = new Mesh(getWheelGeometry(w.style), materials.wheel);
-      wheel.position.set(w.x, w.y, w.z);
-      wheel.scale.set(w.width, w.radius, w.radius);
-      if (w.x < -0.01) wheel.rotation.y = Math.PI;
-      group.add(wheel);
-    }
-    this.carHeight = (model.spec.height ?? 1.5) + 0.6;
-    this.car = group;
-    this.scene.add(group);
+    const shadow = buildShadowCar(type, color);
+    this._paint = shadow.paint;
+    this.carModel = shadow.model;
+    this.carHeight = shadow.height;
+    this.car = shadow.group;
+    this._shadow = shadow;
+    this.carAt = new Vector3();
+    this.scene.add(shadow.group);
+  }
+
+  /** 影子車擺到 (x, y, z)；超跑的模型用世界座標，所以位置另外記在 carAt */
+  _place(x, y, z, yaw) {
+    this.carAt.set(x, y, z);
+    this.carYaw = yaw;
+    this._shadow.place(x, y, z, yaw);
+  }
+
+  /** 坐在車上（給別人看）：matrix 是車身的位置和方向，model／spec 用來找座位 */
+  seatIn(matrix, model, spec, seat) {
+    const ch = this.character;
+    this._rig ??= {
+      hips: [ch.leftLeg.hip, ch.rightLeg.hip],
+      knees: [ch.leftLeg.knee, ch.rightLeg.knee],
+      shoulders: [ch.leftArm.shoulder, ch.rightArm.shoulder],
+      elbows: [ch.leftArm.elbow, ch.rightArm.elbow],
+      body: ch.body,
+      torso: ch.torso,
+    };
+    const root = seatRoot(model, spec, seat);
+    if (!root) return;
+    _seatV.fromArray(root).applyMatrix4(matrix);
+    ch.root.position.copy(_seatV);
+    _seatQ.setFromRotationMatrix(matrix);
+    ch.root.quaternion.copy(_seatQ);
+    applyPose(this._rig, spec.kind === 'scooter' ? RIDING : seat === 'driver' ? DRIVING : SEATED);
+    ch.root.visible = true;
+    this.weapon && (this.weapon.visible = false);
+    this.seated = true;
+  }
+
+  /** 下車：姿勢換回站著 */
+  unseat() {
+    if (!this.seated) return;
+    this.seated = false;
+    if (this._rig) applyPose(this._rig, STAND);
+    this.character.root.quaternion.identity();
+    if (this.weapon) this.weapon.visible = true;
   }
 
   _dropCar() {
@@ -321,16 +365,13 @@ class Avatar {
       if (this.weaponId) this._poseWeapon(dt);
       this.tag.position.set(p.x, p.y + 2.15, p.z);
     } else if (driving) {
-      const c = this.car;
+      const c = this.carAt;
       const t = this.carTarget;
-      if ((c.position.x - t.x) ** 2 + (c.position.z - t.z) ** 2 > 900) c.position.set(t.x, t.y, t.z);
-      c.position.x = damp(c.position.x, t.x, 10, dt);
-      c.position.y = damp(c.position.y, t.y, 10, dt);
-      c.position.z = damp(c.position.z, t.z, 10, dt);
-      let d = t.yaw - c.rotation.y;
+      if ((c.x - t.x) ** 2 + (c.z - t.z) ** 2 > 900) c.set(t.x, t.y, t.z);
+      let d = t.yaw - this.carYaw;
       d = Math.atan2(Math.sin(d), Math.cos(d));
-      c.rotation.y += d * Math.min(1, dt * 10);
-      this.tag.position.set(c.position.x, c.position.y + this.carHeight, c.position.z);
+      this._place(damp(c.x, t.x, 10, dt), damp(c.y, t.y, 10, dt), damp(c.z, t.z, 10, dt), this.carYaw + d * Math.min(1, dt * 10));
+      this.tag.position.set(c.x, c.y + this.carHeight, c.z);
     }
   }
 
@@ -490,6 +531,7 @@ export class Multiplayer {
     for (const p of this.players.values()) {
       p.avatar?.dispose();
       p.police?.clear();
+      p.cars?.clear();
     }
     this.players.clear();
     this._hideTakenCars(true);
@@ -534,6 +576,7 @@ export class Multiplayer {
       link.send({ t: 'welcome', players: others, env: this._env(), noWeapons: this.noWeapons });
       this._addPlayer(info);
       this._broadcast({ t: 'join', ...info }, link);
+      this._carsTimer = 0.5; // 新來的人也要看到大家停著的車
       this._system(`${info.name} 加入了世界`);
       return;
     }
@@ -555,6 +598,9 @@ export class Multiplayer {
       this._broadcast(data, link);
     } else if (data.t === 'cops') {
       this._onCops(data);
+      this._broadcast(data, link);
+    } else if (data.t === 'cars') {
+      this._onCars(data);
       this._broadcast(data, link);
     } else if (data.t === 'hit') {
       if (data.to === this.id) this._onHit(data);
@@ -623,6 +669,7 @@ export class Multiplayer {
     else if (data.t === 'look' || data.t === 'rename') this._applyInfo(data);
     else if (data.t === 'fx') this._onFx(data);
     else if (data.t === 'cops') this._onCops(data);
+    else if (data.t === 'cars') this._onCars(data);
     else if (data.t === 'rules') this._applyRules(data);
     else if (data.t === 'hit' && data.to === this.id) this._onHit(data);
     else if (data.t === 'end') {
@@ -655,6 +702,7 @@ export class Multiplayer {
 
   _addPlayer(info) {
     if (!info?.id || info.id === this.id || this.players.has(info.id)) return;
+    this._carsTimer = Math.min(this._carsTimer ?? 0, 0.5);
     const avatar = new Avatar(this.game.scene, info);
     this.players.set(info.id, { id: info.id, name: info.name, look: info.look ?? null, avatar });
     this._changed();
@@ -665,6 +713,7 @@ export class Multiplayer {
     if (!p) return;
     p.avatar.dispose();
     p.police?.clear();
+    p.cars?.clear();
     this.players.delete(id);
     this._changed();
   }
@@ -732,9 +781,12 @@ export class Multiplayer {
     for (const p of this.players.values()) {
       p.avatar.update(dt);
       p.police?.update(dt, inside);
+      p.cars?.update(inside, p.avatar.state?.m === 'car' ? p.avatar.state.k : null, this._myCars());
     }
     this._sendCops(dt);
+    this._sendCars(dt);
     this._updateRide();
+    this._seatAvatars(inside);
     this._hideTakenCars();
     this.rideNear = this._findRide();
     this._updateMap();
@@ -781,7 +833,7 @@ export class Multiplayer {
     if (!clear) {
       const mine = this.game.vehicle;
       for (const p of this.players.values()) {
-        for (const spot of p.police?.carSpots() ?? []) {
+        for (const spot of [...(p.police?.carSpots() ?? []), ...(p.cars?.spots() ?? [])]) {
           for (const car of vehicles.cars) if (car !== mine && !car.driven && !car.ai && (car.position.x - spot.x) ** 2 + (car.position.z - spot.z) ** 2 < 2.5 * 2.5) hide.add(car);
         }
       }
@@ -805,6 +857,82 @@ export class Multiplayer {
     if (data.m === 'ride' && data.of === this.id && !(was?.m === 'ride' && was.of === this.id)) this.game.hud.showToast(`${p.name} 坐上你的車了`, 2400);
     if (was?.m === 'ride' && was.of === this.id && !(data.m === 'ride' && data.of === this.id)) this.game.hud.showToast(`${p.name} 下車了`, 2000);
     p.avatar.receive(data);
+  }
+
+  // ---------- 停著的車、坐在車上的人 ----------
+
+  /** 自己的車（超跑、買的車、剛剛開過的車）停在哪裡：傳給大家，朋友還沒上車也看得到 */
+  _sendCars(dt) {
+    const g = this.game;
+    if (g.mode === 'driving' && g.seat === 'driver' && g.vehicle && !this.riding) this._lastCar = g.vehicle;
+    this._carsTimer = (this._carsTimer ?? 0) - dt;
+    if (this._carsTimer > 0) return;
+    this._carsTimer = CARS_RATE;
+    const vehicles = g.vehicles;
+    const r = (v) => Math.round(v * 100) / 100;
+    const mine = new Set(this._myCars());
+    if (this._lastCar) mine.add(this._lastCar);
+    const list = [];
+    const p = g.player.position;
+    for (const car of mine) {
+      if (car === g.vehicle || car.driven || car.ghost) continue;
+      if (car === this._lastCar && Math.hypot(car.position.x - p.x, car.position.z - p.z) > 400) continue; // 開過就丟在很遠的地方：不用傳
+      const type = car.custom || CAR_TYPES[car.type] ? car.type : 'sports';
+      list.push([`c${vehicles.cars.indexOf(car)}`, type, car.color ?? '#c8ccd2', r(car.position.x), r(car.position.y), r(car.position.z), r(car.yaw)]);
+    }
+    this._broadcast({ t: 'cars', id: this.id, list });
+  }
+
+  /** 我自己的車（超跑、買的車）：和朋友停著的車疊在一起時，留我的、藏他的 */
+  _myCars() {
+    const g = this.game;
+    const out = (this._mineList ??= []);
+    out.length = 0;
+    for (const c of [g.playerCar?.car, g.p1Car?.car, ...(g.minimap?.owned ?? []).map((m) => m.car)]) if (c && !c.ghost) out.push(c);
+    return out;
+  }
+
+  _onCars(data) {
+    const p = this.players.get(data.id);
+    if (!p) return;
+    p.cars ??= new RemoteCars(this.game.scene);
+    p.cars.receive(data.list);
+  }
+
+  /** 開車、坐車的人：畫成坐在座位上（我坐他的車時，他坐在「我這邊的那台車」的駕駛座） */
+  _seatAvatars(inside) {
+    const g = this.game;
+    for (const p of this.players.values()) {
+      const a = p.avatar;
+      const s = a.state;
+      let target = null;
+      let seat = 'driver';
+      if (!inside && s && performance.now() - a.seen < 6000) {
+        if (s.m === 'car') target = this._carOf(p.id);
+        else if (s.m === 'ride') {
+          seat = ['front', 'rear'].includes(s.seat) ? s.seat : 'front';
+          target = s.of === this.id ? (g.mode === 'driving' && g.vehicle ? { matrix: g.vehicle.bodyMatrix, model: g.vehicle.model, spec: g.vehicle.spec } : null) : this._carOf(s.of);
+        }
+      }
+      if (target) a.seatIn(target.matrix, target.model, target.spec, seat);
+      else if (a.seated) {
+        a.unseat();
+        if (s?.m !== 'foot') a.character.root.visible = false;
+      }
+    }
+  }
+
+  /** 某位玩家正在開的車，在我的畫面上是哪一台（我坐他的車：我這邊的那台；不然是他的影子車） */
+  _carOf(id) {
+    if (this.riding?.id === id && this.game.vehicle === this.riding.car) {
+      const car = this.riding.car;
+      return { matrix: car.bodyMatrix, model: car.model, spec: car.spec };
+    }
+    const a = this.players.get(id)?.avatar;
+    if (!a?.car || a.state?.m !== 'car') return null;
+    a._carMatrix ??= new Matrix4();
+    a._carMatrix.compose(a.carAt, _seatQ.setFromAxisAngle(_up, a.carYaw), _one);
+    return { matrix: a._carMatrix, model: a.carModel, spec: a.carModel?.spec ?? {} };
   }
 
   // ---------- 警察 ----------
@@ -978,8 +1106,8 @@ export class Multiplayer {
     for (const pl of this.players.values()) {
       const a = pl.avatar;
       if (a.state?.m !== 'car' || !a.car?.visible) continue;
-      const d = Math.hypot(a.car.position.x - p.x, a.car.position.z - p.z);
-      if (d < bestD && Math.abs(a.car.position.y - p.y) < 2) {
+      const d = Math.hypot(a.carAt.x - p.x, a.carAt.z - p.z);
+      if (d < bestD && Math.abs(a.carAt.y - p.y) < 2) {
         bestD = d;
         best = pl;
       }
@@ -1015,8 +1143,8 @@ export class Multiplayer {
     this._parkAt?.delete(car);
     this._hidden?.delete(car);
     vehicles.setGhost(car, false);
-    const c = pl.avatar.car;
-    car.place(c.position.x, c.position.y, c.position.z, c.rotation.y);
+    const c = pl.avatar.carAt;
+    car.place(c.x, c.y, c.z, pl.avatar.carYaw);
     vehicles.refresh(car);
     this.riding = { id: pl.id, car, seat, borrowed };
     g._enterVehicle(car, seat);
@@ -1048,8 +1176,8 @@ export class Multiplayer {
       return;
     }
     a.car.visible = false; // 我坐在「我這邊的車」裡：他的影子車就不用畫（不然疊兩台）
-    const c = a.car;
-    r.car.place(c.position.x, c.position.y, c.position.z, c.rotation.y);
+    const c = a.carAt;
+    r.car.place(c.x, c.y, c.z, a.carYaw);
     g.vehicles.refresh(r.car);
   }
 
@@ -1086,7 +1214,7 @@ export class Multiplayer {
     if (g.interiors?.active) s.m = 'none';
     else if (this.riding && car === this.riding.car) Object.assign(s, { m: 'ride', of: this.riding.id, seat: this.riding.seat, x: r(car.position.x), y: r(car.position.y), z: r(car.position.z) });
     else if (g.mode === 'driving' && car?.position) {
-      Object.assign(s, { m: 'car', ci: g.vehicles.cars.indexOf(car), real: car.type, hx: r(car._home?.x ?? 1e6), hz: r(car._home?.z ?? 1e6), type: car.custom || !CAR_TYPES[car.type] ? 'sports' : car.type, color: car.color ?? '#c8ccd2', x: r(car.position.x), y: r(car.position.y), z: r(car.position.z), yaw: r(car.yaw) });
+      Object.assign(s, { m: 'car', k: `c${g.vehicles.cars.indexOf(car)}`, ci: g.vehicles.cars.indexOf(car), real: car.type, hx: r(car._home?.x ?? 1e6), hz: r(car._home?.z ?? 1e6), type: car.custom || CAR_TYPES[car.type] ? car.type : 'sports', color: car.color ?? '#c8ccd2', x: r(car.position.x), y: r(car.position.y), z: r(car.position.z), yaw: r(car.yaw) });
     } else if (g.mode === 'onFoot' && g.player?.position) {
       const p = g.player.position;
       const v = g.player.velocity;
