@@ -28,6 +28,7 @@ import { Navigation } from '../game/Navigation.js'; // [地圖導航] 沿著道�
 import { Autopilot } from '../game/Autopilot.js'; // [自動駕駛] 地圖選好目的地後，車子照 NPC 的開法自己開過去
 import { TouchControls, wantsTouch } from '../ui/TouchControls.js'; // [手機觸控] 手機、平板的搖桿與按鈕
 import { RedeemPanel } from '../ui/RedeemPanel.js'; // [兌換碼] 開始／暫停畫面的「兌換碼」：輸入兌換碼領獎勵
+import { KeyBindPanel } from '../ui/KeyBindPanel.js'; // [自定義按鍵] 暫停畫面的「自定義按鍵」
 import { SettingsPanel } from '../ui/SettingsPanel.js'; // [設定] 開始／暫停畫面的「設定」：音量、畫質、FPS 上限、視野、靈敏度、兌換碼
 import { Phone } from '../ui/Phone.js'; // [手機] GO Phone（K）：打工、短片、地圖、電話、兌換碼、設定
 import { LiveWeather, WEATHER_CREDIT, taipeiNow } from '../world/LiveWeather.js'; // [即時天氣] 台北現在的時間和天氣
@@ -52,6 +53,7 @@ import { findHome, pickHome, isApartment, HOME_RULE } from '../game/Home.js';
 import { findOutfit, lookColors } from '../game/Outfits.js';
 import { Garage } from '../game/Garage.js'; // [消費] 車行、機車行買的車
 import { Belongings } from '../game/Belongings.js'; // [我的東西]
+import { Teleporter } from '../game/Teleporter.js'; // [傳送陣] 兌換碼的傳送陣：在大地圖點哪裡就傳送到哪裡
 import { OnlineShop } from '../game/OnlineShop.js'; // [網購]
 import { Festivals } from '../game/Festivals.js'; // [節日活動] 跨年煙火
 import { Multiplayer } from '../net/Multiplayer.js'; // [多人連線]
@@ -525,8 +527,10 @@ export class Game {
     if (this.touchMode) this.touch.enable();
     this.redeem = new RedeemPanel(this); // [兌換碼] 暫停畫面多一個「兌換碼」按鈕（兌換碼寫在 src/game/RedeemCodes.js）
     this.settings = new SettingsPanel(this); // [設定] 暫停畫面的「設定」按鈕（要在鏡頭、畫質、聲音、兌換碼都建好之後）
+    this.keyBinds = new KeyBindPanel(this); // [自定義按鍵] 暫停畫面的「自定義按鍵」按鈕（要在設定之後）
     this.boarding = new Boarding(this); // [上下車]
     this.skydive = new Skydive(this); // [跳傘]
+    this.teleporter = new Teleporter(this); // [傳送陣]
     this.belongings = new Belongings(this); // [我的東西] 穿戴、使用買的東西
     this.police = new PoliceSystem(this); // [警察] 要在手機之前（手機的「簡訊」App 用 police.messages）
     this.messages = this.police.messages; // [警察] 手機簡訊
@@ -647,6 +651,7 @@ export class Game {
       this.life.update(dt); // 很久沒受傷會慢慢回血
       if (this._wasted) this._updateWasted(dt);
       if (this._transition) this._updateTransition(dt);
+      this.teleporter.update(dt); // [傳送陣] 傳送動畫（要在走路／開車、昏倒之後，鏡頭之前）
     }
     this.save.update(dt); // 有變動時幾秒內自動存檔
 
@@ -738,6 +743,7 @@ export class Game {
 
   /** 走路時被開過來的車撞到：撞擊速度越快扣越多血，人會被撞飛一小段 */
   _checkCarHits() {
+    if (this.teleporter?.active) return; // [傳送陣] 傳送動畫中不會被撞
     const { player } = this;
     const p = player.position;
     const v = player.velocity;
@@ -764,6 +770,7 @@ export class Game {
     if (this.phone?.isOpen) return true; // [手機] 拿著手機：角色不動、按鍵不觸發
     if (this.police?.busy) return true; // [警察] 被逮捕的畫面中
     if (this.boarding?.active) return true; // [上下車]
+    if (this.teleporter?.active) return true; // [傳送陣] 傳送動畫中
     if (this.transit?.airport?.hijackScene) return true; // [劫機] 客艙裡空服員讓開、開門的劇情
     return this.menu.isOpen || this._wasted !== null || this._transition !== null;
   }
@@ -1459,17 +1466,9 @@ export class Game {
     };
     if (this._transition || this._busy) return false;
     if (!home) return no('你還沒有家（打開手機 → GO 購物可以買房子）');
-    if (this.police?.jail?.active) return no('你在坐牢，不能回家');
-    if ((this.police?.stars ?? 0) > 0) return no('被通緝時不能傳送回家，先甩掉警察');
-    if (this.jobs?.active) return no('打工中不能傳送回家（按 J 可以結束打工）');
-    if (this.transit?.pilot?.active) return no('開飛機時不能傳送回家，先降落下飛機');
-    if (this.mode === 'copilot') return no('坐在飛機上不能傳送回家，先下飛機'); // [副駕駛]
-    if (this.transit?.busRide?.riding) return no('坐公車時不能傳送回家，先下車');
-    const inside = this.interiors.active;
-    const variant = this.interiors.variant;
-    if (inside && (variant === 'flight')) return no('飛行中不能傳送回家');
-    if (inside && (variant === 'train' || variant === 'arrive' || variant === 'transfer' || this.interiors.door?.mrt)) return no('在捷運站裡不能傳送回家，先出站');
-    if (inside && !variant && this.interiors.door?.id === home.id) return no('你已經在家裡了');
+    const why = this._teleportBlocked('傳送回家');
+    if (why) return no(why);
+    if (this.interiors.active && !this.interiors.variant && this.interiors.door?.id === home.id) return no('你已經在家裡了');
     this._startTransition(() => {
       if (this.mode === 'driving') {
         if (this.multiplayer?.riding) this.multiplayer._stopRide(); // [多人連線] 坐朋友的車：先下車
@@ -1480,6 +1479,21 @@ export class Game {
       this.hud.showToast(`回到家了：${home.address || '我的家'}`, 2400);
     });
     return true;
+  }
+
+  /** [回家]［傳送陣］現在不能傳送的原因（可以傳送就回傳 null）。what：'傳送回家'／'傳送' */
+  _teleportBlocked(what) {
+    if (this.police?.jail?.active) return `你在坐牢，不能${what}`;
+    if ((this.police?.stars ?? 0) > 0) return `被通緝時不能${what}，先甩掉警察`;
+    if (this.jobs?.active) return `打工中不能${what}（按 J 可以結束打工）`;
+    if (this.transit?.pilot?.active) return `開飛機時不能${what}，先降落下飛機`;
+    if (this.mode === 'copilot') return `坐在飛機上不能${what}，先下飛機`; // [副駕駛]
+    if (this.transit?.busRide?.riding) return `坐公車時不能${what}，先下車`;
+    if (!this.interiors.active) return null;
+    const { variant } = this.interiors;
+    if (variant === 'flight') return `飛行中不能${what}`;
+    if (variant === 'train' || variant === 'arrive' || variant === 'transfer' || this.interiors.door?.mrt) return `在捷運站裡不能${what}，先出站`;
+    return null;
   }
 
   /** [P1 超跑] 家裡的鑰匙架：把 V8 油電超跑叫到家門口附近的路邊 */
@@ -1621,6 +1635,7 @@ export class Game {
     if (this.skydive?.active) this.skydive.updateCharacter(dt); // [跳傘] 趴著往下掉、吊在降落傘下面
     else if (onFoot && !this.boarding?.active) this.character.update(dt, this.player);
     this.weapons?.poseCharacter(dt); // [武器] 舉槍、揮刀；第一人稱手上的武器
+    this.teleporter?.poseCharacter(); // [傳送陣] 浮起來、旋轉、變成光
     this._updateSeat(); // [座位] 乘客的眼睛、機車後座的自己
     this.boarding?.updateCharacter(); // [上下車] 動作中的玩家、坐在車裡的自己
   }

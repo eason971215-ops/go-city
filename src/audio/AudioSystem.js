@@ -263,6 +263,23 @@ export class AudioSystem {
     else if (kind === 'toggle') play(['G5'], 0, 'sine', 0.15, 0.12);
   }
 
+  /** [傳送陣] 傳送的聲音：cast 越來越高的共鳴、warp 呼嘯而過、arrive 清脆的和弦 */
+  teleport(stage) {
+    if (!this.ready || this.muted) return;
+    const t = this.ctx.currentTime;
+    if (stage === 'cast') {
+      this._tone({ time: t, frequency: 110, endFrequency: 660, duration: 1.7, volume: 0.16, type: 'sine' });
+      this._tone({ time: t, frequency: 165, endFrequency: 990, duration: 1.7, volume: 0.08, type: 'triangle' });
+      for (let i = 0; i < 8; i++) this._tone({ time: t + 0.15 + i * 0.18, frequency: 660 * 2 ** ((i * 2) / 12), duration: 0.3, volume: 0.07, type: 'sine' });
+    } else if (stage === 'warp') {
+      this._noiseBurst({ time: t, duration: 1.1, volume: 0.32, type: 'bandpass', frequency: 300, endFrequency: 3200, attack: 0.25 });
+      this._tone({ time: t, frequency: 900, endFrequency: 120, duration: 0.9, volume: 0.13, type: 'sine' });
+    } else if (stage === 'arrive') {
+      this._tone({ time: t, frequency: 130, endFrequency: 55, duration: 0.5, volume: 0.28, type: 'sine' });
+      [523, 784, 1047, 1568].forEach((frequency, i) => this._tone({ time: t + i * 0.07, frequency, duration: 0.9, volume: 0.12, type: 'sine' }));
+    }
+  }
+
   _tone({ time, frequency, endFrequency, duration, volume, type }) {
     const ctx = this.ctx;
     const osc = ctx.createOscillator();

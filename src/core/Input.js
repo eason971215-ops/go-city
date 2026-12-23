@@ -1,3 +1,5 @@
+import { KeyBindings } from './KeyBindings.js'; // [自定義按鍵]
+
 /** 遊戲會用到的按鍵：遊戲進行中，阻止瀏覽器對這些按鍵的預設動作（例如捲動頁面） */
 const GAME_KEYS = new Set([
   'KeyW', 'KeyA', 'KeyS', 'KeyD',
@@ -17,6 +19,22 @@ const MAX_MOUSE_DELTA = 300;
 const LOCK_TIMEOUT = 2000;
 
 /**
+ * [自定義按鍵] 把 event.code 換成遊戲認得的按鍵；玩家實際按的鍵留在 event.physicalCode。打字的時候不換。
+ * 程式一載入就註冊（在捕獲階段）：一定要比所有聽鍵盤的程式（地圖比 Input 更早建立）先執行，它們拿到的才是換過的按鍵。
+ */
+const bindings = new KeyBindings();
+function translateKey(event) {
+  const physical = event.code;
+  const code = bindings.translate(physical);
+  if (code === physical) return;
+  const { target } = event;
+  if (target instanceof HTMLTextAreaElement || (target instanceof HTMLInputElement && !/^(range|checkbox)$/.test(target.type))) return;
+  Object.defineProperty(event, 'physicalCode', { value: physical });
+  Object.defineProperty(event, 'code', { value: code });
+}
+for (const type of ['keydown', 'keyup']) window.addEventListener(type, translateKey, true);
+
+/**
  * 鍵盤與滑鼠輸入。
  *
  * - 使用 event.code（實體按鍵位置），不受中文輸入法或鍵盤配置影響。
@@ -26,6 +44,7 @@ const LOCK_TIMEOUT = 2000;
 export class Input {
   constructor(lockElement) {
     this.lockElement = lockElement;
+    this.bindings = bindings; // [自定義按鍵]
     this.keys = new Set();
     this.pressed = new Set();
     this.isLocked = false;
@@ -120,7 +139,7 @@ export class Input {
 
   _onKeyDown(event) {
     if (event.code === 'Escape' && !this.isLocked) this.onEscape?.();
-    if ((this.isLocked || this.dragLook) && GAME_KEYS.has(event.code)) event.preventDefault();
+    if ((this.isLocked || this.dragLook) && (GAME_KEYS.has(event.code) || event.physicalCode)) event.preventDefault();
     if (!event.repeat) this.pressed.add(event.code);
     this.keys.add(event.code);
   }

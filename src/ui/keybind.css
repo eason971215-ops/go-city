@@ -1,0 +1,88 @@
+/* [自定義按鍵] 暫停畫面的「自定義按鍵」視窗（外框沿用 settings.css，見 KeyBindPanel.js） */
+
+/* 手機、平板沒有鍵盤：不顯示按鈕 */
+.is-touch .keybind-open {
+  display: none;
+}
+
+.keybind .keybind-card {
+  width: min(680px, 100%);
+}
+
+/* 訊息黏在視窗最上面：往下捲也看得到 */
+.keybind-message {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  min-height: 20px;
+  margin: 8px 0 0;
+  padding: 8px 12px;
+  border-radius: 9px;
+  background: #1b2233;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.keybind-message:empty {
+  visibility: hidden;
+}
+
+.keybind-message[data-kind='error'] {
+  color: #ffb4a8;
+}
+
+.keybind-message[data-kind='ok'] {
+  color: #a9ecc0;
+}
+
+.keybind-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 24px;
+}
+
+.keybind-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 40px;
+  font-size: 14px;
+  line-height: 1.35;
+}
+
+.keybind-key {
+  flex: 0 0 84px;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-bottom-width: 3px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.08);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.keybind-key:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.keybind-key.is-changed {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.keybind-key.is-waiting {
+  border-color: transparent;
+  background: linear-gradient(120deg, var(--accent), var(--accent-2));
+  color: #241400;
+}
+
+@media (max-width: 620px) {
+  .keybind-grid {
+    grid-template-columns: 1fr;
+  }
+}

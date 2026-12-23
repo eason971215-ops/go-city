@@ -50,6 +50,8 @@ const ITEMS = {
   '101 大樓模型': { decor: 'tower' },
   '101 明信片': { decor: 'card' },
   '101 鑰匙圈': { decor: 'keyring' },
+  // [傳送陣] 兌換碼 TELEPORT
+  傳送陣: { teleport: true, about: '不限次數：在地圖上點任何地方，馬上傳送過去' },
 };
 
 /** [網購] 外送送來的吃的：「外送・牛肉麵」，吃一份少一份 */
@@ -199,6 +201,13 @@ export class Belongings {
         this.game._wear(def.outfit);
         shops._done(`穿上了${name}`);
         return 'keep';
+      };
+      return row;
+    }
+    if (def.teleport) {
+      row.note = '打開地圖';
+      row.action = () => {
+        setTimeout(() => this.game._openMap(), 0); // 等這個選單先關好
       };
       return row;
     }

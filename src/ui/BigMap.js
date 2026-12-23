@@ -185,7 +185,8 @@ export class BigMap {
     const go = button('導航到這裡', 'bigmap-btn bigmap-btn-primary', () => this._navigate());
     const stop = button('取消導航', 'bigmap-btn bigmap-btn-cancel', () => this._cancelNav());
     const auto = button('自動駕駛到這裡', 'bigmap-btn bigmap-btn-auto', () => this._autopilot(), '車子照路上 NPC 的開法自己開過去（P）'); // [自動駕駛]
-    actions.append(go, auto, stop);
+    const warp = button('✦ 傳送到這裡', 'bigmap-btn bigmap-btn-teleport', () => this._teleport(), '用傳送陣直接過去（不限次數）'); // [傳送陣]
+    actions.append(go, auto, stop, warp);
     popup.append(head, popupInfo, actions);
 
     const tip = div('bigmap-tip');
@@ -194,7 +195,7 @@ export class BigMap {
     credit.hidden = true;
     root.append(canvas, bar, legend, popup, tip, credit);
     (document.getElementById('app') ?? document.body).appendChild(root);
-    this.el = { root, canvas, help, nav, navText, legend, legendToggle, popup, popupDot, popupTitle, popupType, popupInfo, go, stop, auto, tip, credit }; // [自動駕駛] auto
+    this.el = { root, canvas, help, nav, navText, legend, legendToggle, popup, popupDot, popupTitle, popupType, popupInfo, go, stop, auto, warp, tip, credit }; // [自動駕駛] auto
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this._touches = new Map(); // [手機觸控] 正在碰地圖的手指（兩指縮放用）
@@ -668,6 +669,7 @@ export class BigMap {
     el.stop.hidden = !isTarget;
     el.auto.hidden = !autopilot?.available || !driving || (isTarget && autopilot.active); // [自動駕駛]
     el.auto.disabled = !preview;
+    el.warp.hidden = !game.teleporter?.owned || outside; // [傳送陣] 有傳送陣才出現；找不到路線的地方也可以傳送
   }
 
   _placePopup() {
@@ -740,6 +742,22 @@ export class BigMap {
     }
     this.close();
     this.game.autopilot?.start();
+  }
+
+  /** [傳送陣] 「傳送到這裡」：現在不能傳送就在卡片上說明原因，可以就關掉地圖開始傳送 */
+  _teleport() {
+    const popup = this._popup;
+    if (!popup || popup.outside) return;
+    const { item } = popup;
+    const { teleporter } = this.game;
+    const why = teleporter.blocked();
+    if (why) {
+      this.game.hud.showToast(why, 2600);
+      return;
+    }
+    const at = item.follow?.() ?? { x: item.tx ?? item.x, z: item.tz ?? item.z }; // 會動的東西（車子、別的玩家）：現在的位置
+    this.close();
+    teleporter.start({ x: at.x, z: at.z, name: item.name });
   }
 
   _cancelNav() {
