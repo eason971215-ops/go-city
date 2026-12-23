@@ -63,7 +63,8 @@ export class CollisionWorld {
     this.cellSize = cellSize;
     this.cells = new Map();
     this.boxes = [];
-    this.surfaces = []; // 可以站上去的曲面（例如高架道路、匝道）
+    this.surfaces = []; // 可以站上去的曲面（例如高架道路、匝道、屋頂）
+    this.solids = []; // 不是方塊的實心東西（建築裡面）：降落傘不能飛進去
     this._queryStamp = 0;
   }
 
@@ -73,6 +74,21 @@ export class CollisionWorld {
    */
   addSurface(fn) {
     this.surfaces.push(fn);
+  }
+
+  /** [屋頂] 加入一種「不是方塊的實心東西」：fn(x, z, low, high) 回傳這一點、這個高度範圍是不是在裡面 */
+  addSolid(fn) {
+    this.solids.push(fn);
+  }
+
+  /** 這一點、高度 low～high 之間，是不是在牆或建築裡面 */
+  solidAt(x, z, low, high) {
+    for (const fn of this.solids) if (fn(x, z, low, high)) return true;
+    this.query(x, z, x, z, _rayBoxes);
+    for (const box of _rayBoxes) {
+      if (box.maxY > low && box.minY < high && (!box.obb || distanceToObb(box.obb, x, z) <= 0)) return true;
+    }
+    return false;
   }
 
   /** 所有曲面在 (x, z) 不高於 maxTop 的最高路面；沒有就回傳 -Infinity */

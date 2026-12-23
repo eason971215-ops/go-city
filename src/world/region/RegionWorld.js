@@ -19,6 +19,7 @@ import {
   Vector3,
 } from 'three';
 import { FACADE_LAYOUT } from '../textures.js';
+import { RoofIndex } from '../roofIndex.js';
 import { RegionMap } from './RegionMap.js';
 
 /**
@@ -29,7 +30,7 @@ import { RegionMap } from './RegionMap.js';
  *
  * 接到遊戲的地方：
  * - world.terrain.sampleHeight：信義區外面改成這裡的高度（所有系統的「地面高度」都會用到）
- * - world.collision：玩家附近的建築外牆、橋的欄杆和橋墩（方塊）＋橋面（可以開上去的路面）
+ * - world.collision：玩家附近的建築外牆、橋的欄杆和橋墩（方塊）＋橋面（可以開上去的路面）＋屋頂（可以站上去）
  * - 信義區的東西（地形、道路、樹…）只畫在信義區範圍裡面（clipping plane），外面交給這裡
  */
 const BAND = 150; // 和 regionWorker.js 一樣：信義區外圍 150 公尺慢慢接到信義區的地形
@@ -112,6 +113,7 @@ export class RegionWorld {
     this.ready = false;
     this.group = new Group();
     this.group.name = 'Region';
+    this.roofTiles = new Map(); // [屋頂] 格子 → 蓋到這一格的屋頂資料
     this.stats = { loaded: 0, failed: 0, buildings: 0 };
     this.map = new RegionMap(this, fetchBytes); // 小地圖、全螢幕地圖上的北台灣
     this._lastUpdate = { x: Infinity, z: Infinity };
@@ -215,8 +217,10 @@ export class RegionWorld {
     const collision = world.collision;
     const outside = collision.boxes.filter((b) => b.tag !== 'building' && !inCore((b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2));
     collision.removeBoxes(outside);
-    collision.surfaces = collision.surfaces.map((fn) => (x, z, maxTop) => (inCore(x, z) ? fn(x, z, maxTop) : -Infinity));
+    collision.surfaces = collision.surfaces.map((fn) => (fn.everywhere ? fn : (x, z, maxTop) => (inCore(x, z) ? fn(x, z, maxTop) : -Infinity)));
     collision.addSurface((x, z, maxTop) => this.deckAt(x, z, maxTop));
+    collision.addSurface((x, z, maxTop) => this.roofAt(x, z, maxTop));
+    collision.addSolid((x, z, low, high) => this.solidAt(x, z, low, high));
     this.stats.clipped = clipped;
     this.stats.removedBoxes = outside.length;
 
@@ -474,6 +478,7 @@ export class RegionWorld {
       deckGrid: this._indexDecks(msg.decks, msg.i * size, msg.j * size),
       buildings: msg.stats.buildings,
     });
+    this._addRoofs(t, msg.roofData);
     this.stats.loaded++;
     this.stats.buildings += msg.stats.buildings;
     this._setMask(t.i, t.j, 255);
@@ -520,6 +525,7 @@ export class RegionWorld {
 
   _unload(key, t) {
     this._removeBoxes(t);
+    this._removeRoofs(t);
     this.group.remove(t.group);
     t.group.traverse((o) => {
       if (o.isMesh) {
@@ -651,6 +657,52 @@ export class RegionWorld {
       if (h <= maxTop && h > best) best = h;
     }
     return best;
+  }
+
+  // ---------------------------------------------------------------------------
+  // [屋頂] 建築的屋頂（可以站上去；從上面掉下來不會穿過去）
+  /** 大的建築（工廠、航廈）會跨到隔壁好幾格：登記到它蓋到的每一格，查的時候只要看一格 */
+  _addRoofs(t, data) {
+    if (!data) return;
+    const size = this.size;
+    const ox = t.i * size;
+    const oz = t.j * size;
+    t.roofs = new RoofIndex(data, ox, oz);
+    t.roofKeys = [];
+    for (let i = Math.floor((ox + data.x0) / size); i <= Math.floor((ox + data.x1) / size); i++) {
+      for (let j = Math.floor((oz + data.z0) / size); j <= Math.floor((oz + data.z1) / size); j++) {
+        const key = tileKey(i, j);
+        const list = this.roofTiles.get(key);
+        if (list) list.push(t.roofs);
+        else this.roofTiles.set(key, [t.roofs]);
+        t.roofKeys.push(key);
+      }
+    }
+  }
+
+  _removeRoofs(t) {
+    for (const key of t.roofKeys ?? []) {
+      const list = this.roofTiles.get(key).filter((roofs) => roofs !== t.roofs);
+      if (list.length) this.roofTiles.set(key, list);
+      else this.roofTiles.delete(key);
+    }
+    t.roofs = null;
+    t.roofKeys = null;
+  }
+
+  /** (x, z) 不高於 maxTop 的最高屋頂；沒有就回傳 -Infinity */
+  roofAt(x, z, maxTop) {
+    const list = this.roofTiles.get(tileKey(Math.floor(x / this.size), Math.floor(z / this.size)));
+    let best = -Infinity;
+    if (list) for (const roofs of list) best = Math.max(best, roofs.topAt(x, z, maxTop));
+    return best;
+  }
+
+  /** 這一點、高度 low～high 之間，是不是在建築裡面 */
+  solidAt(x, z, low, high) {
+    const list = this.roofTiles.get(tileKey(Math.floor(x / this.size), Math.floor(z / this.size)));
+    if (list) for (const roofs of list) if (roofs.solidAt(x, z, low, high)) return true;
+    return false;
   }
 
   // ---------------------------------------------------------------------------

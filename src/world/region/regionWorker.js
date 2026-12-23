@@ -2,6 +2,7 @@
 // 畫好地表的貼圖（樹林、水、公園…）。主執行緒只要把結果放進場景，開車經過時不會卡。
 // 資料格式見 tools/north/build-tiles.mjs。座標：格子左上角是 (0, 0)，x 往東、z 往南，公尺。
 import { ShapeUtils, Vector2 } from 'three';
+import { buildRoofData, roofBuffers } from '../roofIndex.js';
 
 const BAND = 150; // 信義區外圍這麼寬的範圍，地形慢慢接到信義區的高度
 let TEX = 512; // 地表貼圖每格 512 × 512 像素（約 2 公尺一個像素；手機 256）
@@ -913,6 +914,7 @@ function buildBuildings(tile, sample, ox, oz, out) {
   const walls = {};
   const roofs = new Geo();
   const colliders = out.colliders;
+  const roofList = []; // [屋頂] 可以站上去的屋頂
   let count = 0;
   for (const b of tile.buildings) {
     const style = cfg.styles[b.style];
@@ -932,6 +934,7 @@ function buildBuildings(tile, sample, ox, oz, out) {
       // 雨遮、車棚：只有屋頂
       addRoof(roofs, ring, y1, [0.62, 0.62, 0.6]);
       addRoof(roofs, ring, y1 - 0.25, [0.5, 0.5, 0.5], true);
+      roofList.push({ rings: [ring], base: y1 - 0.25, top: y1 });
       continue;
     }
     const y0 = b.mh > 0 ? ground + b.mh : lowest - SINK;
@@ -974,11 +977,13 @@ function buildBuildings(tile, sample, ox, oz, out) {
     }
     const roofShade = 0.62 + rand01(r, 11) * 0.24;
     addRoof(roofs, ring, y1, [roofShade, roofShade * 0.98, roofShade * 0.95]);
+    roofList.push({ rings: [ring], base: y0, top: y1 });
     if (b.mh > 2) addRoof(roofs, ring, y0, [0.5, 0.5, 0.5], true);
     count++;
   }
   out.walls = walls;
   out.roofs = roofs;
+  out.roofData = buildRoofData(roofList);
   out.buildingCount = count;
 }
 
@@ -1100,7 +1105,7 @@ function buildTile(tile) {
   transfer.push(heightsOut.buffer);
   const colliders = new Float32Array(out.colliders);
   const decks = new Float32Array(out.decks);
-  transfer.push(colliders.buffer, decks.buffer);
+  transfer.push(colliders.buffer, decks.buffer, ...roofBuffers(out.roofData));
   // 小地圖用的道路中心線（每 20 公尺一點就夠）
   const lineData = [];
   for (const { rank, p } of out.centerlines) {
@@ -1124,6 +1129,7 @@ function buildTile(tile) {
       walls,
       roofs: out.roofs.pack(transfer),
       colliders,
+      roofData: out.roofData,
       decks,
       lines,
       stats: { buildings: out.buildingCount, roads: tile.roads.length, ms: out.ms },

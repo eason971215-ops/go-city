@@ -5,6 +5,7 @@ import { createRandom } from '../../utils/random.js';
 import { clamp } from '../../utils/math.js';
 import { FACADE_LAYOUT } from '../textures.js';
 import { ARCADE_DEPTH, ARCADE_HEIGHT, arcadeSpan } from './Streetscape.js';
+import { RoofIndex, buildRoofData } from '../roofIndex.js'; // [屋頂] 屋頂可以站上去
 import { BuildingDetails } from './BuildingDetails.js'; // [建築細節] 公寓外牆立體的鐵窗、陽台、冷氣
 
 const REGION = 480; // 分區大小（公尺）
@@ -45,7 +46,7 @@ function parseColour(text) {
 /**
  * 真實建築：OpenStreetMap 的建築外框往上拉到真實高度（有樓層數就用樓層數），
  * 外牆依用途選擇貼圖（公寓、辦公大樓、玻璃帷幕、磚牆），屋頂是平頂。
- * 每一面外牆登記成一個斜的碰撞方塊（人和車都撞得到）。
+ * 每一面外牆登記成一個斜的碰撞方塊（人和車都撞得到），屋頂登記成可以站上去的地板。
  */
 export function buildOsmBuildings(map, { textures, heightAt, collision, seed, exclude = null, streetscape = null, footprints = null }) {
   const rand = createRandom(seed);
@@ -64,6 +65,7 @@ export function buildOsmBuildings(map, { textures, heightAt, collision, seed, ex
   const wallBuilder = (r, style) => (r.walls[style] ??= new GeometryBuilder({ colors: true }));
   const metersU = FACADE_LAYOUT.columns * FACADE_LAYOUT.bayWidth;
   let wallCount = 0;
+  const roofList = []; // [屋頂] 每棟畫出來的建築：形狀、底部和屋頂的高度
 
   for (const b of map.buildings) {
     if (exclude?.has(b.id)) continue; // 改用特別做的模型（例如台北 101）
@@ -123,7 +125,18 @@ export function buildOsmBuildings(map, { textures, heightAt, collision, seed, ex
     // 平屋頂
     const shade = rand.range(0.62, 0.86);
     addRoof(r.roofs, ring, b.holes, y1, [shade, shade * 0.98, shade * 0.95]);
+    roofList.push({ rings: [ring, ...b.holes], base: y0, top: y1 });
     if (b.minH > 2) addRoof(r.roofs, ring, b.holes, y0, [0.5, 0.5, 0.5], true); // 懸空部分的底面
+  }
+
+  // [屋頂] 從上面掉下來會站在屋頂上，不會穿過去掉進建築裡面
+  const roofData = buildRoofData(roofList);
+  if (roofData) {
+    const roofs = new RoofIndex(roofData);
+    const surface = (x, z, maxTop) => roofs.topAt(x, z, maxTop);
+    surface.everywhere = true; // [北台灣] 壓到信義區邊界的建築整棟都算（不要在邊界切掉）
+    collision.addSurface(surface);
+    collision.addSolid((x, z, low, high) => roofs.solidAt(x, z, low, high));
   }
 
   const group = new Group();

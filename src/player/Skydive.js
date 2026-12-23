@@ -42,6 +42,7 @@ export class Skydive {
     this.open = 0; // 降落傘打開了多少（0～1）
     this.bank = 0;
     this._warned = false;
+    this._height = 0; // 離正下方的屋頂或地面多高
     this._pose = pose();
     this.chute = null; // 降落傘的模型（第一次開傘才建立）
     this.panel = document.createElement('div');
@@ -122,8 +123,8 @@ export class Skydive {
     const right = intent.right ?? 0;
     const p = player.position;
     const world = game.world;
-    const ground = world.groundHeightAt(p.x, p.z);
-    const height = p.y - ground;
+    const collision = world.collision;
+    const height = p.y - collision.topAt(p.x, p.z, p.y + 0.6, world.groundHeightAt(p.x, p.z)); // 離正下方的屋頂或地面多高
 
     if (this.state === 'free') {
       // 往下：重力 − 空氣阻力（越快阻力越大，到終端速度就不會再快）
@@ -156,13 +157,13 @@ export class Skydive {
       this.vy += (-sink - this.vy) * a;
     }
 
-    // 移動：撞到大樓的牆就貼著牆往下滑
+    // 移動：撞到大樓的牆就貼著牆往下滑（腳比屋頂高的時候不算撞牆，會落在屋頂上）
     const nx = p.x + this.vx * dt;
     const nz = p.z + this.vz * dt;
     const ny = p.y + this.vy * dt;
-    const collision = world.collision;
-    const wall = (x, z) => collision.topAt(x, z, 1e5, world.groundHeightAt(x, z)) > ny + 1 && collision.topAt(x, z, ny + 0.5, world.groundHeightAt(x, z)) < ny - 1;
-    if (!wall(nx, nz)) {
+    const reach = Math.max(p.y, ny) + 0.6; // 從這麼高往下找：掉得很快時，一格畫面也不會跨過屋頂
+    const wall = (x, z) => collision.solidAt(x, z, reach, reach + 1.2);
+    if (!wall(nx, nz) || wall(p.x, p.z)) {
       p.x = nx;
       p.z = nz;
     } else {
@@ -174,7 +175,8 @@ export class Skydive {
     player.onGround = false;
 
     // 落地：地面、人行道或屋頂
-    const surface = collision.topAt(p.x, p.z, p.y + 0.6, world.groundHeightAt(p.x, p.z));
+    const surface = collision.topAt(p.x, p.z, reach, world.groundHeightAt(p.x, p.z));
+    this._height = p.y - surface;
     if (p.y <= surface) this._land(surface);
     else this._updatePanel(dt, p.y - surface);
   }
@@ -236,7 +238,7 @@ export class Skydive {
     } else {
       root.position.set(p.x, p.y, p.z);
       root.rotation.set(0, this.heading, -this.bank * 0.6);
-      const near = game.player.position.y - game.world.groundHeightAt(p.x, p.z) < 6 ? 1 : 0;
+      const near = this._height < 6 ? 1 : 0; // 快要碰到屋頂或地面：腳往前伸
       if (rig) applyPose(rig, mixPose(HANGING, FLARE, near, this._pose));
       this._placeChute(p);
     }
