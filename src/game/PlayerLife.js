@@ -1,6 +1,7 @@
 import { clamp } from '../utils/math.js';
 
 const MAX_HEALTH = 100;
+const TOUGHNESS = 10; // 血量是原本的 10 倍：受傷只扣原本的十分之一（血條、吃東西回血照舊用 100 當滿）
 const REGEN_DELAY = 8; // 多久沒受傷之後開始慢慢回血（秒）
 const REGEN_RATE = 1.5; // 每秒回幾點
 const REGEN_CAP = 60; // 自己慢慢回血最多回到這裡（要回滿得吃東西、看醫生、休息）
@@ -135,7 +136,7 @@ export class PlayerLife {
     if (this.wasted || amount <= 0 || this._hurtCooldown > 0) return false;
     this._hurtCooldown = cooldown;
     this.sinceHurt = 0;
-    this.data.health = clamp(this.data.health - amount, 0, MAX_HEALTH);
+    this.data.health = clamp(this.data.health - amount / TOUGHNESS, 0, MAX_HEALTH);
     this.hud.setHealth(this.data.health / MAX_HEALTH, true);
     this.save.markDirty();
     if (this.data.health <= 0) {

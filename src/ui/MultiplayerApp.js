@@ -30,7 +30,7 @@ export class MultiplayerApp {
             <div class="net-row"><input class="net-input net-code" data-field="code" maxlength="6" placeholder="輸入 6 碼世界代碼" autocapitalize="characters" autocomplete="off" /><button type="button" class="gophone-btn is-primary" data-act="join">加入</button></div>
           </div>
           <p class="net-status"></p>
-          <p class="net-foot">看得到彼此走路、開車、穿的衣服和手上的武器，武器打得到別的玩家；走到朋友的車旁邊按 F 可以坐他的車；可以聊天，時間和天氣跟著房主（最多 6 人）。別人的車撞不到；路上的車流、行人、任務、錢還是各自的。房主離開世界就結束。有些行動網路不允許直接連線，連不上時換 Wi-Fi 試試。</p>
+          <p class="net-foot">看得到彼此走路、開車、穿的衣服和手上的武器，武器打得到別的玩家（房主可以設定禁止武器）；走到朋友的車旁邊按 F 可以坐他的車；可以聊天，時間和天氣跟著房主（最多 6 人）。別人的車撞不到；路上的車流、行人、任務、錢還是各自的。房主離開世界就結束。有些行動網路不允許直接連線，連不上時換 Wi-Fi 試試。</p>
         </div>
         <div class="net-on" hidden>
           <div class="net-card net-world">
@@ -38,6 +38,10 @@ export class MultiplayerApp {
             <div class="net-codebig"></div>
             <div class="net-role"></div>
             <button type="button" class="gophone-btn" data-act="copy">複製代碼</button>
+          </div>
+          <div class="net-card">
+            <div class="net-label">世界規則</div>
+            <div class="net-row net-rule"><span class="net-rule-text"></span><button type="button" class="gophone-btn" data-act="weapons"></button></div>
           </div>
           <div class="net-card">
             <div class="net-label">在這個世界的人</div>
@@ -64,6 +68,8 @@ export class MultiplayerApp {
     this.playersEl = el.querySelector('.net-players');
     this.chatEl = el.querySelector('.net-chat');
     this.leaveBtn = el.querySelector('[data-act="leave"]');
+    this.ruleText = el.querySelector('.net-rule-text');
+    this.ruleBtn = el.querySelector('[data-act="weapons"]');
     // 打字的時候，按鍵不要傳到遊戲（W、A、S、D、K…）
     for (const input of el.querySelectorAll('input')) {
       for (const type of ['keydown', 'keyup', 'keypress']) input.addEventListener(type, (event) => event.stopPropagation());
@@ -109,6 +115,8 @@ export class MultiplayerApp {
       } catch {
         this.game.hud.showToast(`世界代碼：${net.code}`, 3000);
       }
+    } else if (act === 'weapons') {
+      net.setNoWeapons(!net.noWeapons);
     } else if (act === 'leave') {
       net.leave(net.role === 'host' ? '世界結束了' : '已經離開世界');
     } else if (act === 'nav') {
@@ -131,6 +139,9 @@ export class MultiplayerApp {
     this.codeEl.textContent = net.code;
     this.roleEl.textContent = net.role === 'host' ? '你是房主：把代碼給朋友，在他的 GO Phone →「多人連線」輸入。你離開世界就結束了。' : '你在朋友的世界裡（時間和天氣跟著房主）';
     this.leaveBtn.textContent = net.role === 'host' ? '結束這個世界' : '離開世界';
+    this.ruleText.textContent = net.noWeapons ? '🚫 禁止武器（誰都不能拿出武器）' : '🔫 可以用武器';
+    this.ruleBtn.hidden = net.role !== 'host'; // 只有房主可以改
+    this.ruleBtn.textContent = net.noWeapons ? '允許武器' : '禁止武器';
     const rows = [`<div class="net-player"><span>👤 ${esc(net.name)}（你${net.role === 'host' ? '・房主' : ''}）</span></div>`];
     for (const p of net.players.values()) {
       rows.push(`<div class="net-player"><span>🧍 ${esc(p.name)}</span><button type="button" class="gophone-btn" data-act="nav" data-id="${esc(p.id)}">導航過去</button></div>`);

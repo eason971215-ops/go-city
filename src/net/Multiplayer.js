@@ -345,6 +345,7 @@ export class Multiplayer {
     this.link = null; // 加入的人：連到房主的那條
     this._sendTimer = 0;
     this._envTimer = 0;
+    this.noWeapons = false; // 房主設定「禁止武器」：這個世界裡誰都不能拿武器
     this.riding = null; // 坐在別的玩家的車上：{ id, car, seat, borrowed }
     this.rideNear = null; // 旁邊可以坐的別人的車（畫面提示「F 坐 ○○ 的車」）
     this.onChange = null; // 手機 App 重畫
@@ -470,6 +471,7 @@ export class Multiplayer {
     this.rideNear = null;
     if (this.game.minimap) this.game.minimap.players = [];
     this.role = null;
+    this.noWeapons = false;
     this.busy = false;
     this.code = '';
     this._setStatus('');
@@ -504,7 +506,7 @@ export class Multiplayer {
       const info = { id: String(data.id).slice(0, 12), name: String(data.name ?? '玩家').slice(0, 12), look: data.look ?? null };
       link.player = info.id;
       const others = [{ id: this.id, name: this.name, look: this._look() }, ...[...this.players.values()].map(({ id, name, look }) => ({ id, name, look }))];
-      link.send({ t: 'welcome', players: others, env: this._env() });
+      link.send({ t: 'welcome', players: others, env: this._env(), noWeapons: this.noWeapons });
       this._addPlayer(info);
       this._broadcast({ t: 'join', ...info }, link);
       this._system(`${info.name} 加入了世界`);
@@ -564,6 +566,7 @@ export class Multiplayer {
   _onGuestMessage(data) {
     if (data.t === 'welcome') {
       clearTimeout(this._joinTimer);
+      this.noWeapons = Boolean(data.noWeapons);
       this.role = 'guest';
       this.busy = false;
       this.signal?.close(); // 連上了就不用介紹人
@@ -591,6 +594,7 @@ export class Multiplayer {
     else if (data.t === 'env') this._applyEnv(data);
     else if (data.t === 'look' || data.t === 'rename') this._applyInfo(data);
     else if (data.t === 'fx') this._onFx(data);
+    else if (data.t === 'rules') this._applyRules(data);
     else if (data.t === 'hit' && data.to === this.id) this._onHit(data);
     else if (data.t === 'end') {
       this.link._events.onClose = null;
@@ -766,6 +770,23 @@ export class Multiplayer {
     p.avatar.receive(data);
   }
 
+  // ---------- 世界規則 ----------
+
+  /** 房主：開關「禁止武器」 */
+  setNoWeapons(on) {
+    if (this.role !== 'host') return;
+    this._applyRules({ noWeapons: Boolean(on) });
+    this._broadcast({ t: 'rules', noWeapons: this.noWeapons });
+  }
+
+  _applyRules(data) {
+    const on = Boolean(data.noWeapons);
+    if (on === this.noWeapons) return;
+    this.noWeapons = on;
+    if (on) this.game.weapons?.holster(true);
+    this._system(on ? '房主設定：這個世界禁止武器' : '房主設定：這個世界可以用武器了');
+  }
+
   // ---------- 地圖 ----------
 
   /** 小地圖：別的玩家的位置（在室內的看不到） */
@@ -824,6 +845,7 @@ export class Multiplayer {
   /** 別人打中我：扣血（和被警察打中一樣） */
   _onHit(data) {
     const g = this.game;
+    if (this.noWeapons) return;
     if (g.interiors?.active || g.mode !== 'onFoot' || g._wasted) return;
     const dmg = Math.min(200, Math.max(0, Number(data.dmg) || 0));
     if (!dmg) return;

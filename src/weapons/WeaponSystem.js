@@ -222,13 +222,17 @@ export class WeaponSystem {
     this._recoil = damp(this._recoil, 0, 12, dt);
     const onFoot = game.mode === 'onFoot' && !game.boarding?.active;
     const jailed = game.police?.jail?.active;
-    if (!onFoot || jailed || game._wasted) {
+    const banned = game.multiplayer?.noWeapons; // [多人連線] 房主設定「禁止武器」
+    if (!onFoot || jailed || game._wasted || banned) {
       if (this.current) this.holster(true);
     }
 
     const free = onFoot && !jailed && !game._busy;
     if (free) {
-      if (input.wasPressed('KeyQ')) this.cycle();
+      if (input.wasPressed('KeyQ')) {
+        if (banned) game.hud.showToast('這個世界禁止武器（房主設定的）', 1800);
+        else this.cycle();
+      }
       if (input.wasPressed('KeyX') && this.current) this.holster();
       if (input.wasPressed('KeyC')) this.reload();
       const def = this.drawn;
@@ -280,6 +284,10 @@ export class WeaponSystem {
 
   draw(id) {
     if (!this.owns(id)) return;
+    if (this.game.multiplayer?.noWeapons) {
+      this.game.hud.showToast('這個世界禁止武器（房主設定的）', 1800);
+      return;
+    }
     this.current = id;
     this.reloading = 0;
     this.cooldown = 0.25;

@@ -98,3 +98,13 @@
 .net-leave {
   background: rgba(220, 60, 60, 0.35);
 }
+
+/* 世界規則：禁止武器 */
+.net-rule {
+  justify-content: space-between;
+  align-items: center;
+}
+.net-rule-text {
+  font-size: 13px;
+  flex: 1;
+}
