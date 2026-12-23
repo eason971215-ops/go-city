@@ -13,6 +13,7 @@ export const CRIMES = [
   { id: 'kidnap', stars: 3, jail: 150, parole: 15000, name: '綁架路人', how: '開車停在路人旁邊按 U，把人拉上車（再按 U 放人）' },
   { id: 'plane', stars: 3, jail: 180, parole: 20000, name: '偷開飛機', how: '坐進松山機場停機坪上的飛機（按 F）' },
   { id: 'hijack', stars: 4, jail: 240, parole: 30000, name: '劫機', how: '搭觀光飛行時走到客艙最前面按 E，闖進駕駛艙選「劫機」' }, // [劫機]
+  { id: 'escape', stars: 4, jail: 120, parole: 15000, name: '逃獄', how: '坐牢時用傳送陣逃出去。被抓回來時，沒關完的刑期和假釋金會再加上去；送醫也不會撤銷通緝' }, // [逃獄]
   // [武器] 要有目擊者報警才會通緝；攻擊警察馬上通緝
   { id: 'gunfire', stars: 1, jail: 40, parole: 2500, name: '當街開槍', how: '在路上開槍，被路人看到而且報警' },
   { id: 'assault', stars: 2, jail: 75, parole: 6000, name: '持械傷人', how: '用刀、球棒、槍打傷路人，被看到而且報警（受傷的人自己也會報警）' },

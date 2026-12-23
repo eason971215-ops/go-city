@@ -17,7 +17,7 @@ import './police.css';
  * - [警察追人] 警察會一直追到抓到你為止，不會自己放棄：開車追、下車跑步追、衝進建築裡抓（Officers.js）。
  *   只有罰單逾期的通緝，把罰單繳清就撤銷。關掉網頁再打開也還在通緝。
  * - 被逮捕：停下來被警車包圍幾秒 → 關進最近警察局的拘留室（Jail.js：刑期、假釋金看犯了什麼罪），人質放走。
- * - 昏倒送醫也會撤銷通緝。
+ * - 昏倒送醫也會撤銷通緝（[逃獄] 逃犯不會撤銷）。
  */
 
 const FINE_DUE = 180; // 罰單幾秒內要繳（遊戲進行中的秒數）
@@ -96,7 +96,13 @@ export class PoliceSystem {
   onWasted() {
     this.jail.cancel(); // [監獄]
     if (this.hostage) this.hostage = null;
-    if (this.stars > 0) this._clear(`你被送醫了，${STATION}撤銷了對你的通緝。`);
+    // [逃獄] 逃犯送醫後還是通緝中（不然昏倒一次就不用回去關了）；追你的警車先離開，會再派新的來
+    if (this.stars > 0 && this.jail.escaped) {
+      this.arrest = 0;
+      this.officers.clear();
+      this.cars?.dismissAll();
+      this.messages.send(STATION, '你被送醫了，但你是逃犯，通緝不會撤銷。警車正在趕過去。');
+    } else if (this.stars > 0) this._clear(`你被送醫了，${STATION}撤銷了對你的通緝。`);
   }
 
   /** 每格畫面（Game._frame，遊戲進行中） */
@@ -131,7 +137,9 @@ export class PoliceSystem {
     }
 
     if (this.stars > 0) {
-      if (!this.busted && !flying && !game._wasted) this._checkArrest(dt, p); // 開飛機時抓不到（降落、下飛機才會被抓）
+      const gone = game.teleporter?.active && game.teleporter.phase !== 'cast'; // [傳送陣] 已經變成光：抓不到（陣法還在展開時抓得到）
+      if (gone) this.arrest = 0;
+      else if (!this.busted && !flying && !game._wasted) this._checkArrest(dt, p); // 開飛機時抓不到（降落、下飛機才會被抓）
       else if (flying) this.arrest = 0;
     } else this.arrest = 0;
 
@@ -269,6 +277,7 @@ export class PoliceSystem {
     const game = this.game;
     this.busted = { t: 0, swapped: false };
     this.arrest = 0;
+    game.teleporter?.cancel(); // [傳送陣] 陣法還沒完成就被抓到：傳送失敗
     game.menu?.close();
     game.phone?.close({ resume: false });
     game.autopilot?.stop();
@@ -576,6 +585,8 @@ export class PoliceSystem {
     const fines = this.game.life.fines;
     if (fines > 0) parts.push(`罰單 ${formatMoney(fines)}・${this._fineLeftText()} 內繳`);
     if (this.hostage) parts.push('車上有人質（停車按 U 放人）');
+    const escaped = stars > 0 ? this.jail.escaped : null;
+    if (escaped) parts.push(`逃犯（還有 ${clockText(escaped.left)}沒關完）`); // [逃獄]
     if (stars > 0 && this.game.interiors.active) {
       const wait = this.officers.raidIn; // [警察追人]
       parts.push(wait === null ? '警察在外面等你' : wait > 0 ? `警察 ${Math.ceil(wait)} 秒後衝進來` : '警察進來抓你了！');

@@ -8,9 +8,12 @@ import { CRIME } from './crimes.js';
  * - 刑期：最重的罪全算，其他的罪算一半；被關過的人每次多 15%（最多多 60%）。
  * - 假釋：在牢房裡按 E 可以付錢馬上出去；關得越久假釋金越便宜。沒繳的罰單一起付清。
  * - 關滿：時間到自動放人，不用付錢，罰單也抵掉。
+ * - [逃獄] 坐牢時用傳送陣（Teleporter.js）逃出去：通緝 4 星，沒關完的刑期記在 data.police.escaped，
+ *   被抓回來時加在新的刑期上（假釋金、罰單也是），而且送醫不會撤銷通緝。
  * - 存在存檔裡（data.police.jail）：關掉網頁再打開，還是關著，從剩下的時間繼續（遊戲暫停時不算時間）。
  */
 const MAX_TIME = 300; // 最多關幾秒
+const MAX_ESCAPED = 600; // [逃獄] 被抓回來的逃犯最多關幾秒
 const OTHER = 0.5; // 最重的罪以外的罪算幾成
 const REPEAT = 0.15; // 每被關過一次多幾成
 const REPEAT_MAX = 4;
@@ -54,7 +57,7 @@ export class Jail {
     this._el = document.createElement('div');
     this._el.className = 'jail-hud';
     this._el.hidden = true;
-    this._el.innerHTML = '<b>服刑中</b><span class="jail-crimes"></span><strong></strong><i><u></u></i><small></small>';
+    this._el.innerHTML = '<b>服刑中</b><span class="jail-crimes"></span><strong></strong><i><u></u></i><small></small><small class="jail-escape" hidden>打開地圖可以用傳送陣逃獄</small>';
     (document.getElementById('hud') ?? document.body).append(this._el);
   }
 
@@ -78,13 +81,42 @@ export class Jail {
   /** 關進去；回傳刑期。door：警察局的門 */
   start(door, record, fines, car = null) {
     const data = this.police.data;
-    const { time, parole } = sentenceFor(record, data.arrests ?? 0);
+    let { time, parole } = sentenceFor(record, data.arrests ?? 0);
+    let crimes = record.length ? [...record] : ['fine'];
+    const old = this.escaped;
+    if (old) {
+      // [逃獄] 上次沒關完的刑期、假釋金、罰單加上去
+      time = Math.min(MAX_ESCAPED, time + old.left);
+      parole += old.parole;
+      fines += old.fines;
+      crimes = [...old.crimes, ...crimes];
+      data.escaped = null;
+    }
     data.arrests = (data.arrests ?? 0) + 1;
-    data.jail = { door: door.id, crimes: record.length ? [...record] : ['fine'], time, left: time, parole, fines };
+    data.jail = { door: door.id, crimes, time, left: time, parole, fines };
     this._car = car;
     this.game.save.markDirty();
     if (!this._enter(door)) this._free(door);
     return { time, parole };
+  }
+
+  /** [逃獄] 逃獄還沒被抓回來：沒關完的 { crimes, left, parole, fines }；不是逃犯是 null */
+  get escaped() {
+    const old = this.police.data.escaped;
+    return old && Array.isArray(old.crimes) && [old.left, old.parole, old.fines].every(Number.isFinite) ? old : null;
+  }
+
+  /** [逃獄] 用傳送陣離開牢房（Teleporter 搬移玩家的時候）：變成逃犯、馬上通緝。回傳有沒有逃獄 */
+  escape() {
+    const t = this.term;
+    if (!t) return false;
+    const where = this.game.world.doors?.find((d) => d.id === t.door)?.name || null;
+    this.police.data.escaped = { crimes: [...t.crimes], left: Math.ceil(t.left), parole: this.price - t.fines, fines: t.fines };
+    this._car = null;
+    this._forget();
+    this.game._applyLook(); // 換回自己的衣服
+    this.police.report('escape', { where });
+    return true;
   }
 
   /** 打開遊戲時：上次還沒關完，回到牢房 */
@@ -118,6 +150,7 @@ export class Jail {
   update(dt) {
     const t = this.term;
     if (!t) return;
+    if (this.game.teleporter?.active) return; // [逃獄] 正在傳送：先不倒數，不會剛好同時被放出去
     if (!this._leaving) {
       t.left = Math.max(0, t.left - dt);
       this._saveTimer = (this._saveTimer ?? 0) + dt;
@@ -136,6 +169,7 @@ export class Jail {
     el.querySelector('strong').textContent = `還要關 ${clockText(left)}`;
     el.querySelector('u').style.width = `${(1 - t.left / t.time) * 100}%`;
     el.querySelector('small').textContent = `假釋金 ${formatMoney(this.price)}（關越久越便宜）`;
+    el.querySelector('.jail-escape').hidden = !this.game.teleporter?.owned; // [逃獄]
   }
 
   /** 牢房鐵門的選單（Shops 的 'jail' 站點） */

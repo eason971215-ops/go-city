@@ -662,6 +662,7 @@ export class BigMap {
     const autopilot = game.autopilot;
     const driving = game.mode === 'driving';
     if (autopilot?.available && !driving && preview && !this._isTarget(item)) lines.push(div('bigmap-popup-note', '上車後可以按「自動駕駛到這裡」，車子會自己開過去'));
+    if (game.police?.jail.active && game.teleporter?.owned) lines.push(div('bigmap-popup-note', '現在傳送算逃獄：通緝 ★★★★，被抓回來時，沒關完的刑期會再加上去')); // [逃獄]
     el.popupInfo.replaceChildren(...lines);
     const isTarget = this._isTarget(item);
     el.go.hidden = isTarget;
@@ -669,6 +670,8 @@ export class BigMap {
     el.stop.hidden = !isTarget;
     el.auto.hidden = !autopilot?.available || !driving || (isTarget && autopilot.active); // [自動駕駛]
     el.auto.disabled = !preview;
+    const jailed = Boolean(game.police?.jail.active); // [逃獄]
+    el.warp.textContent = jailed ? '✦ 逃獄，傳送到這裡' : '✦ 傳送到這裡';
     el.warp.hidden = !game.teleporter?.owned || outside; // [傳送陣] 有傳送陣才出現；找不到路線的地方也可以傳送
   }
 

@@ -610,7 +610,8 @@ export class Game {
         }
         if (input.wasPressed('KeyY')) this._toggleLiveSync(); // [即時天氣] Y：時間和天氣跟著台北現在（開／關）
         const jailed = this.police.jail.active; // [監獄] 東西被警察保管：不能用手機、地圖、打工、換衣服
-        if (jailed && ['KeyM', 'KeyP', 'KeyB', 'KeyJ', 'KeyK'].some((code) => input.wasPressed(code))) this.hud.showToast('你的東西被警察保管，出獄後才能用', 2000);
+        if (jailed && input.wasPressed('KeyM') && this.teleporter.owned) this._openMap(); // [逃獄] 有傳送陣：打開地圖選要逃去哪裡
+        else if (jailed && ['KeyM', 'KeyP', 'KeyB', 'KeyJ', 'KeyK'].some((code) => input.wasPressed(code))) this.hud.showToast('你的東西被警察保管，出獄後才能用', 2000);
         else {
         if (input.wasPressed('KeyM')) this._openMap(); // [地圖導航] M：全螢幕地圖
         if (input.wasPressed('KeyP')) this.autopilot?.toggle(); // [自動駕駛] P：自動駕駛開／關（要先在地圖選好目的地）
@@ -1481,10 +1482,13 @@ export class Game {
     return true;
   }
 
-  /** [回家]［傳送陣］現在不能傳送的原因（可以傳送就回傳 null）。what：'傳送回家'／'傳送' */
-  _teleportBlocked(what) {
-    if (this.police?.jail?.active) return `你在坐牢，不能${what}`;
-    if ((this.police?.stars ?? 0) > 0) return `被通緝時不能${what}，先甩掉警察`;
+  /**
+   * [回家]［傳送陣］現在不能傳送的原因（可以傳送就回傳 null）。what：'傳送回家'／'傳送'
+   * outlaw：被通緝、坐牢時也可以（傳送陣；從牢房傳走算逃獄）
+   */
+  _teleportBlocked(what, { outlaw = false } = {}) {
+    if (!outlaw && this.police?.jail?.active) return `你在坐牢，不能${what}`;
+    if (!outlaw && (this.police?.stars ?? 0) > 0) return `被通緝時不能${what}，先甩掉警察`;
     if (this.jobs?.active) return `打工中不能${what}（按 J 可以結束打工）`;
     if (this.transit?.pilot?.active) return `開飛機時不能${what}，先降落下飛機`;
     if (this.mode === 'copilot') return `坐在飛機上不能${what}，先下飛機`; // [副駕駛]

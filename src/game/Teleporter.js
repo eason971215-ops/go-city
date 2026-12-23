@@ -29,6 +29,7 @@ import '../ui/teleport.css';
  *   warp   整個畫面變成往前飛的星光隧道；畫面全部蓋住的時候才搬移玩家
  *   arrive 目的地的陣法亮起來，角色從光柱裡慢慢出現，光圈往外擴散
  * 開車、坐車時：陣法畫在車子下面，人傳走，車子留在原地。
+ * 被通緝、坐牢時也可以用：陣法還在展開（cast）時被警察抓到就失敗；從牢房傳走算逃獄（Jail.escape）。
  * 動畫中 Game._busy = true：角色不能動、按鍵不觸發、不會被車撞。
  */
 
@@ -74,7 +75,7 @@ export class Teleporter {
     if (game.skydive?.active) return '跳傘中不能傳送';
     const jobs = game.jobs ?? null;
     if (jobs?.missions?.active || game.missions?.active) return '任務或打工中不能傳送，先完成或放棄';
-    return game._teleportBlocked('傳送');
+    return game._teleportBlocked('傳送', { outlaw: true });
   }
 
   /** 開始傳送到 (x, z) 附近可以站的地方。回傳有沒有開始 */
@@ -95,6 +96,7 @@ export class Teleporter {
     this.timer = 0;
     this._view = null;
     this._swapped = false;
+    this._escaped = false;
     this._scale = game.character.root.scale.clone();
     this._yaw = game.player.yaw;
     if (game.mode !== 'driving') {
@@ -147,7 +149,8 @@ export class Teleporter {
         this.timer -= WARP;
         game.audio?.teleport?.('arrive');
         const { name } = this.target;
-        game.hud.showToast(name ? `傳送到了：${name}` : '傳送成功', 2600);
+        if (this._escaped) game.hud.showToast('你逃獄了！警察正在追捕你，被抓回去要關更久', 4600); // [逃獄]
+        else game.hud.showToast(name ? `傳送到了：${name}` : '傳送成功', 2600);
       }
     }
     if (this.phase === 'arrive') {
@@ -257,6 +260,7 @@ export class Teleporter {
     this._yaw = this._clearYaw(target, this._yaw);
     game._placePlayer({ x: target.x, y: target.y, z: target.z, yaw: this._yaw });
     this._place();
+    this._escaped = game.police?.jail.escape() ?? false; // [逃獄]
     game.save.markDirty();
   }
 
