@@ -1,5 +1,6 @@
 // 把下載的原始地圖資料整理成遊戲用的地圖檔（只在資料更新時執行）：
-//   node tools/build-map.mjs data/raw public/data/xinyi-map.json
+//   node tools/build-map.mjs data/raw data/xinyi-map.json
+//   然後 node tools/split-map.mjs data/xinyi-map.json public/data/xinyi（[分區載入] 切成小塊給遊戲讀）
 // 輸入：data/raw/xinyi-osm.json（OpenStreetMap）、data/raw/terrain/*.png（地形高度）、data/raw/source.json
 // 輸出：遊戲直接讀取的 JSON（座標已換成公尺，x 往東、z 往南）
 // 原點：source.json 的 origin（2026-12-21 地圖擴大到松山機場後，原點仍固定在原本信義區的中心，舊座標都不變）；沒有 origin 時用範圍中心。
@@ -8,7 +9,7 @@ import { dirname, join, resolve } from 'node:path';
 import { decodePng } from './png.mjs';
 
 const rawDir = resolve(process.argv[2] ?? 'data/raw');
-const outFile = resolve(process.argv[3] ?? 'public/data/xinyi-map.json');
+const outFile = resolve(process.argv[3] ?? 'data/xinyi-map.json');
 const source = JSON.parse(readFileSync(join(rawDir, 'source.json'), 'utf8'));
 const osm = JSON.parse(readFileSync(join(rawDir, source.osm.file), 'utf8'));
 const { bbox } = source;

@@ -4,11 +4,50 @@ import { clamp } from '../../utils/math.js';
  * 真實地圖資料（由 tools/build-map.mjs 從 OpenStreetMap 與地形高度圖整理出來）。
  * 座標單位是公尺：x 往東、z 往南，原點在地圖範圍的中央。
  */
-export async function loadMapData(url) {
+export async function loadMapData(url, { onProgress = null } = {}) {
+  if (!url.endsWith('.json')) return loadTiledMap(url, { onProgress }); // [分區載入] 資料夾：manifest＋小塊
   const response = await fetch(url);
   if (!response.ok) throw new Error(`讀不到地圖資料（${response.status}）：${url}`);
   const map = await response.json();
   return new MapData(map);
+}
+
+async function fetchJson(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`讀不到地圖資料（${response.status}）：${url}`);
+  return response.json();
+}
+
+/**
+ * [分區載入] 讀切好的地圖：manifest.json → core.json（道路、地形…）＋每一格的建築（同時下載，離中心近的先）。
+ * 讀完照原本的順序排回去，和一整個檔案讀進來的結果一樣。onProgress(已完成, 總共)。
+ * manifest.tiles 留在 map.tiles 裡：之後可以只載入玩家附近的格子（下一步）。
+ */
+async function loadTiledMap(dir, { onProgress }) {
+  const base = dir.endsWith('/') ? dir : `${dir}/`;
+  const manifest = await fetchJson(`${base}manifest.json`);
+  const tiles = [...manifest.tiles].sort((a, b) => Math.hypot(a.i + 0.5, a.j + 0.5) - Math.hypot(b.i + 0.5, b.j + 0.5));
+  const total = tiles.length + 1;
+  let done = 0;
+  const tick = (value) => {
+    done++;
+    onProgress?.(done, total);
+    return value;
+  };
+  const [core, ...parts] = await Promise.all([
+    fetchJson(`${base}${manifest.core}`).then(tick),
+    ...tiles.map((t) => fetchJson(`${base}${t.file}`).then(tick)),
+  ]);
+  const buildings = new Array(manifest.buildings);
+  for (const part of parts) {
+    for (const b of part) {
+      const { o, ...rest } = b;
+      buildings[o] = rest;
+    }
+  }
+  const map = new MapData({ ...core, buildings: buildings.filter(Boolean) });
+  map.tiles = { size: manifest.tile, list: manifest.tiles };
+  return map;
 }
 
 export const NODE_SIGNAL = 1;

@@ -47,7 +47,10 @@ export async function buildXinyiWorld(world, report) {
   const rand = createRandom(seed + 101);
 
   await report(0.04, '讀取台北信義區地圖資料（OpenStreetMap）…');
-  const map = await loadMapData(`${import.meta.env.BASE_URL}data/xinyi-map.json`);
+  // [分區載入] 地圖切成核心資料＋1 公里一格的建築（tools/split-map.mjs），同時下載
+  const map = await loadMapData(`${import.meta.env.BASE_URL}data/xinyi/`, {
+    onProgress: (done, total) => report(0.04 + (0.08 * done) / total, `讀取台北信義區地圖資料（OpenStreetMap）… ${done}/${total} 塊`),
+  });
   world.map = map;
 
   await report(0.12, '建造真實地形（象山、四獸山）…');
