@@ -85,3 +85,97 @@
     box-shadow: 0 0 0 6px rgba(56, 182, 255, 0.25);
   }
 }
+
+/* 自動駕駛中：畫面上方中間的大標示（自動駕駛中、剩多遠、約幾分鐘、正在處理什麼） */
+.autopilot-banner {
+  position: absolute;
+  top: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 220px;
+  max-width: min(460px, calc(100vw - 32px));
+  padding: 8px 18px 9px;
+  border: 1px solid rgba(56, 182, 255, 0.75);
+  border-radius: 14px;
+  background: rgba(8, 26, 44, 0.84);
+  box-shadow: 0 0 18px rgba(56, 182, 255, 0.28);
+  backdrop-filter: blur(6px);
+  text-align: center;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.autopilot-banner[hidden] {
+  display: none;
+}
+
+.autopilot-banner-title {
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  color: #9bdcff;
+}
+
+.autopilot-banner-title::before {
+  content: '';
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: #38b6ff;
+  box-shadow: 0 0 8px #38b6ff;
+  vertical-align: 1px;
+  animation: autopilot-pulse 1.2s ease-in-out infinite;
+}
+
+.autopilot-banner-info {
+  margin-top: 2px;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text, #fff);
+}
+
+.autopilot-banner-note {
+  margin-top: 3px;
+  font-size: 12px;
+  color: #ffd27f;
+}
+
+.autopilot-banner-note[hidden] {
+  display: none;
+}
+
+/* 手機、平板：上方已經有導航提示和按鈕列，改放在下面的時速表上方（車子上方的空位），字小一點 */
+.is-touch .autopilot-banner {
+  top: auto;
+  bottom: calc(78px + env(safe-area-inset-bottom));
+  padding: 5px 12px 6px;
+  min-width: 0;
+  max-width: min(320px, calc(100vw - 300px));
+}
+
+.is-touch .autopilot-banner-title {
+  font-size: 14px;
+}
+
+.is-touch .autopilot-banner-info {
+  font-size: 11px;
+}
+
+.is-touch .autopilot-banner-note {
+  font-size: 11px;
+}
+
+/* 手機直拿：上面擠滿了小地圖、資訊列和按鈕，改放在時速表上面（車子上方的空位），寬度用整個畫面 */
+@media (max-width: 600px) and (orientation: portrait) {
+  .is-touch .autopilot-banner {
+    top: auto;
+    bottom: calc(228px + env(safe-area-inset-bottom));
+    max-width: calc(100vw - 24px);
+    min-width: 220px;
+  }
+}

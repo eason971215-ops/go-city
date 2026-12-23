@@ -255,3 +255,123 @@ export function tripMore(sec = 120) {
   trip.carContacts = [...new Set(contacts.filter((c) => c.t === 'car').map((c) => `${c.other}${c.ai ? '(NPC)' : ''} ${c.v}/${c.ov} ${c.from} (${c.x},${c.z}) ${c.state} ${c.turn}${c.box ? ' box' : ''}`))].slice(0, 6);
   return trip;
 }
+
+/**
+ * 跑很多趟隨機路線，統計自動駕駛為什麼結束（到達、換回玩家開的原因、逾時）。
+ * 不會卡住主控台：在分頁裡分段跑（MessageChannel 讓出時間，背景分頁也不會被節流），結果放在 window.__apBatch。
+ *   a.batch({ trips: 30, seed: 5, car: 'svj' });      // 開始（馬上回傳）
+ *   a.batchReport();                                    // 看進度和統計
+ */
+export function batch({ skip = 0, trips = 20, seed: s = 5, car = 'svj', min = 350, max = 1100, maxSec = 420, chunk = 600 } = {}) {
+  const g = game();
+  const ap = g.autopilot;
+  reseed(s);
+  const state = { done: 0, trips, results: [], reasons: {}, running: true, started: Date.now(), current: null };
+  window.__apBatch = state;
+  if (!ap.__stopSpy) {
+    const stop = ap.stop.bind(ap);
+    ap.stop = (message = null, options) => {
+      if (ap.state !== 'off') ap.__lastStop = message ?? '(無訊息)';
+      return stop(message, options);
+    };
+    ap.__stopSpy = true;
+  }
+  const channel = new MessageChannel();
+  const yieldNow = () => new Promise((resolve) => {
+    channel.port1.onmessage = () => resolve();
+    channel.port2.postMessage(0);
+  });
+  const places = g.bigMap._places;
+  const fresh = () => {
+    // 每趟開始前：照亂數種子挑一個起點，車子放到那附近的大路上（修改前後每一趟的起點、終點都一樣）
+    const v = g.vehicle;
+    const place = places[Math.floor(random() * places.length)];
+    const lane = nearLane(place.tx ?? place.x, place.tz ?? place.z, { minLength: 60 });
+    if (lane) placeOn(v, lane, Math.min(20, lane.length / 3));
+    v.vx = 0; v.vz = 0;
+    v.yawRate = 0;
+    // 罰單（被 NPC 撞到也會開）測試時不會去繳：先幫忙繳掉，不然逾期會被通緝、抓去關
+    if (g.life) {
+      g.life.money = Math.max(g.life.money ?? 0, 20000);
+      if (g.life.fines > 0) g.life.payFines?.();
+    }
+  };
+  (async () => {
+    if (!g.vehicle) await board(car);
+    for (let t = 0; t < skip; t++) {
+      fresh(); // 跳過前面幾趟（亂數照樣用掉，後面的起點、終點才一樣）
+      randomPlace(min, max);
+    }
+    for (let t = skip; t < trips && state.running; t++) {
+      fresh();
+      step(30);
+      const target = randomPlace(min, max);
+      if (!target) break;
+      ap.__lastStop = null;
+      const trip = tripBegin(target);
+      const rec = { i: t, dest: target.name, straight: trip.straight, started: trip.started, reason: null, time: 0, goal: null, hits: 0, crashes: 0 };
+      state.current = rec;
+      if (!trip.started) {
+        rec.reason = `沒開始：${trip.toasts.join('|') || g.autopilot.__lastStop || '?'}`;
+      } else {
+        let sim = 0;
+        let wasHit = false;
+        let nextLog = 0;
+        rec.trace = [];
+        while (ap.state !== 'off' && sim < maxSec) {
+          for (let i = 0; i < chunk && ap.state !== 'off'; i++) {
+            step(1);
+            simTime += 1 / 60;
+            sim += 1 / 60;
+            const hit = g.vehicle.impact > 1;
+            if (hit && !wasHit) rec.hits++;
+            wasHit = hit;
+          }
+          if (g.life?.fines > 0) g.life.payFines?.(); // 開到一半被撞、收到罰單：也馬上繳掉
+          if (sim >= nextLog && ap.state !== 'off') {
+            nextLog += 30;
+            rec.trace.push(`${describe(g.vehicle)} ${ap._note && ap._clock < ap._noteUntil ? ap._note : ''}`);
+          }
+          await yieldNow();
+        }
+        rec.time = Math.round(sim);
+        rec.stats = ap.stats ? JSON.stringify(ap.stats) : '';
+        const p = g.vehicle.position;
+        rec.goal = Math.round(Math.hypot(target.x - p.x, target.z - p.z));
+        if (ap.state !== 'off') {
+          rec.reason = '逾時（還在開）';
+          rec.where = describe(g.vehicle);
+          ap.stop();
+        } else rec.reason = ap.__lastStop ?? '(無訊息)';
+        if (!/已抵達/.test(rec.reason)) rec.where ??= `(${Math.round(p.x)},${Math.round(p.z)})`;
+      }
+      const key = /已抵達/.test(rec.reason) ? '到達' : rec.reason.replace(/^自動駕駛：/, '').replace(/已抵達.*$/, '');
+      state.reasons[key] = (state.reasons[key] ?? 0) + 1;
+      state.results.push(rec);
+      state.done++;
+      await yieldNow();
+    }
+    state.running = false;
+    state.current = null;
+  })().catch((e) => {
+    state.error = String(e?.stack ?? e);
+    state.running = false;
+  });
+  return 'started';
+}
+
+export function batchReport({ all = false } = {}) {
+  const s = window.__apBatch;
+  if (!s) return null;
+  const fails = s.results.filter((r) => !/已抵達/.test(r.reason));
+  return {
+    done: `${s.done}/${s.trips}`,
+    running: s.running,
+    minutes: ((Date.now() - s.started) / 60000).toFixed(1),
+    reasons: s.reasons,
+    hits: s.results.reduce((n, r) => n + r.hits, 0),
+    fails: (all ? s.results : fails).map((r) => `#${r.i} ${r.dest} ${r.straight}m ${r.time}s 剩${r.goal}m 撞${r.hits} ${r.reason} ${r.where ?? ''} ${all ? r.stats ?? '' : ''}`),
+    current: s.current && `${s.current.dest} ${describe(game().vehicle)}`,
+    error: s.error,
+  };
+}

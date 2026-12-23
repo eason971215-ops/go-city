@@ -4,7 +4,7 @@ import { seatEye, seatsFor } from './Seats.js';
 import { PLAYER_RIDER } from './VehicleSystem.js';
 import { randomLook } from '../pedestrians/PedestrianModel.js';
 import { HEAD_SIZE, NECK, bake, part } from '../player/Anatomy.js';
-import { DRAGGED, DRIVING, GRAB, HANDS_UP, PULL, PUSH, REACH, RIDING, SCARED_SEAT, SEATED, STAND, applyPose, mixPose, pose, stepIn, swingOver, walkPose } from '../player/Poses.js';
+import { AUTOPILOT_REST, DRAGGED, DRIVING, GRAB, HANDS_UP, PULL, PUSH, REACH, RIDING, SCARED_SEAT, SEATED, STAND, applyPose, mixPose, pose, stepIn, swingOver, walkPose } from '../player/Poses.js';
 import { inUniform } from '../player/People.js';
 import { createRandom } from '../utils/random.js';
 import { clamp, dampAngle, lerp, wrapAngle } from '../utils/math.js';
@@ -303,7 +303,10 @@ export class Boarding {
     if (car && third && (riding || car.custom || (this.rig.car === car && this.rig.body))) {
       this._seat ??= new Actor(game);
       const driver = game.seat === 'driver';
-      this._sit(this._seat, car, game.seat, driver ? -1 : 1, riding ? RIDING : driver ? DRIVING : SEATED);
+      // [自動駕駛] 自動駕駛中（機車除外）：雙手離開方向盤放在腿上，慢慢移過去
+      const off = driver && !riding ? (game.autopilot?.handsOff ?? 0) : 0;
+      const drivePose = off > 0 ? mixPose(DRIVING, AUTOPILOT_REST, off, (this._restPose ??= pose())) : DRIVING;
+      this._sit(this._seat, car, game.seat, driver ? -1 : 1, riding ? RIDING : driver ? drivePose : SEATED);
       this._seat.apply();
       character.visible = true;
       this._stowed = true;

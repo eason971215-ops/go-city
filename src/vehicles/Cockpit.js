@@ -42,6 +42,15 @@ const _m = new Matrix4();
 const _q = new Quaternion();
 const _axis = new Vector3();
 const _engine = {};
+// [自動駕駛] 手放開方向盤時用的暫存
+const _e = new Vector3();
+const _m2 = new Matrix4();
+const _p1 = new Vector3();
+const _p2 = new Vector3();
+const _q1 = new Quaternion();
+const _q2 = new Quaternion();
+const _s1 = new Vector3();
+const _s2 = new Vector3();
 
 const palette = (entries) => Object.fromEntries(Object.entries(entries).map(([key, hex]) => [key, rgb(hex)]));
 
@@ -634,6 +643,7 @@ export class Cockpit {
       node.matrix.multiply(_m.makeTranslation(-p[0], -p[1], -p[2]));
       node.matrixWorldNeedsUpdate = true;
     }
+    this._updateHands(kit, info.handsOff ?? 0); // [自動駕駛] 自動駕駛中：手離開方向盤，放在腿上
     this._updateArms(kit);
     // [座位] 坐副駕駛座、後座：方向盤上沒有玩家的手
     const handsVisible = !info.passenger;
@@ -739,16 +749,67 @@ export class Cockpit {
   }
 
   _updateArms(kit) {
+    const off = kit._handsOff ?? 0; // [自動駕駛] 手放在腿上：手肘、手腕也跟著移過去
     for (const arm of kit.arms) {
       _v.copy(arm.wrist);
       for (const node of arm.chain) _v.applyMatrix4(node.matrix);
-      _d.subVectors(_v, arm.elbow);
+      _e.copy(arm.elbow);
+      if (off > 0 && arm.rest) {
+        _v.lerp(arm.rest.wrist, off);
+        _e.lerp(arm.rest.elbow, off);
+      }
+      _d.subVectors(_v, _e);
       const length = _d.length();
       if (length < 1e-4) continue;
       _d.divideScalar(length);
-      arm.mesh.position.copy(arm.elbow).addScaledVector(_d, length / 2);
+      arm.mesh.position.copy(_e).addScaledVector(_d, length / 2);
       arm.mesh.quaternion.setFromUnitVectors(UP, _d);
       arm.mesh.scale.set(1, length, 1);
+    }
+  }
+
+  /**
+   * [自動駕駛] 記下這隻手「放在腿上」的位置（車身座標）：自動駕駛中手離開方向盤，放鬆地擱在大腿上，方向盤自己轉。
+   * 手還是方向盤（chain）的子物件，握著時照原本的位置；放開時每格把腿上的位置換算回方向盤座標（_updateHands）。
+   * 剛剛 _arm 加的那一支前臂，手肘、手腕也一起移到腿上。
+   */
+  _restHand(kit, hand, chain, eye, side) {
+    hand.updateMatrix();
+    hand.matrixAutoUpdate = false;
+    // 大腿上、膝蓋後面一點，兩手稍微往內；手背朝上、指節朝前
+    const pos = new Vector3(eye[0] + side * 0.15, eye[1] - 0.6, eye[2] - 0.36);
+    const quat = new Quaternion().setFromEuler(new Euler(-Math.PI / 2 + 0.25, 0, side < 0 ? Math.PI * 0.55 : Math.PI * 0.45, 'XYZ'));
+    const arm = kit.arms[kit.arms.length - 1];
+    arm.rest = {
+      wrist: new Vector3(eye[0] + side * 0.17, eye[1] - 0.57, eye[2] - 0.27),
+      elbow: new Vector3(eye[0] + side * 0.24, eye[1] - 0.5, eye[2] - 0.02),
+    };
+    kit.hands ??= [];
+    kit.hands.push({ mesh: hand, chain, grip: hand.matrix.clone(), rest: new Matrix4().compose(pos, quat, new Vector3(1, 1, 1)) });
+  }
+
+  /** [自動駕駛] off：0 握著方向盤～1 放在腿上 */
+  _updateHands(kit, off) {
+    if (!kit.hands?.length) return;
+    if (off <= 0 && !(kit._handsOff > 0)) return; // 一直握著：不用算
+    kit._handsOff = off;
+    for (const h of kit.hands) {
+      if (off <= 0) {
+        h.mesh.matrix.copy(h.grip);
+        h.mesh.matrixWorldNeedsUpdate = true;
+        continue;
+      }
+      // 方向盤在車身座標的矩陣 M（chain 是 [spin, tilt]，M = tilt × spin）：握著時手在車身座標是 M × grip
+      _m.identity();
+      for (let i = h.chain.length - 1; i >= 0; i--) _m.multiply(h.chain[i].matrix);
+      _m2.multiplyMatrices(_m, h.grip);
+      _m2.decompose(_p1, _q1, _s1);
+      h.rest.decompose(_p2, _q2, _s2);
+      _p1.lerp(_p2, off);
+      _q1.slerp(_q2, off);
+      _m2.compose(_p1, _q1, _s1);
+      h.mesh.matrix.copy(_m.invert()).multiply(_m2);
+      h.mesh.matrixWorldNeedsUpdate = true;
     }
   }
 
@@ -955,6 +1016,7 @@ export class Cockpit {
       // 手肘在畫面外（往下看不到的地方），前臂才不會太長
       const elbow = [eye[0] + side * 0.25, eye[1] - 0.47, eye[2] - 0.18];
       this._arm(kit, elbow, wrist, [spin, tilt]);
+      this._restHand(kit, hand, [spin, tilt], eye, side); // [自動駕駛] 放開方向盤時手放到腿上
     }
 
     // 4) 外後照鏡的鏡面
@@ -1044,6 +1106,7 @@ export class Cockpit {
       const wrist = [Math.cos(angle) * (r + 0.012), Math.sin(angle) * r - 0.035, 0.05];
       const elbow = [eye[0] + side * 0.24, eye[1] - 0.45, eye[2] - 0.16];
       this._arm(kit, elbow, wrist, [spin, tilt], svjMaterials?.sleeve ?? this.materials.sleeve);
+      this._restHand(kit, hand, [spin, tilt], eye, side); // [自動駕駛] 放開方向盤時手放到腿上
     }
     // 車內後照鏡（鏡面貼在車子模型的鏡子上，稍微往外一點）
     const n = new Vector3(...cabin.rearViewNormal);

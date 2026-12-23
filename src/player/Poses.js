@@ -11,6 +11,8 @@ export const STAND = pose();
 /** 坐在汽車座位上（腳往前伸），手放腿上；開車時手握方向盤 */
 export const SEATED = pose({ hipL: 1.82, hipR: 1.82, kneeL: -0.95, kneeR: -0.95, armL: 0.5, armR: 0.5, elbowL: 0.8, elbowR: 0.8, y: 0.5, lean: 0.16 });
 export const DRIVING = pose({ ...SEATED, armL: 1.05, armR: 1.05, outL: 0.02, outR: 0.02, elbowL: 0.55, elbowR: 0.55 });
+/** [自動駕駛] 坐在駕駛座、手放開方向盤：靠著椅背，雙手擱在大腿上 */
+export const AUTOPILOT_REST = pose({ ...SEATED, armL: 0.38, armR: 0.38, outL: 0.1, outR: 0.1, elbowL: 0.95, elbowR: 0.95, lean: 0.22 });
 /** 人質：手舉起來縮著 */
 export const SCARED_SEAT = pose({ ...SEATED, armL: 1.0, armR: 1.0, outL: -0.1, outR: -0.1, elbowL: 2.0, elbowR: 2.0, lean: -0.12 });
 export const HANDS_UP = pose({ armL: 2.5, armR: 2.5, outL: 0.35, outR: 0.35, elbowL: 0.7, elbowR: 0.7, lean: 0.06 });
