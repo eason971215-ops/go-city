@@ -126,6 +126,29 @@ export class CollisionWorld {
     return box;
   }
 
+  /** [北台灣] 拿掉一批方塊（地圖格子走遠了卸載時） */
+  removeBoxes(list) {
+    if (!list || list.length === 0) return;
+    const gone = new Set(list);
+    const size = this.cellSize;
+    for (const box of list) {
+      for (let ix = Math.floor(box.minX / size); ix <= Math.floor(box.maxX / size); ix++) {
+        for (let iz = Math.floor(box.minZ / size); iz <= Math.floor(box.maxZ / size); iz++) {
+          const key = this._key(ix, iz);
+          const cell = this.cells.get(key);
+          if (!cell) continue;
+          let w = 0;
+          for (let r = 0; r < cell.length; r++) if (!gone.has(cell[r])) cell[w++] = cell[r];
+          cell.length = w;
+          if (w === 0) this.cells.delete(key);
+        }
+      }
+    }
+    let w = 0;
+    for (let r = 0; r < this.boxes.length; r++) if (!gone.has(this.boxes[r])) this.boxes[w++] = this.boxes[r];
+    this.boxes.length = w;
+  }
+
   /** 找出與指定水平範圍重疊的所有方塊（結果放進 out 陣列，避免每格畫面產生垃圾） */
   query(minX, minZ, maxX, maxZ, out = []) {
     out.length = 0;
@@ -152,14 +175,39 @@ export class CollisionWorld {
    * 鏡頭用它來避免穿進建築物。ignoreTags 可以略過某些種類（例如細細的路燈桿）。
    */
   raycast(ox, oy, oz, dx, dy, dz, maxDistance, ignoreTags = null) {
-    const ex = ox + dx * maxDistance;
-    const ez = oz + dz * maxDistance;
-    this.query(Math.min(ox, ex), Math.min(oz, ez), Math.max(ox, ex), Math.max(oz, ez), _rayBoxes);
+    // [北台灣] 沿著射線一格一格走（2D DDA），只檢查射線經過的格子；最近的命中點比下一格還近就停。
+    // 結果和以前「把整個範圍的方塊都找出來」一樣，但很長的射線（例如從新北看回信義區）快很多
+    const size = this.cellSize;
+    const stamp = ++this._queryStamp;
     let nearest = maxDistance;
-    for (const box of _rayBoxes) {
-      if (ignoreTags && ignoreTags.has(box.tag)) continue;
-      const distance = rayBoxDistance(ox, oy, oz, dx, dy, dz, box, nearest);
-      if (distance < nearest) nearest = distance;
+    let ix = Math.floor(ox / size);
+    let iz = Math.floor(oz / size);
+    const stepX = dx > 0 ? 1 : dx < 0 ? -1 : 0;
+    const stepZ = dz > 0 ? 1 : dz < 0 ? -1 : 0;
+    let tMaxX = stepX > 0 ? ((ix + 1) * size - ox) / dx : stepX < 0 ? (ix * size - ox) / dx : Infinity;
+    let tMaxZ = stepZ > 0 ? ((iz + 1) * size - oz) / dz : stepZ < 0 ? (iz * size - oz) / dz : Infinity;
+    const tDeltaX = stepX !== 0 ? size / Math.abs(dx) : Infinity;
+    const tDeltaZ = stepZ !== 0 ? size / Math.abs(dz) : Infinity;
+    for (;;) {
+      const cell = this.cells.get(this._key(ix, iz));
+      if (cell) {
+        for (const box of cell) {
+          if (box._stamp === stamp) continue;
+          box._stamp = stamp;
+          if (ignoreTags && ignoreTags.has(box.tag)) continue;
+          const distance = rayBoxDistance(ox, oy, oz, dx, dy, dz, box, nearest);
+          if (distance < nearest) nearest = distance;
+        }
+      }
+      const next = Math.min(tMaxX, tMaxZ);
+      if (next >= nearest) break;
+      if (tMaxX < tMaxZ) {
+        ix += stepX;
+        tMaxX += tDeltaX;
+      } else {
+        iz += stepZ;
+        tMaxZ += tDeltaZ;
+      }
     }
     return nearest;
   }

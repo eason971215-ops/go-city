@@ -245,6 +245,7 @@ export class Game {
       anisotropy: Math.min(8, this.renderer.capabilities.getMaxAnisotropy()),
     });
     await this.world.build((progress, text) => step(0.12 + progress * 0.74, text));
+    if (this.world.region) this.renderer.localClippingEnabled = true; // [北台灣] 信義區的東西只畫在信義區範圍裡（外面是北台灣的格子）
     if (this.world.map) hud.setMap(`${this.world.map.name}（真實街道與地形）`, `${this.world.map.attribution} · 地形：AWS Terrain Tiles`);
     hud.setDoorsAvailable(Boolean(this.world.doorIndex)); // 有店家門口的地圖才顯示 E 鍵說明
 
@@ -263,7 +264,7 @@ export class Game {
       scene: this.scene,
       collision,
       groundHeightAt,
-      bounds: world.playBounds,
+      bounds: world.roamBounds ?? world.playBounds, // [北台灣] 可以開出信義區
       config: config.vehicle,
     });
     const { highway } = world;
@@ -427,7 +428,7 @@ export class Game {
     if (this.sync.weather) this.liveWeather.refresh(); // 玩家關掉同步（Y）時不抓
 
     await step(0.86, '畫小地圖、安排任務…');
-    this.minimap = new Minimap({ canvas: hud.el.minimap, layout: world.layout, cityMap: xinyi ? drawXinyiMinimap(world.map, world.graph) : null });
+    this.minimap = new Minimap({ canvas: hud.el.minimap, layout: world.layout, cityMap: xinyi ? drawXinyiMinimap(world.map, world.graph) : null, region: world.region?.map ?? null }); // [北台灣] region：信義區外面的地圖
     this._refreshHomeMarkers(); // [我的房子]
     this.jobs = xinyi ? new JobSystem(this) : null; // [打工] 信義區：打工（J）＋沿真實道路的送貨、街頭競速任務
     hud.setJobsAvailable(Boolean(this.jobs)); // [打工] 有打工的地圖才顯示 J 鍵說明
@@ -457,7 +458,7 @@ export class Game {
       groundHeightAt,
       gravity: config.player.gravity,
       stepHeight: config.player.stepHeight,
-      bounds: world.playBounds,
+      bounds: world.roamBounds ?? world.playBounds, // [北台灣] 可以走出信義區
       obstacles: this.vehicles,
     });
     this.player = new Player(config.player, this.motor);
@@ -651,6 +652,7 @@ export class Game {
 
     this._updateCamera(dt);
     this._updateDetailCulling(); // [大地圖] 遠的地方不畫小東西（行道樹、路燈、水塔…）
+    if (!this.interiors.active) this.world.region?.update(this.camera.position.x, this.camera.position.z); // [北台灣] 載入附近的地圖格子、拆掉遠的
     if (!this.interiors.active) this.world.buildingDetails?.update(this.camera, this.quality.level); // [建築細節] 玩家附近的公寓：立體的鐵窗、陽台、冷氣（走遠了拆掉）
     this._updateCockpit(dt);
     this.playerCar.update(dt); // [V12 超跑] 發動／熄火、儀表、車燈、引擎聲（要在 _updateAudio 之前）

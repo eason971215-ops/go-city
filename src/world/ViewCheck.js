@@ -1,6 +1,7 @@
 import { Vector3 } from 'three';
 
 const IGNORE = new Set(['streetLight', 'tree', 'trafficLight']); // 細細的東西擋不住視線
+const FAR = 1500;
 
 /**
  * 判斷玩家「看不看得到」某個位置：在鏡頭前方的範圍內，而且沒有被建築擋住。
@@ -31,6 +32,7 @@ export class ViewCheck {
     const dz = z - cam.z;
     const flat = Math.hypot(dx, dz);
     if (flat < this.near) return true;
+    if (flat > FAR) return false; // [北台灣] 太遠了（霧裡只剩幾個像素）：當作看不到，也不用做很長的射線
     if ((dx * this.direction.x + dz * this.direction.z) / flat < this.cos) return false;
     const distance = Math.hypot(flat, dy);
     const hit = this.collision.raycast(cam.x, cam.y, cam.z, dx / distance, dy / distance, dz / distance, distance, IGNORE);

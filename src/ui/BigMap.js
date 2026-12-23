@@ -98,6 +98,7 @@ export class BigMap {
     if (this._legendOpen === undefined) this._setLegendOpen(readLegend() ?? !touch); // 第一次打開：手機預設收起來
     this._resize();
     this._centerOnPlayer();
+    this.game.world.region?.map.loadRoads().then(() => (this._dirty = true)); // [北台灣] 主要道路：第一次打開才下載
     this._closePopup();
     this._setHover(null);
     this._updateNav();
@@ -261,7 +262,7 @@ export class BigMap {
       this.canvas.width = width;
       this.canvas.height = height;
     }
-    const m = this._image;
+    const m = this._extent();
     this._minZoom = Math.min(MAX_ZOOM, Math.min(this._w / m.width, this._h / m.height) * FIT);
     this.zoom = clamp(this.zoom, this._minZoom, MAX_ZOOM);
   }
@@ -283,6 +284,13 @@ export class BigMap {
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(m.image, m.x, m.z, m.width, m.height);
+    // [北台灣] 信義區外面：底圖、主要道路、附近載入的格子（地面和所有道路）
+    const region = game.world.region?.map;
+    if (region) {
+      const halfW = W / 2 / zoom;
+      const halfH = H / 2 / zoom;
+      region.draw(ctx, { minX: this.cx - halfW, minZ: this.cz - halfH, maxX: this.cx + halfW, maxZ: this.cz + halfH }, zoom);
+    }
     const minimap = game.minimap;
     if (minimap.route && minimap.route.length > 1) this._line(minimap.route, MISSION_ROUTE, 'rgba(20, 10, 30, 0.55)', 5);
     const popup = this._popup;
@@ -300,6 +308,7 @@ export class BigMap {
     this._reserve(px, py);
     const specials = this._specials().map((item) => [this._sx(item.x), this._sy(item.z), item]);
     for (const [x, y] of specials) this._reserve(x, y);
+    game.world.region?.map.drawLabels(ctx, (x) => this._sx(x), (z) => this._sy(z), zoom, W, H, (x, y) => this._reserve(x, y)); // [北台灣] 地名、車站、山
     this._drawPlaces();
     for (const [x, y, item] of specials) {
       const big = this._hover?.key === item.key || popup?.item.key === item.key;
@@ -994,8 +1003,14 @@ export class BigMap {
   }
 
   /** 畫面中心不要跑出地圖外 */
+  /** [北台灣] 地圖可以看的範圍：有北台灣就是整個北台灣，不然是信義區那張圖 */
+  _extent() {
+    const b = this.game.world.region?.ready ? this.game.world.region.bounds : null;
+    return b ? { x: b.minX, z: b.minZ, width: b.maxX - b.minX, height: b.maxZ - b.minZ } : this._image;
+  }
+
   _clampView() {
-    const m = this._image;
+    const m = this._extent();
     // 地圖整張放得進畫面的方向就置中（縮到最小時看得到整張地圖，包括最北邊的松山機場）
     this.cx = m.width * this.zoom <= this._w ? m.x + m.width / 2 : clamp(this.cx, m.x, m.x + m.width);
     this.cz = m.height * this.zoom <= this._h ? m.z + m.height / 2 : clamp(this.cz, m.z, m.z + m.height);

@@ -104,8 +104,11 @@ export class Environment {
   refreshEnvironment() {
     const uniforms = this.sky.material.uniforms;
     uniforms.showSunDisc.value = 0;
+    const at = this.sky.position.clone();
+    this.sky.position.set(0, 0, 0); // 反射貼圖是從原點看出去的：天空的盒子要包住原點
     this._envScene.add(this.sky);
     const target = this._pmrem.fromScene(this._envScene);
+    this.sky.position.copy(at);
     this.scene.add(this.sky);
     uniforms.showSunDisc.value = 1;
 
@@ -130,6 +133,8 @@ export class Environment {
   /** 每格畫面更新：雲的飄動，以及讓陰影範圍跟著玩家移動 */
   update(dt, focus) {
     this.sky.material.uniforms.time.value += dt;
+    // [北台灣] 天空的盒子（±5 公里）跟著玩家走：地圖變大以後，離原點很遠的地方才不會看到黑色的天空
+    this.sky.position.set(focus.x, focus.y, focus.z);
 
     const direction = this.lightDirection;
     const texel = (this.shadowDistance * 2) / this.sun.shadow.mapSize.x;

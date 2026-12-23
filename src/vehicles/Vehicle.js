@@ -224,11 +224,19 @@ export class Vehicle {
     const targetY = (frontLeft + frontRight + rearLeft + rearRight) / 4;
     const targetPitch = Math.atan2(frontLeft + frontRight - rearLeft - rearRight, wheelbase * 2);
     const targetRoll = Math.atan2(frontRight + rearRight - frontLeft - rearLeft, track * 2);
-    if (snap || Math.abs(targetY - this.position.y) > 2) {
+    if (!snap && targetY < this.position.y - 0.8) {
+      // [北台灣] 底下懸空（開出橋面、從高的地方開下去）：照重力往下掉，不是瞬間貼到地面
+      this.fallSpeed = (this.fallSpeed ?? 0) + 9.8 * h;
+      this.position.y = Math.max(targetY, this.position.y - this.fallSpeed * h);
+      this.groundPitch = damp(this.groundPitch, targetPitch, 4, h);
+      this.groundRoll = damp(this.groundRoll, targetRoll, 4, h);
+    } else if (snap || Math.abs(targetY - this.position.y) > 2) {
+      this.fallSpeed = 0;
       this.position.y = targetY;
       this.groundPitch = targetPitch;
       this.groundRoll = targetRoll;
     } else {
+      this.fallSpeed = 0;
       this.position.y = damp(this.position.y, targetY, 16, h);
       this.groundPitch = damp(this.groundPitch, targetPitch, 16, h);
       this.groundRoll = damp(this.groundRoll, targetRoll, 16, h);

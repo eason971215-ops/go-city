@@ -12,6 +12,14 @@ import { CollisionWorld } from '../physics/CollisionWorld.js';
 import { createRandom } from '../utils/random.js';
 import { createNoise2D } from '../utils/noise.js';
 import { buildXinyiWorld } from './xinyi/XinyiWorld.js';
+import { RegionWorld } from './region/RegionWorld.js'; // [北台灣]
+
+/** [北台灣] 信義區外面接上整個北台灣（網址加 ?region=0 可以關掉，只玩信義區） */
+function useRegion(config) {
+  const asked = new URLSearchParams(window.location.search).get('region');
+  if (asked === '0' || asked === 'off') return false;
+  return config.world.region !== false;
+}
 
 /** 要用哪一張地圖：網址加上 ?map=grid 或 ?map=xinyi 可以臨時切換（方便比較） */
 export function chooseMap(config) {
@@ -42,6 +50,8 @@ export class World {
     this.mapName = chooseMap(config); // 'xinyi' 真實的台北信義區｜'grid' 棋盤式虛構城市
     this.map = null; // 真實地圖資料（xinyi）
     this.graph = null; // 真實道路網（xinyi）
+    this.region = null; // [北台灣] 信義區外面的大地圖（RegionWorld）
+    this.roamBounds = null; // [北台灣] 玩家可以走、開車的範圍（有北台灣地圖時比 playBounds 大很多）
   }
 
   /**
@@ -57,6 +67,17 @@ export class World {
     this.textures = createTextureSet(seed, this.anisotropy);
     if (this.mapName === 'xinyi') {
       await buildXinyiWorld(this, report);
+      if (useRegion(config)) {
+        // [北台灣] 信義區外面：台北、新北、基隆、桃園、新竹、宜蘭（邊走邊載入）
+        try {
+          const coarse = window.matchMedia?.('(pointer: coarse)')?.matches;
+          this.region = new RegionWorld(this, { base: `${import.meta.env.BASE_URL}data/north/`, quality: coarse ? 'low' : 'high' });
+          await this.region.init(report);
+        } catch (error) {
+          console.warn('[北台灣] 地圖讀不到，只用信義區：', error);
+          this.region = null;
+        }
+      }
       return;
     }
 

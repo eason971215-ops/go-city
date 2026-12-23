@@ -35,7 +35,8 @@ const COLORS = {
  */
 export class Minimap {
   /** cityMap（選用）：已經畫好的地圖 { image, scale, margin }（真實地圖用）；沒有就依照棋盤城市的規劃畫一張 */
-  constructor({ canvas, layout, cityMap = null }) {
+  constructor({ canvas, layout, cityMap = null, region = null }) {
+    this.region = region; // [北台灣] RegionMap：信義區外面（北台灣）的地圖
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.layout = layout;
@@ -107,6 +108,11 @@ export class Minimap {
     ctx.imageSmoothingEnabled = true;
     const margin = this._mapMargin;
     ctx.drawImage(this._map, bounds.minX - margin, bounds.minZ - margin, this._map.width / this._mapScale, this._map.height / this._mapScale);
+    // [北台灣] 信義區外面：北台灣的地面和道路（會旋轉，範圍取對角線）
+    if (this.region) {
+      const reach = this.range * 1.45;
+      this.region.draw(ctx, { minX: px - reach, minZ: pz - reach, maxX: px + reach, maxZ: pz + reach }, scale);
+    }
 
     // GPS 路線
     if (this.route && this.route.length > 1) {

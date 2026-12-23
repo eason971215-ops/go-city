@@ -574,9 +574,9 @@ export class PlanePilot {
 
   /** 飛出地圖太遠：機頭慢慢轉回來 */
   _keepInside(pos, dt) {
-    const b = this.game.world.playBounds;
+    const b = this.game.world.roamBounds ?? this.game.world.playBounds; // [北台灣] 可以飛到整個北台灣
     if (!b) return;
-    const margin = 1200;
+    const margin = this.game.world.roamBounds ? 0 : 1200;
     const out = pos.x < b.minX - margin || pos.x > b.maxX + margin || pos.z < b.minZ - margin || pos.z > b.maxZ + margin;
     if (!out || !this.airborne) return;
     const cx = (b.minX + b.maxX) / 2;
