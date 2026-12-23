@@ -83,7 +83,7 @@ export class JobSystem {
     if (!this._busStops) {
       const world = this.world;
       const terrain = world.terrain;
-      this._busStops = terrain ? findBusStops(world.graph, world.map?.points?.busStops, (x, z) => terrain.sampleHeight(x, z)) : [];
+      this._busStops = terrain ? findBusStops(world.graph, world.map?.points?.busStops, (x, z) => terrain.sampleHeight(x, z), world.sidewalks) : [];
     }
     return this._busStops;
   }

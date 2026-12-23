@@ -93,7 +93,12 @@ export function groundFloatingParts(buildings) {
     if (supported / points.length < 0.5 && (inOutline / points.length >= 0.8 || ALWAYS_GROUNDED.has(b.kind))) changes.push(b);
   }
   // 最後才改（改的過程中不會影響其他部件的判斷）
-  for (const b of changes) b.minH = 0;
+  for (const b of changes) {
+    // 樓層數跟著變多（例如原本是 12～25 樓的 13 層，補到地面變 25 層），窗戶才不會被拉長
+    if (b.levels && b.h > b.minH) b.levels = Math.max(b.levels, Math.round((b.levels * b.h) / (b.h - b.minH)));
+    b.minH = 0;
+    b.grounded = true; // 記下來（檢查用）
+  }
   for (const b of buildings) delete b._fbb;
   return changes.length;
 }

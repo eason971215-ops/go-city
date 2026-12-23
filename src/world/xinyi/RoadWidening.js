@@ -305,7 +305,8 @@ export class RoadArea {
       for (let i = 0; i < line.count - 1; i++) {
         const ax = line.x[i];
         const az = line.z[i];
-        const seg = { e, ax, az, dx: line.x[i + 1] - ax, dz: line.z[i + 1] - az };
+        // first / last：路的頭尾那一段（depthFlat 用：路面是平頭的，不是圓頭）
+        const seg = { e, ax, az, dx: line.x[i + 1] - ax, dz: line.z[i + 1] - az, first: i === 0, last: i === line.count - 2 };
         const x0 = Math.floor((Math.min(ax, ax + seg.dx) - pad) / CELL);
         const x1 = Math.floor((Math.max(ax, ax + seg.dx) + pad) / CELL);
         const z0 = Math.floor((Math.min(az, az + seg.dz) - pad) / CELL);
@@ -331,6 +332,32 @@ export class RoadArea {
     for (const seg of this.cells.get(Math.floor(x / CELL) * 100003 + Math.floor(z / CELL)) ?? []) {
       const len2 = seg.dx * seg.dx + seg.dz * seg.dz || 1;
       const t = Math.max(0, Math.min(1, ((x - seg.ax) * seg.dx + (z - seg.az) * seg.dz) / len2));
+      const fx = seg.ax + seg.dx * t;
+      const fz = seg.az + seg.dz * t;
+      const d = seg.e.half - Math.hypot(x - fx, z - fz);
+      if (d > hit.depth) {
+        hit.depth = d;
+        hit.e = seg.e;
+        hit.fx = fx;
+        hit.fz = fz;
+      }
+    }
+    return hit;
+  }
+
+  /**
+   * 跟 depth 一樣，但路的頭尾照真的路面算成平頭（depth 把路尾當成圓頭，會比畫出來的柏油多出半圓）。
+   * 用來判斷人行道、轉角、燈桿有沒有真的壓到車道。
+   */
+  depthFlat(x, z) {
+    const hit = this._hit;
+    hit.depth = -Infinity;
+    hit.e = null;
+    for (const seg of this.cells.get(Math.floor(x / CELL) * 100003 + Math.floor(z / CELL)) ?? []) {
+      const len2 = seg.dx * seg.dx + seg.dz * seg.dz || 1;
+      const raw = ((x - seg.ax) * seg.dx + (z - seg.az) * seg.dz) / len2;
+      if ((seg.first && raw < 0) || (seg.last && raw > 1)) continue;
+      const t = Math.max(0, Math.min(1, raw));
       const fx = seg.ax + seg.dx * t;
       const fz = seg.az + seg.dz * t;
       const d = seg.e.half - Math.hypot(x - fx, z - fz);

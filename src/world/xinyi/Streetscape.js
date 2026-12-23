@@ -4,6 +4,7 @@ import { staticMesh } from '../../utils/meshes.js';
 import { createRandom } from '../../utils/random.js';
 import { insideRing } from './FootprintIndex.js';
 import { CURB } from './OsmRoads.js';
+import { stopOnWalk } from '../../jobs/BusStops.js'; // [路面] 站牌和公車路線的站用同一個判斷
 
 export const ARCADE_HEIGHT = 3.8; // 騎樓高度
 export const ARCADE_DEPTH = 3.4; // 騎樓深度（店面往內退多少）
@@ -317,6 +318,7 @@ export class Streetscape {
       const cx = p.x + ox * curb;
       const cz = p.z + oz * curb;
       if (placed.some((q) => Math.hypot(q.x - cx, q.z - cz) < 14)) continue;
+      if (!stopOnWalk(this.surface, cx, cz, p.tx, p.tz, ox, oz, walk.width)) continue; // [路面] 站牌底下要真的是人行道
       placed.push({ x: cx, z: cz });
       const y = heightAt(cx, cz) + CURB;
       const r = this._region(cx, cz);

@@ -10,7 +10,17 @@ import { CURB } from '../world/xinyi/OsmRoads.js';
  *
  * 回傳 [{ x, z, y（路緣上的點）, tx, tz（車子在這一站的行進方向）, ox, oz（往人行道）, edge, s, side（1 右側／−1 左側）, road（路名）, rank（道路等級）}]
  */
-export function findBusStops(graph, points, heightAt) {
+/**
+ * [路面] 站牌和候車亭底下真的是人行道嗎（人行道壓到別條路時那段沒做，站牌也不要立在車道上）。
+ * 地圖上的站牌（Streetscape）和公車路線的站（這裡）用同一個判斷，才會一一對上。
+ */
+export function stopOnWalk(surface, cx, cz, tx, tz, ox, oz, width) {
+  if (!surface) return true;
+  const on = (along, out) => surface.topOffset(cx + tx * along + ox * out, cz + tz * along + oz * out) >= 0;
+  return on(-2.3, 0.45) && on(-2.3, 0.2) && on(2, 0.3) && on(-2, 0.3) && on(0, Math.min(width - 0.35, 3.2));
+}
+
+export function findBusStops(graph, points, heightAt, surface = null) {
   const placed = [];
   if (!graph || !points?.length) return placed;
   const p = { x: 0, z: 0, tx: 1, tz: 0 };
@@ -50,6 +60,7 @@ export function findBusStops(graph, points, heightAt) {
     const cx = p.x + ox * curb;
     const cz = p.z + oz * curb;
     if (placed.some((q) => Math.hypot(q.x - cx, q.z - cz) < 14)) continue;
+    if (!stopOnWalk(surface, cx, cz, p.tx, p.tz, ox, oz, walk.width)) continue;
     const y = heightAt(cx, cz) + CURB;
     placed.push({ x: cx, z: cz, y, tx: p.tx * dir, tz: p.tz * dir, ox, oz, edge: e, s, side: dir, road: e.name ?? null, rank: e.rank });
   }

@@ -964,7 +964,7 @@ export class OsmRoadNetwork {
         let spot = null;
         if (exit) {
           const out = exit[exit.length - 1];
-          spot = search(out.x0 - out.tz0 * out.curbGap, out.z0 + out.tx0 * out.curbGap, out.tx0, out.tz0, [0.7, 1.3, 2, 2.8], [0.6, 2, 3.5, 5]);
+          spot = search(out.x0 - out.tz0 * out.curbGap, out.z0 + out.tx0 * out.curbGap, out.tx0, out.tz0, [0.7, 1.3, 2, 2.8], [0.6, 2, 3.5, 5, 6.5, 8]); // [路面] 轉角是圓弧、人行道往後退了：再往前找兩格
         } else {
           // 2) T 字路口的直線方向沒有路：燈桿立在對面的人行道上
           let half = 4;
@@ -973,10 +973,10 @@ export class OsmRoadNetwork {
           const d = Math.max(3, ahead + half);
           const bx = lane.x1 + lane.tx1 * d - lane.tz1 * lane.curbGap;
           const bz = lane.z1 + lane.tz1 * d + lane.tx1 * lane.curbGap;
-          spot = search(bx, bz, lane.tx1, lane.tz1, [0, 0.7, 1.4, 2.2], [0.7, 1.5, 2.5]);
+          spot = search(bx, bz, lane.tx1, lane.tz1, [0, 0.7, 1.4, 2.2], [0.7, 1.5, 2.5, 4, 5.5]); // [路面] 人行道在轉角往後退了：多找兩格
         }
         // 3) 對面找不到地方：立在路口這一側（停止線前方的右手邊）
-        if (!spot) spot = search(lane.x1 - lane.tz1 * lane.curbGap, lane.z1 + lane.tx1 * lane.curbGap, lane.tx1, lane.tz1, [0.7, 1.3, 2], [1, 2.5, 0, 4]);
+        if (!spot) spot = search(lane.x1 - lane.tz1 * lane.curbGap, lane.z1 + lane.tx1 * lane.curbGap, lane.tx1, lane.tz1, [0.7, 1.3, 2, 2.8], [1, 2.5, 0, 4, -1.5, -3, 5.5, -4.5]); // [路面] 停止線前面的人行道也退了：往回找
         if (!spot) {
           this.skippedSignals++;
           continue;

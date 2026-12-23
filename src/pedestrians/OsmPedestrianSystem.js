@@ -48,7 +48,7 @@ function projectLine(line, x, z, s0, s1, out) {
  *   crossing 一條斑馬線（有分隔島的大馬路會先走到分隔島、再過另一半）。
  */
 export class OsmWalks {
-  constructor(graph, network, { surface, heightAt }) {
+  constructor(graph, network, { surface, heightAt, runs = null }) {
     this.surface = surface;
     this.heightAt = heightAt;
     this.strips = [];
@@ -65,8 +65,22 @@ export class OsmWalks {
       for (const side of ['left', 'right']) {
         const info = e[side];
         if (info?.kind !== 'sidewalk') continue;
-        const s0 = graph.trim(e, true, side);
-        const s1 = e.length - graph.trim(e, false, side);
+        let s0 = graph.trim(e, true, side);
+        let s1 = e.length - graph.trim(e, false, side);
+        // [路面] 頭尾壓到別條路車道、所以沒做出來的人行道，行人也不走（中間斷掉的一小段照走，像穿過巷口）
+        // 中間斷掉超過 12 公尺（例如被另一條路整段蓋住）：只走最長的那一段，那一頭離路口太遠就不接轉角（走到底會掉頭）
+        const built = runs?.get(sideKey(e, side));
+        const detached = [false, false];
+        if (built) {
+          if (!built.length) continue;
+          let a = built[0][0];
+          let b = built[built.length - 1][1];
+          if (built.some((r, i) => i > 0 && r[0] - built[i - 1][1] > 12)) [a, b] = built.reduce((best, r) => (r[1] - r[0] > best[1] - best[0] ? r : best));
+          detached[0] = a - s0 > 8;
+          detached[1] = s1 - b > 8;
+          s0 = a;
+          s1 = b;
+        }
         if (s1 - s0 < 2) continue;
         const strip = {
           index: this.strips.length,
@@ -79,6 +93,7 @@ export class OsmWalks {
           half: e.half,
           width: info.width,
           corners: [null, null], // 起點（s0）和終點（s1）的轉角
+          detached, // [路面] 這一頭離路口太遠，不接轉角
           minX: Infinity,
           maxX: -Infinity,
           minZ: Infinity,
@@ -115,8 +130,10 @@ export class OsmWalks {
       for (let k = 0; k < n; k++) {
         const E = j.ends[k];
         const R = j.ends[(k + 1) % n];
-        const A = stripOf(E.edge, E.atStart ? 'right' : 'left'); // E 從路口看出去的右手邊
-        const B = stripOf(R.edge, R.atStart ? 'left' : 'right'); // R 從路口看出去的左手邊
+        let A = stripOf(E.edge, E.atStart ? 'right' : 'left'); // E 從路口看出去的右手邊
+        let B = stripOf(R.edge, R.atStart ? 'left' : 'right'); // R 從路口看出去的左手邊
+        if (A?.detached[E.atStart ? 0 : 1]) A = null; // [路面] 人行道沒有做到路口
+        if (B?.detached[R.atStart ? 0 : 1]) B = null;
         if (!A && !B) continue;
         const corner = { index: this.corners.length, junction: j, A, B, crossings: [], node: network.nodeFor(j), x: 0, z: 0 };
         let count = 0;
@@ -158,7 +175,32 @@ export class OsmWalks {
     const add = (from, to, points, node, tx, tz, edge) => {
       if (!from || !to || from === to) return;
       // 等紅燈的位置（斑馬線兩端）要在人行道上
-      if (!onWalk(points[0]) || !onWalk(points[points.length - 1])) {
+      // [路面] 轉角是圓弧路緣，斑馬線頭剛好在圓弧上時路緣比較後面：沿著斑馬線往外找，最多 2.5 公尺
+      // 也可以沿著路往遠離路口的方向（tx, tz）找，最多 6 公尺（窄巷口的人行道在轉角往後退了）
+      const reach = (end, prev) => {
+        if (onWalk(end)) return true;
+        const dx = end[0] - prev[0];
+        const dz = end[1] - prev[1];
+        const len = Math.hypot(dx, dz) || 1;
+        for (let k = 0; k < 9 * 21; k++) {
+          const d = 0.3 * (1 + (k % 9)); // 往外 0.3～2.7 公尺
+          const along = 0.3 * Math.floor(k / 9); // 往後 0～6 公尺
+          if (along === 0 && d > 2.5) continue;
+          const x = end[0] + (dx / len) * d + tx * along;
+          const z = end[1] + (dz / len) * d + tz * along;
+          if (surface.topOffset(x, z) < 0) continue;
+          // 站上路緣再往裡面一點（裡面沒有人行道就站在剛好上得去的地方）
+          const inX = x + (dx / len) * 0.3;
+          const inZ = z + (dz / len) * 0.3;
+          const deeper = surface.topOffset(inX, inZ) >= 0;
+          end[0] = deeper ? inX : x;
+          end[1] = deeper ? inZ : z;
+          return true;
+        }
+        return false;
+      };
+      const last = points.length - 1;
+      if (!reach(points[0], points[1]) || !reach(points[last], points[last - 1])) {
         this.skipped = (this.skipped ?? 0) + 1;
         return;
       }

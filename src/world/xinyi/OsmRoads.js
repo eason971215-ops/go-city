@@ -10,6 +10,8 @@ const REGION = 480; // 分區大小（公尺）：看不到的那一區整塊不
 export const CURB = 0.15; // 人行道高出路面多少
 const MEDIAN_CURB = 0.2; // 分隔島高出路面多少
 // 各層離地多高（再加上 polygonOffset，遠處也不會互相閃爍）
+const CORNER_RADIUS = 4; // [路面] 路口轉角圓弧路緣的半徑（公尺）：車子最小迴轉半徑 5.5 公尺，從外側車道右轉不會掃到
+const CORNER_TANGENT_MAX = 6; // 圓弧最多讓人行道往後退幾公尺（很尖的路口不要退太多）
 const Y = { paved: 0.02, lawn: 0.03, water: 0.035, road: 0.04, path: 0.036, mark: 0.055 };
 /** 路面比地形高多少（晚上路燈的光圈要貼在路面上） */
 export const ROAD_SURFACE_Y = Y.road;
@@ -160,6 +162,7 @@ export function buildOsmRoads(graph, map, { textures, heightAt, footprints, seed
   const surface = new SurfaceGrid(heightAt);
   const roadArea = new RoadArea(graph.edges); // [路面] 查一個點有沒有在某條路的車道上
   const trimmed = { corners: 0, cornersKept: 0, meters: 0, at: [] }; // [路面] 因為壓到別條路而沒做的轉角、人行道長度
+  const sidewalkRuns = new Map(); // [路面] 每條路每一側真的做出來的人行道段 [[s0, s1], …]（key：edge.id * 2 + 右側 1）
   const lamps = [];
   const streetTrees = [];
   const p = { x: 0, z: 0, tx: 1, tz: 0 };
@@ -195,6 +198,48 @@ export function buildOsmRoads(graph, map, { textures, heightAt, footprints, seed
     if (hull.length >= 3) asphalt.at(cluster.x, cluster.z).convexFan(hull, Y.road);
   }
 
+  // [路面] 路口轉角做成圓弧路緣（以前是尖角：車子最小迴轉半徑 5.5 公尺，從外側車道右轉一定會掃到尖角，
+  // 常常要開上人行道）。兩條路的人行道都往後退 T 公尺，中間補一塊外緣是圓弧的轉角。
+  const corners = []; // { j, e, poly, outerSide, arc, O }
+  const cornerTrim = new Map(); // `${edge.id}:${頭 0／尾 1}:${side}` → 多退幾公尺
+  const trimKey = (edge, atStart, side) => `${edge.id}:${atStart ? 0 : 1}:${side}`;
+  for (const j of graph.junctions) {
+    if (j.degree < 3) continue;
+    const n = j.ends.length;
+    for (let k = 0; k < n; k++) {
+      const e = j.ends[k];
+      const r = j.ends[(k + 1) % n];
+      const eSide = e.atStart ? 'right' : 'left'; // e 從路口看出去的右手邊
+      const rSide = r.atStart ? 'left' : 'right'; // r 從路口看出去的左手邊
+      const ei = e.edge[eSide];
+      const ri = r.edge[rSide];
+      const theta = e.thetaRight;
+      if (theta < Math.PI * 0.3 || theta > Math.PI * 0.85) continue;
+      const tanHalf = Math.tan(theta / 2);
+      const T = Math.min(CORNER_TANGENT_MAX, CORNER_RADIUS / tanHalf);
+      if (ei?.kind !== 'sidewalk' || ri?.kind !== 'sidewalk') {
+        // 只有一邊有人行道（窄巷口）：沒有轉角可以補，那條人行道在轉角這頭往後退，車子轉彎才不會掃到尖角
+        for (const [end, side, info] of [[e, eSide, ei], [r, rSide, ri]]) {
+          if (info?.kind !== 'sidewalk') continue;
+          const key = trimKey(end.edge, end.atStart, side);
+          cornerTrim.set(key, Math.max(cornerTrim.get(key) ?? 0, T));
+        }
+        continue;
+      }
+      const shape = cornerShape(j, e, r, ei, ri, T, T * tanHalf);
+      if (cornerOnRoad(shape.poly)) {
+        trimmed.corners++;
+        if (trimmed.at.length < 300) trimmed.at.push([j.x, j.z]);
+        continue; // [路面] 這塊轉角會蓋到車道上（例如中間還夾著匝道、對向車道）：不補，人行道也不退
+      }
+      corners.push({ j, e, ...shape });
+      for (const [end, side] of [[e, eSide], [r, rSide]]) {
+        const key = trimKey(end.edge, end.atStart, side);
+        cornerTrim.set(key, Math.max(cornerTrim.get(key) ?? 0, T));
+      }
+    }
+  }
+
   // 3) 人行道、分隔島（高出路面，可以站上去）
   const sink = (top) => (quad) => surface.add(quad, top);
   for (const e of graph.edges) {
@@ -202,15 +247,17 @@ export function buildOsmRoads(graph, map, { textures, heightAt, footprints, seed
     for (const side of ['left', 'right']) {
       const info = e[side];
       if (!info) continue;
-      const s0 = graph.trim(e, true, side);
-      const s1 = e.length - graph.trim(e, false, side);
+      const s0 = graph.trim(e, true, side) + (cornerTrim.get(trimKey(e, true, side)) ?? 0);
+      const s1 = e.length - graph.trim(e, false, side) - (cornerTrim.get(trimKey(e, false, side)) ?? 0);
       if (s1 - s0 < 1.5) continue;
       const sign = side === 'right' ? 1 : -1;
       const inner = e.half * sign;
       const outer = (e.half + info.width) * sign;
       // [路面] 人行道／分隔島蓋到別條路的車道上的那一段不做（路加寬之後，旁邊或對向的路會壓到這裡，
       // 以前會變成車道中間突然冒出路緣和草地），只做沒有壓到的幾段
-      for (const [r0, r1] of clearRuns(e, sign, info.width, s0, s1)) {
+      const runs = clearRuns(e, sign, info.width, s0, s1);
+      if (info.kind === 'sidewalk') sidewalkRuns.set(e.id * 2 + (side === 'right' ? 1 : 0), runs); // [路面] 行人路線也照這些段走
+      for (const [r0, r1] of runs) {
         const line = e.line.slice(r0, r1);
         line.at(line.length / 2, p);
         if (info.kind === 'sidewalk') {
@@ -256,7 +303,7 @@ export function buildOsmRoads(graph, map, { textures, heightAt, footprints, seed
       let blocked = false;
       for (const f of [0.1, 0.5, 0.9]) {
         const off = (e.half + width * f) * sign;
-        const hit = roadArea.depth(p.x - p.tz * off, p.z + p.tx * off);
+        const hit = roadArea.depthFlat(p.x - p.tz * off, p.z + p.tx * off);
         if (hit.depth > 0.15 && hit.e !== e) {
           blocked = true;
           break;
@@ -282,64 +329,81 @@ export function buildOsmRoads(graph, map, { textures, heightAt, footprints, seed
       cx += x / poly.length;
       cz += z / poly.length;
     }
-    if (roadArea.depth(cx, cz).depth > 0.15) return true;
-    return poly.some(([x, z]) => roadArea.depth(cx + (x - cx) * 0.8, cz + (z - cz) * 0.8).depth > 0.15);
+    if (roadArea.depthFlat(cx, cz).depth > 0.15) return true;
+    return poly.some(([x, z]) => roadArea.depthFlat(cx + (x - cx) * 0.8, cz + (z - cz) * 0.8).depth > 0.15);
   }
 
-  // 路口轉角：兩條路的人行道之間補一塊
-  for (const j of graph.junctions) {
-    if (j.degree < 3) continue;
-    const n = j.ends.length;
-    for (let k = 0; k < n; k++) {
-      const e = j.ends[k];
-      const r = j.ends[(k + 1) % n];
-      const eSide = e.atStart ? 'right' : 'left'; // e 從路口看出去的右手邊
-      const rSide = r.atStart ? 'left' : 'right'; // r 從路口看出去的左手邊
-      const ei = e.edge[eSide];
-      const ri = r.edge[rSide];
-      if (ei?.kind !== 'sidewalk' || ri?.kind !== 'sidewalk') continue;
-      const theta = e.thetaRight;
-      if (theta < Math.PI * 0.3 || theta > Math.PI * 0.85) continue;
-      const dex = Math.cos(e.angle);
-      const dez = Math.sin(e.angle);
-      const drx = Math.cos(r.angle);
-      const drz = Math.sin(r.angle);
-      const he = e.half;
-      const hr = r.half;
-      const te = e.clearRight;
-      const tr = r.clearLeft;
-      const C = [j.x + dex * te - dez * he, j.z + dez * te + dex * he];
-      const Pe = [j.x + dex * te - dez * (he + ei.width), j.z + dez * te + dex * (he + ei.width)];
-      const Pr = [j.x + drx * tr + drz * (hr + ri.width), j.z + drz * tr - drx * (hr + ri.width)];
-      const hit = intersect(Pe[0], Pe[1], dex, dez, Pr[0], Pr[1], drx, drz);
-      const limit = 3 * Math.max(ei.width, ri.width) + 2;
-      const poly = hit && Math.abs(hit[2]) < limit ? [C, Pe, [hit[0], hit[1]], Pr] : [C, Pe, Pr];
-      if (cornerOnRoad(poly)) {
-        trimmed.corners++;
-        if (trimmed.at.length < 300) trimmed.at.push([j.x, j.z]);
-        continue; // [路面] 這塊轉角會蓋到車道上（例如中間還夾著匝道、對向車道）：不補
+  /** [路面] 轉角那塊的形狀：外側沿著兩條人行道的外緣，靠馬路那邊是半徑 rc 的圓弧（兩條路緣各退 T 公尺） */
+  function cornerShape(j, e, r, ei, ri, T, rc) {
+    const dex = Math.cos(e.angle);
+    const dez = Math.sin(e.angle);
+    const drx = Math.cos(r.angle);
+    const drz = Math.sin(r.angle);
+    const he = e.half;
+    const hr = r.half;
+    const te = e.clearRight;
+    const tr = r.clearLeft;
+    // 兩條路緣的交點（以前的尖角）、圓弧在兩條路緣上的起訖點、兩條人行道外緣退後之後的端點
+    const C = [j.x + dex * te - dez * he, j.z + dez * te + dex * he];
+    const Te = [C[0] + dex * T, C[1] + dez * T];
+    const Tr = [C[0] + drx * T, C[1] + drz * T];
+    const Pe = [j.x + dex * (te + T) - dez * (he + ei.width), j.z + dez * (te + T) + dex * (he + ei.width)];
+    const Pr = [j.x + drx * (tr + T) + drz * (hr + ri.width), j.z + drz * (tr + T) - drx * (hr + ri.width)];
+    const hit = intersect(Pe[0], Pe[1], dex, dez, Pr[0], Pr[1], drx, drz);
+    const limit = 3 * Math.max(ei.width, ri.width) + 2 + T;
+    // 圓弧：圓心在兩條路緣夾角的分角線上（往人行道那邊），從 Tr 繞回 Te
+    let bx = dex + drx;
+    let bz = dez + drz;
+    const bl = Math.hypot(bx, bz) || 1;
+    bx /= bl;
+    bz /= bl;
+    const sinHalf = Math.sin(e.thetaRight / 2) || 1;
+    const O = [C[0] + bx * (rc / sinHalf), C[1] + bz * (rc / sinHalf)];
+    const a0 = Math.atan2(Tr[1] - O[1], Tr[0] - O[0]);
+    let a1 = Math.atan2(Te[1] - O[1], Te[0] - O[0]);
+    while (a1 - a0 > Math.PI) a1 -= Math.PI * 2;
+    while (a1 - a0 < -Math.PI) a1 += Math.PI * 2;
+    const steps = Math.max(2, Math.ceil(Math.abs(a1 - a0) / 0.2));
+    const arc = [];
+    for (let i = 0; i <= steps; i++) {
+      const ang = a0 + ((a1 - a0) * i) / steps;
+      arc.push([O[0] + Math.cos(ang) * rc, O[1] + Math.sin(ang) * rc]);
+    }
+    const outerSide = hit && Math.abs(hit[2]) < limit ? [Pe, [hit[0], hit[1]], Pr] : [Pe, Pr];
+    const poly = [...outerSide, ...arc]; // Pe → (外角) → Pr → 圓弧（Tr … Te）
+    return { poly, outerSide, arc, O };
+  }
+
+  // 路口轉角：兩條路的人行道之間補一塊（靠馬路那邊是圓弧路緣）
+  for (const { j, e, poly, outerSide, arc, O } of corners) {
+    trimmed.cornersKept++;
+    const tint = SIDEWALK_TINTS[hashString(e.edge.name || `#${e.edge.id}`) % SIDEWALK_TINTS.length];
+    const b = walks.at(j.x, j.z);
+    b.convexFan(poly, CURB, tint);
+    surface.add(poly, CURB);
+    // 外側的邊：朝外（離開路口）的牆面
+    for (let i = 0; i < outerSide.length - 1; i++) {
+      const a = outerSide[i];
+      const c = outerSide[i + 1];
+      let nx = -(c[1] - a[1]);
+      let nz = c[0] - a[0];
+      const length = Math.hypot(nx, nz) || 1;
+      nx /= length;
+      nz /= length;
+      if (nx * ((a[0] + c[0]) / 2 - j.x) + nz * ((a[1] + c[1]) / 2 - j.z) < 0) {
+        nx = -nx;
+        nz = -nz;
       }
-      trimmed.cornersKept++;
-      const tint = SIDEWALK_TINTS[hashString(e.edge.name || `#${e.edge.id}`) % SIDEWALK_TINTS.length];
-      const b = walks.at(j.x, j.z);
-      b.convexFan(poly, CURB, tint);
-      surface.add(poly, CURB);
-      for (let i = 1; i < poly.length; i++) {
-        const a = poly[i];
-        const c = poly[(i + 1) % poly.length];
-        if (c === C) break;
-        // 外側的邊：朝外（離開路口）的牆面
-        let nx = -(c[1] - a[1]);
-        let nz = c[0] - a[0];
-        const length = Math.hypot(nx, nz) || 1;
-        nx /= length;
-        nz /= length;
-        if (nx * ((a[0] + c[0]) / 2 - j.x) + nz * ((a[1] + c[1]) / 2 - j.z) < 0) {
-          nx = -nx;
-          nz = -nz;
-        }
-        b.wall(a[0], a[1], c[0], c[1], -0.05, CURB, nx, nz, tint);
-      }
+      b.wall(a[0], a[1], c[0], c[1], -0.05, CURB, nx, nz, tint);
+    }
+    // 圓弧路緣：朝馬路的牆面（法線從圓心往外）
+    for (let i = 0; i < arc.length - 1; i++) {
+      const a = arc[i];
+      const c = arc[i + 1];
+      const mx = (a[0] + c[0]) / 2 - O[0];
+      const mz = (a[1] + c[1]) / 2 - O[1];
+      const ml = Math.hypot(mx, mz) || 1;
+      b.wall(a[0], a[1], c[0], c[1], -0.05, CURB, mx / ml, mz / ml, tint);
     }
   }
 
@@ -423,7 +487,7 @@ export function buildOsmRoads(graph, map, { textures, heightAt, footprints, seed
     { material: pavedMaterial, wetRoughness: 0.3, wetShade: 0.62 },
     { material: markMaterial, wetRoughness: 0.35, wetShade: 0.8 },
   ];
-  return { group, surface, lamps, streetTrees, wetSurfaces, nightMaterials: [markMaterial], trimmed };
+  return { group, surface, lamps, streetTrees, wetSurfaces, nightMaterials: [markMaterial], trimmed, sidewalkRuns };
 
   // ---------- 小工具（用到外層的變數） ----------
 

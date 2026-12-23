@@ -80,6 +80,7 @@ export async function buildXinyiWorld(world, report) {
   world.root.add(roads.group);
   world.wetSurfaces = roads.wetSurfaces;
   world.sidewalks = roads.surface;
+  world.sidewalkRuns = roads.sidewalkRuns; // [路面] 行人路線用：人行道真的有做出來的幾段
   world.collision.addSurface((x, z, maxTop) => roads.surface.surfaceAt(x, z, maxTop));
 
   await report(0.5, `建造 ${map.buildings.length} 棟真實建築…`);
