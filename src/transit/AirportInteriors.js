@@ -158,6 +158,10 @@ export function airplaneCabin(door, rand) {
   room.people[room.people.length - 1].tag = 'attendant'; // [劫機] HijackScene 找得到她
   room.addStation({ x: 0, z: -D + 0.9, radius: 1.4, label: '駕駛艙（可以劫機）', action: 'flight', data: 'cockpit' }); // [劫機]
   room.addStation({ x: 0, z: -D / 2, radius: 40, label: '快轉（直接到降落前）', action: 'flight', data: 'skip' });
+  // [跳傘] 客艙最後面左邊的艙門（紅色把手）
+  room.box(-W / 2 + 0.02, 0.1, -1.45, -W / 2 + 0.06, 1.95, -0.35, '#c9ced4');
+  room.box(-W / 2 + 0.06, 0.95, -0.6, -W / 2 + 0.12, 1.05, -0.45, '#d33a2c');
+  room.addStation({ x: -1.2, z: -0.9, radius: 1.1, label: '艙門（可以跳傘）', action: 'flight', data: 'jump' });
   room.startSpot = { x: 0, z: -3, yaw: 0 };
   room.lightLevel = 0.95;
   return room;

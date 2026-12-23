@@ -59,6 +59,7 @@ import { CameraMode, Flashlight } from '../ui/CameraApp.js'; // [相機] 手機�
 import { Boarding } from '../vehicles/Boarding.js'; // [上下車] 上車、下車、搶車、綁架的動作
 import { PoliceSystem } from '../police/PoliceSystem.js'; // [警察] 通緝星等、罰單簡訊、警車追捕、搶劫、綁架
 import { seatsFor, seatLabel, seatEye } from '../vehicles/Seats.js'; // [座位] 駕駛座、副駕駛座、後座
+import { Skydive } from '../player/Skydive.js'; // [跳傘] 從飛機上跳下來、打開降落傘
 import { WeaponSystem } from '../weapons/WeaponSystem.js'; // [武器] 刀、球棒、手槍、衝鋒槍；目擊者報警才通緝
 
 const MAX_FRAME_TIME = 0.1; // 單格畫面最多模擬 0.1 秒，避免卡頓後角色瞬移
@@ -524,6 +525,7 @@ export class Game {
     this.redeem = new RedeemPanel(this); // [兌換碼] 暫停畫面多一個「兌換碼」按鈕（兌換碼寫在 src/game/RedeemCodes.js）
     this.settings = new SettingsPanel(this); // [設定] 暫停畫面的「設定」按鈕（要在鏡頭、畫質、聲音、兌換碼都建好之後）
     this.boarding = new Boarding(this); // [上下車]
+    this.skydive = new Skydive(this); // [跳傘]
     this.belongings = new Belongings(this); // [我的東西] 穿戴、使用買的東西
     this.police = new PoliceSystem(this); // [警察] 要在手機之前（手機的「簡訊」App 用 police.messages）
     this.messages = this.police.messages; // [警察] 手機簡訊
@@ -630,8 +632,10 @@ export class Game {
       if (!inside) this.boarding.hold(); // [上下車] 正在上下車的車子停著等
       if (this.boarding.active) this.boarding.update(dt, mouse); // [上下車] 動作中：代替走路／開車
       else if (this.mode === 'flying') this.transit.pilot.update(dt, mouse); // [飛機] 自己開飛機
+      else if (this.skydive.active) this.skydive.update(dt, mouse); // [跳傘] 自由落體、降落傘（代替走路）
       else if (this.mode === 'driving') this._updateDriving(dt, mouse);
       else this._updateOnFoot(dt, mouse);
+      if (!inside) this.transit?.pilot?.updateDrone(dt); // [跳傘] 沒人開的飛機往下栽
       if (!inside) this.boarding.tick(dt); // [上下車] 車上的人跟著車子（要在行人更新之前）
       if (!inside && !this.multiplayer?.shared?.movePeople(dt, this.camera)) this.pedestrians.update(dt, this._getPedestrianContext()); // 車子動完之後，行人才知道有沒有被撞到
       this.police.update(dt); // [警察] 通緝、罰單期限、警車追捕（車子動完之後才知道有沒有撞車）
@@ -846,6 +850,7 @@ export class Game {
 
   /** F 鍵：走路時上車（路上停著的車也搶得到）；開車時下車（車速太快會先自動煞車，再按一次 F 取消） */
   _onUseKey() {
+    if (this.skydive?.active) return void this.skydive.pull(); // [跳傘] F：打開降落傘
     if (this.interiors.active) return; // 室內沒有車
     if (this.transit?.pilot?.onUse()) return; // [飛機] 停機坪上的飛機：上飛機／停好後下飛機
     if (this.mode === 'onFoot') {
@@ -1072,7 +1077,7 @@ export class Game {
 
   /** E 鍵：在門口走進建築；在室內的櫃台、提款機旁邊使用服務（買東西、銀行、醫院…），在門口離開 */
   _onInteractKey() {
-    if (this.mode !== 'onFoot') return;
+    if (this.mode !== 'onFoot' || this.skydive?.active) return; // [跳傘] 空中沒有東西可以按
     const v = this.player.velocity;
     if (this.interiors.active) {
       const station = this.interiors.nearest;
@@ -1204,6 +1209,7 @@ export class Game {
   /** 把玩家放到某個位置（進出建築、送醫） */
   _placePlayer(spot) {
     this.boarding?.cancel(); // [上下車] 送醫、被逮捕：動作中斷
+    this.skydive?.cancel(); // [跳傘] 送醫、傳送回家：降落傘收起來
     this.player.teleport({ ...spot, pitch: this.view === 'third' ? -0.2 : 0 });
     this.character.setFacing(spot.yaw);
     this._nearbyVehicle = null;
@@ -1598,7 +1604,8 @@ export class Game {
   _updateCharacter(dt) {
     const onFoot = this.mode === 'onFoot';
     this.character.visible = onFoot && this.view === 'third' && this.thirdPersonRig.currentDistance > HIDE_CHARACTER_DISTANCE;
-    if (onFoot && !this.boarding?.active) this.character.update(dt, this.player);
+    if (this.skydive?.active) this.skydive.updateCharacter(dt); // [跳傘] 趴著往下掉、吊在降落傘下面
+    else if (onFoot && !this.boarding?.active) this.character.update(dt, this.player);
     this.weapons?.poseCharacter(dt); // [武器] 舉槍、揮刀；第一人稱手上的武器
     this._updateSeat(); // [座位] 乘客的眼睛、機車後座的自己
     this.boarding?.updateCharacter(); // [上下車] 動作中的玩家、坐在車裡的自己

@@ -1,7 +1,8 @@
 import { Euler, Quaternion, Vector3 } from 'three';
 import { PlaneEngine } from './PlaneEngine.js';
 import { COCKPIT_EYE, COCKPIT_LOOK_DOWN, PlaneCockpit } from './PlaneCockpit.js'; // [駕駛艙] 第一人稱的駕駛艙內飾
-import { CockpitScene } from './HijackScene.js'; // [劫機] 機長、副駕駛舉手出去的劇情
+import { CockpitScene } from './HijackScene.js';
+import { MIN_JUMP_HEIGHT } from '../player/Skydive.js'; // [跳傘] // [劫機] 機長、副駕駛舉手出去的劇情
 
 /**
  * [飛機] 自己開飛機：走到停機坪上的飛機旁邊按 F 坐進駕駛艙（Game 的 mode = 'flying'）。
@@ -100,8 +101,15 @@ export class PlanePilot {
       return true;
     }
     if (this.plane) {
-      if (this.airborne || this.speed > 3) {
-        game.hud.showToast(this.airborne ? '飛行中不能下飛機，先降落停好' : '先停下來（空白鍵煞車）再下飛機', 2000);
+      if (this.airborne) {
+        // [跳傘] 飛行中按 F：從機門跳出去（太低跳不了）
+        const o = this.plane.object.position;
+        if (this.scene || o.y - game.world.groundHeightAt(o.x, o.z) < MIN_JUMP_HEIGHT) game.hud.showToast(`太低了，不能跳傘（離地至少 ${MIN_JUMP_HEIGHT} 公尺）`, 2000);
+        else this._bail();
+        return true;
+      }
+      if (this.speed > 3) {
+        game.hud.showToast('先停下來（空白鍵煞車）再下飛機', 2000);
         return true;
       }
       this._exit();
@@ -190,6 +198,65 @@ export class PlanePilot {
     game.character?.setFacing?.(this.yaw);
     game._applyView();
     game.audio?.door();
+  }
+
+  /**
+   * [跳傘] 飛行中跳出去：玩家從左邊機門跳下（帶著一部分飛機的速度），
+   * 飛機沒人開：油門保持、機頭慢慢往下栽，撞到地面或大樓就墜毀（updateDrone）
+   */
+  _bail() {
+    const game = this.game;
+    const o = this.plane.object;
+    _euler.set(this.pitch, this.yaw, 0, 'YXZ');
+    _forward.set(0, 0, -1).applyQuaternion(_q.setFromEuler(_euler));
+    this.drone = { slot: this.plane, speed: this.speed, yaw: this.yaw, pitch: this.pitch, roll: this.roll, sink: this.sink };
+    this.engine.stop();
+    this.scene?.finish();
+    this.scene = null;
+    this.cockpit.detach();
+    this.hijacked = false;
+    this.plane = null;
+    this.panel.hidden = true;
+    const side = { x: Math.cos(this.yaw), z: -Math.sin(this.yaw) };
+    const keep = 0.35; // 跳出去的瞬間帶著的飛機速度（往後被風吹慢）
+    game.skydive.start({
+      x: o.position.x - side.x * 7,
+      y: o.position.y - 2,
+      z: o.position.z - side.z * 7,
+      yaw: this.yaw,
+      vx: _forward.x * this.speed * keep,
+      vy: Math.min(0, _forward.y * this.speed * keep),
+      vz: _forward.z * this.speed * keep,
+    });
+  }
+
+  /** [跳傘] 沒人開的飛機：機頭越來越低、慢慢傾斜，撞到東西就墜毀 */
+  updateDrone(dt) {
+    const d = this.drone;
+    if (!d) return;
+    const game = this.game;
+    const o = d.slot.object;
+    d.pitch = Math.max(-0.7, d.pitch - 0.05 * dt);
+    d.roll = Math.min(0.6, d.roll + 0.04 * dt);
+    d.yaw -= (G * Math.tan(d.roll) / Math.max(d.speed, 30)) * dt;
+    d.speed = Math.min(120, d.speed + G * Math.sin(-d.pitch) * dt * 0.5);
+    _euler.set(d.pitch, d.yaw, 0, 'YXZ');
+    _forward.set(0, 0, -1).applyQuaternion(_q.setFromEuler(_euler));
+    o.position.addScaledVector(_forward, d.speed * dt);
+    _euler.set(d.pitch, d.yaw, -d.roll, 'YXZ');
+    o.quaternion.setFromEuler(_euler);
+    const world = game.world;
+    const pos = o.position;
+    const ground = world.groundHeightAt(pos.x, pos.z);
+    const building = world.footprints?.buildingAt(pos.x, pos.z);
+    const hit = pos.y <= ground || (building && !building.aero && pos.y < ground + (building.h ?? 10));
+    if (!hit) return;
+    this.drone = null;
+    this.airport.wreckSlot(d.slot);
+    const p = game.player.position;
+    const far = Math.hypot(pos.x - p.x, pos.z - p.z);
+    if (far < 900) game.audio?.crash?.(14, far);
+    game.hud.showToast('沒人開的飛機墜毀了', 2400);
   }
 
   /** 墜毀：飛機不見、玩家受重傷，掉在旁邊 */
@@ -431,7 +498,7 @@ export class PlanePilot {
     this._panelTimer = 0.1;
     const kmh = Math.round(this.speed * 3.6);
     const state = !this.airborne ? (this.speed > LIFTOFF ? '可以起飛了：滑鼠往上（或按 ↑）抬頭' : '地面滑行') : this.speed < STALL ? '⚠ 失速！加油門、壓機頭' : '飛行中';
-    this.panel.innerHTML = `<b>GO 航空 客機</b><span>時速 ${kmh} 公里</span><span>高度 ${Math.max(0, Math.round(height))} 公尺</span><span>油門 ${Math.round(this.throttle * 100)}%</span><em>${state}</em><small>W/S 油門・A/D 轉彎・滑鼠上下 機頭・空白鍵 煞車・V 視角・F 下飛機</small>`;
+    this.panel.innerHTML = `<b>GO 航空 客機</b><span>時速 ${kmh} 公里</span><span>高度 ${Math.max(0, Math.round(height))} 公尺</span><span>油門 ${Math.round(this.throttle * 100)}%</span><em>${state}</em><small>W/S 油門・A/D 轉彎・滑鼠上下 機頭・空白鍵 煞車・V 視角・${this.airborne ? 'F 跳傘' : 'F 下飛機'}</small>`;
     this.panel.classList.toggle('warn', this.airborne && this.speed < STALL);
     this.panel.hidden = this.game.view === 'first'; // [駕駛艙] 駕駛艙視角看儀表板就好（右邊的螢幕不會被擋住）
   }

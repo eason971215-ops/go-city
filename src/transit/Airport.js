@@ -1,3 +1,4 @@
+import { MIN_JUMP_HEIGHT } from '../player/Skydive.js'; // [跳傘]
 import {
   BoxGeometry,
   BufferGeometry,
@@ -330,6 +331,19 @@ Airport.prototype.items = function items(door, kind) {
     if (!tour || tour.s >= tour.approach) return [];
     return [{ label: '快轉：直接到降落前', detail: '跳過空中這一段', action: () => ((tour.s = tour.approach), undefined) }];
   }
+  // [跳傘] 客艙後面的艙門：空中才能跳
+  if (kind === 'jump') {
+    const tour = this.tour;
+    if (!tour || tour.done) return [];
+    const plan = tour.plan;
+    const p = sampleAt(plan.samples, tour.s);
+    const high = tour.s > plan.liftoff && tour.s < plan.approach && p.y - this.game.world.groundHeightAt(p.x, p.z) >= MIN_JUMP_HEIGHT;
+    if (!high) return [{ label: '現在不能跳', detail: '飛到空中、離地夠高才能打開艙門', action: () => 'keep' }];
+    return [
+      { label: '打開艙門跳傘', detail: `從 ${Math.round(p.y - plan.g)} 公尺高跳下去（背著降落傘，記得按空白鍵開傘）`, action: () => (this.jump(), undefined) },
+      { label: '算了（回座位）', detail: '空服員：「請不要碰艙門喔」', action: () => undefined },
+    ];
+  }
   // [劫機] 客艙最前面的駕駛艙門
   if (kind === 'cockpit') {
     const tour = this.tour;
@@ -519,6 +533,24 @@ Airport.prototype.hijack = function hijack() {
       if (game.weapons?.hasGun) game.weapons.delayReport('hijack', 30, '松山機場上空', '機組員通報塔台了：你因為「劫機」被通緝！');
       else game.police?.report('hijack', { where: '松山機場上空' });
     });
+  });
+  return true;
+};
+
+/** [跳傘] 觀光飛行中從艙門跳出去：結束觀光飛行、回到外面的世界，從飛機現在的位置往下掉 */
+Airport.prototype.jump = function jump() {
+  const game = this.game;
+  const tour = this.tour;
+  if (!tour || tour.done || this.hijackScene || game._transition || !game.skydive) return false;
+  tour.done = true;
+  game._startTransition(() => {
+    if (this.tour !== tour) return;
+    const plan = tour.plan;
+    const p = sampleAt(plan.samples, tour.s);
+    const v = tour.v * 0.35;
+    this._endTour();
+    game._leaveInterior();
+    game.skydive.start({ x: p.x - p.tz * 5, y: p.y - 3, z: p.z + p.tx * 5, yaw: Math.atan2(-p.tx, -p.tz), vx: p.tx * v, vz: p.tz * v });
   });
   return true;
 };

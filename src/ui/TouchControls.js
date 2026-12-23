@@ -183,11 +183,23 @@ export class TouchControls {
       this._byId.enter.querySelector('.touch-btn-label').textContent = plane ? '開飛機' : '上車';
     }
 
-    // [劫機] 觀光飛行客艙的駕駛艙門前：「互動」按鈕改成「劫機」
-    const cockpitDoor = game.interiors?.nearest?.data === 'cockpit';
-    if (cockpitDoor !== this._cockpitDoor && this._byId.interact) {
-      this._cockpitDoor = cockpitDoor;
-      this._byId.interact.querySelector('.touch-btn-label').textContent = cockpitDoor ? '劫機' : '互動';
+    // [劫機] 觀光飛行客艙的駕駛艙門前：「互動」按鈕改成「劫機」（[跳傘] 艙門前是「跳傘」）
+    const cabinDoor = game.interiors?.nearest?.data;
+    const interactLabel = cabinDoor === 'cockpit' ? '劫機' : cabinDoor === 'jump' ? '跳傘' : '互動';
+    if (interactLabel !== this._cockpitDoor && this._byId.interact) {
+      this._cockpitDoor = interactLabel;
+      this._byId.interact.querySelector('.touch-btn-label').textContent = interactLabel;
+    }
+    // [跳傘] 飛行中「下飛機」變「跳傘」；自由落體時「跳」變「開傘」
+    const bail = flying && Boolean(game.transit?.pilot?.airborne);
+    if (bail !== this._bail && this._byId.planeExit) {
+      this._bail = bail;
+      this._byId.planeExit.querySelector('.touch-btn-label').textContent = bail ? '跳傘' : '下飛機';
+    }
+    const chute = game.skydive?.state === 'free';
+    if (chute !== this._chute && this._byId.jump) {
+      this._chute = chute;
+      this._byId.jump.querySelector('.touch-btn-label').textContent = chute ? '開傘' : '跳';
     }
 
     // V12 超跑的引擎按鈕：熄火時顯示「發動」並且閃一下提醒
