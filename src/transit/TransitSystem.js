@@ -276,7 +276,52 @@ function settle(door, world) {
   }
   door.nx = best.dx;
   door.nz = best.dz;
+  keepOffRoad(door, world, blocked);
   door.y = ground(door.ax, door.az);
+}
+
+/**
+ * 出入口整個（前面的台階到後面的樓梯）都不能壓到車道和建築：
+ * 道路加寬之後，有些原本在路邊的出入口會跑到馬路中間。壓到的話，往附近找一個放得下的地方（面向馬路）。
+ */
+function keepOffRoad(door, world, blocked) {
+  const road = (x, z) => world.roadArea?.depthFlat(x, z).depth > -0.4;
+  const fits = (x, z, nx, nz) => {
+    for (let v = 1.8; v >= -7.6; v -= 0.6) {
+      for (const u of [-2.3, -1.15, 0, 1.15, 2.3]) {
+        const px = x + nx * v - nz * u;
+        const pz = z + nz * v + nx * u;
+        if (road(px, pz) || blocked(px, pz)) return false;
+      }
+    }
+    return true;
+  };
+  if (!world.roadArea || fits(door.ax, door.az, door.nx, door.nz)) return;
+  let best = null;
+  for (let r = 0; r <= 40 && !best; r += 1) {
+    const ring = r === 0 ? 1 : Math.max(8, Math.round(r * 2));
+    for (let k = 0; k < ring; k++) {
+      const a = (k / ring) * Math.PI * 2;
+      const x = door.ax + Math.cos(a) * r;
+      const z = door.az + Math.sin(a) * r;
+      for (let j = 0; j < 16; j++) {
+        const b = (j / 16) * Math.PI * 2;
+        const nx = Math.cos(b);
+        const nz = Math.sin(b);
+        if (!fits(x, z, nx, nz)) continue;
+        // 面向馬路：前面幾公尺就是車道比較好（像真的出入口一樣開在人行道上，朝著路）
+        let toward = 0;
+        for (let d = 3; d <= 9; d += 2) if (road(x + nx * d, z + nz * d)) toward = Math.max(toward, 10 - d);
+        const score = toward + 0.5 * (nx * door.nx + nz * door.nz);
+        if (!best || score > best.score) best = { x, z, nx, nz, score };
+      }
+    }
+  }
+  if (!best) return;
+  door.ax = best.x;
+  door.az = best.z;
+  door.nx = best.nx;
+  door.nz = best.nz;
 }
 
 function textTexture([title, sub], color, width = 512, height = 128) {

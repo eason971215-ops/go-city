@@ -1145,7 +1145,9 @@ export class Multiplayer {
     let car = this._sameCar(s, true);
     let borrowed = null;
     if (!car || car.driven) {
-      car = vehicles.cars.find((c) => c.type === s.real && !c.driven && !c.ai && c !== g.vehicle) ?? null;
+      // 借一台同款的車（不借警車：坐進警車會被當成偷警車）；先找路邊停的車，朋友的超跑就借自己的超跑
+      const free = (c) => c.type === s.real && !c.driven && !c.ai && c !== g.vehicle && c.pool !== 'police' && !g.police?.cars?.isCop?.(c);
+      car = vehicles.cars.find((c) => free(c) && c.pool === 'parked') ?? vehicles.cars.find(free) ?? null;
       if (!car) {
         g.hud.showToast(`坐不上 ${pl.name} 的車（這種車你的城市裡沒有）`, 2400);
         return true;
@@ -1214,6 +1216,8 @@ export class Multiplayer {
   _sameCar(s, sameType = false) {
     const cars = this.game.vehicles.cars;
     const guess = cars[s.ci];
+    // 大家城市裡的車是同一個順序排的：同一個編號、同一款車就是同一台（停車格的車跟著帶頭的人擺之後，停車位置不一定一樣）
+    if (guess && guess.type === s.real && !guess.custom && guess.pool !== 'police' && guess.pool !== 'owned') return guess;
     const match = (c) => c && (!sameType || c.type === s.real) && c._home && Math.abs(c._home.x - s.hx) < 1.5 && Math.abs(c._home.z - s.hz) < 1.5;
     if (match(guess)) return guess;
     return cars.find(match) ?? null;

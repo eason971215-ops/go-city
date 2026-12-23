@@ -239,6 +239,7 @@ export class PoliceSystem {
   _checkStolenCop() {
     const car = this.game.mode === 'driving' ? this.game.vehicle : null;
     if (!car || !this.cars?.isCop(car)) return;
+    if (this.game.multiplayer?.riding?.car === car) return; // [多人連線] 坐在朋友的車上（借來的車剛好是警車款）不算偷
     if (this._stolen === car) return;
     this._stolen = car;
     this.report('copCar');
