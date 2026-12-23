@@ -40,6 +40,56 @@ function flat(builder, ox, y, oz, ux, uz, vx, vz, up, r, color) {
   builder.addQuad(ox, y, oz, ux, 0, uz, vx, 0, vz, r.u0, r.v0, r.u1, r.v1, color);
 }
 
+/** 水平的四邊形（不一定是平行四邊形）：points 依序繞一圈；貼圖照世界座標，每 scale 公尺重複一次 */
+function slab(builder, points, y, up, scale, color) {
+  const [a, b, c, d] = points;
+  for (const [p, q, r] of [[a, b, c], [a, c, d]]) {
+    const ny = (q[1] - p[1]) * (r[0] - p[0]) - (q[0] - p[0]) * (r[1] - p[1]);
+    const [m, n] = ny > 0 === up ? [q, r] : [r, q];
+    builder.addTriangle(p[0], y, p[1], m[0], y, m[1], n[0], y, n[1], scale, color);
+  }
+}
+
+/**
+ * 騎樓往內退 depth 公尺的那面牆，沿著第 i 面外牆從哪裡到哪裡（s0～s1，離起點幾公尺）。
+ * 轉角不一定是 90 度：尖的轉角如果不縮短，牆會從隔壁那面穿出去、凸到人行道上（看不見的地方就變成空氣牆）。
+ *   隔壁也是騎樓：到兩面內牆的交點；隔壁是普通的牆：縮到不會超出外框的地方。
+ * 看得到的店面（Streetscape）和碰撞（OsmBuildings）都用這個算，兩邊才會一致
+ */
+export function arcadeSpan(ring, kinds, i, depth) {
+  const n = ring.length / 2;
+  const j = (i + 1) % n;
+  const ax = ring[i * 2];
+  const az = ring[i * 2 + 1];
+  const dx = ring[j * 2] - ax;
+  const dz = ring[j * 2 + 1] - az;
+  const length = Math.hypot(dx, dz);
+  const tx = dx / length;
+  const tz = dz / length;
+  const limit = length * 0.45;
+  const end = (atStart) => {
+    const k = atStart ? (i - 1 + n) % n : j;
+    if (kinds[k] === 2) {
+      const m = (k + 1) % n;
+      const ex = ring[m * 2] - ring[k * 2];
+      const ez = ring[m * 2 + 1] - ring[k * 2 + 1];
+      const el = Math.hypot(ex, ez);
+      // 轉角（建築裡面那一側）的角度
+      const cos = -(ex * tx + ez * tz) / el;
+      const sin = ((ex * tz - ez * tx) / el) * (atStart ? -1 : 1);
+      if (Math.abs(sin) < 0.02) return cos > 0 ? limit : 0;
+      const s = (ARCADE_DEPTH + (sin > 0 ? depth : ARCADE_DEPTH) * cos) / sin;
+      return Math.min(limit, Math.max(-ARCADE_DEPTH, s));
+    }
+    for (let s = 0; s < limit; s += 0.05) {
+      const at = atStart ? s + 0.02 : length - s - 0.02;
+      if (insideRing(ring, ax + tx * at + tz * depth, az + tz * at - tx * depth)) return s;
+    }
+    return 0;
+  };
+  return { s0: end(true), s1: length - end(false) };
+}
+
 /** 圖集裡某一塊的角落（拿來當招牌側面的素色） */
 function corner(r) {
   const du = (r.u1 - r.u0) * 0.02;
@@ -149,28 +199,33 @@ export class Streetscape {
         const D = ARCADE_DEPTH;
         const prev = kinds[(i - 1 + n) % n] === 2;
         const next = kinds[j] === 2;
-        const s0 = prev ? D : 0;
-        const s1 = next ? length - D : length;
+        const { s0, s1 } = arcadeSpan(ring, kinds, i, D);
+        // 抽店面的次數照轉角都是 90 度時的間數：亂數的順序不變，整個城市的店面、騎樓、大門才會和以前一樣
+        const picks = Array.from({ length: Math.max(1, Math.round((length - (prev ? D : 0) - (next ? D : 0)) / SHOP_WIDTH)) }, () => rand.pick(shops.variants));
         // 往內退的店面
-        const count = Math.max(1, Math.round((s1 - s0) / SHOP_WIDTH));
-        const w = (s1 - s0) / count;
-        for (let k = 0; k < count; k++) {
-          const s = s0 + (k + 0.5) * w;
-          face(r.shops, ax + tx * s - nx * D, (bottom + shopTop) / 2, az + tz * s - nz * D, nx, nz, w, shopTop - bottom, rand.pick(shops.variants));
+        if (s1 - s0 > 0.2) {
+          const count = Math.max(1, Math.round((s1 - s0) / SHOP_WIDTH));
+          const w = (s1 - s0) / count;
+          for (let k = 0; k < count; k++) {
+            const s = s0 + (k + 0.5) * w;
+            face(r.shops, ax + tx * s - nx * D, (bottom + shopTop) / 2, az + tz * s - nz * D, nx, nz, w, shopTop - bottom, picks[k % picks.length]);
+          }
+          this.stats.shops += count;
         }
-        this.stats.shops += count;
-        // 天花板（朝下）與地板（朝上，磁磚）
-        flat(r.arcade, ax, shopTop, az, bx - ax, bz - az, -nx * D, -nz * D, false, ANY, ARCADE.ceiling);
-        flat(r.floors, ax, ground + FLOOR_TOP, az, bx - ax, bz - az, -nx * D, -nz * D, true, { u0: 0, v0: 0, u1: length / 2.4, v1: D / 2.4 }, ARCADE.floor);
-        this.surface.add(
-          [
-            [ax, az],
-            [bx, bz],
-            [bx - nx * D, bz - nz * D],
-            [ax - nx * D, az - nz * D],
-          ],
-          FLOOR_TOP,
-        );
+        // 天花板（朝下）與地板（朝上，磁磚）；尖的轉角（店面要縮得比 90 度時多）裡面那一邊跟著縮，才不會凸出外牆
+        const in0 = s0 > (prev ? D + 0.05 : 0.05) ? s0 : 0;
+        const in1 = length - s1 > (next ? D + 0.05 : 0.05) ? s1 : length;
+        const inner0 = [ax + tx * in0 - nx * D, az + tz * in0 - nz * D];
+        const inner1 = [ax + tx * in1 - nx * D, az + tz * in1 - nz * D];
+        const plate = [[ax, az], [bx, bz], inner1, inner0];
+        if (in0 === 0 && in1 === length) {
+          flat(r.arcade, ax, shopTop, az, bx - ax, bz - az, -nx * D, -nz * D, false, ANY, ARCADE.ceiling);
+          flat(r.floors, ax, ground + FLOOR_TOP, az, bx - ax, bz - az, -nx * D, -nz * D, true, { u0: 0, v0: 0, u1: length / 2.4, v1: D / 2.4 }, ARCADE.floor);
+        } else {
+          slab(r.arcade, plate, shopTop, false, 2.4, ARCADE.ceiling);
+          slab(r.floors, plate, ground + FLOOR_TOP, true, 2.4, ARCADE.floor);
+        }
+        this.surface.add(plate, FLOOR_TOP);
         // 外緣的樑（外面、裡面、底面）
         const mx = (ax + bx) / 2;
         const mz = (az + bz) / 2;
@@ -195,8 +250,18 @@ export class Streetscape {
         }
         // 兩端（旁邊不是騎樓時）補一面牆，從騎樓裡面看才不會看穿
         const endH = shopTop - bottom;
-        if (!prev) face(r.arcade, ax + tx * 0.02 - nx * (D / 2), bottom + endH / 2, az + tz * 0.02 - nz * (D / 2), tx, tz, D, endH, ANY, ARCADE.end);
-        if (!next) face(r.arcade, bx - tx * 0.02 - nx * (D / 2), bottom + endH / 2, bz - tz * 0.02 - nz * (D / 2), -tx, -tz, D, endH, ANY, ARCADE.end);
+        // （從外牆的轉角接到店面的邊邊；(px, pz) 是牆的方向，法線朝騎樓裡面）
+        const endWall = (cx, cz, inner, side) => {
+          const px = inner[0] - cx;
+          const pz = inner[1] - cz;
+          const pl = Math.hypot(px, pz);
+          let wx = -pz / pl;
+          let wz = px / pl;
+          if ((wx * tx + wz * tz) * side < 0) [wx, wz] = [-wx, -wz];
+          face(r.arcade, cx + px / 2 + wx * 0.02, bottom + endH / 2, cz + pz / 2 + wz * 0.02, wx, wz, pl, endH, ANY, ARCADE.end);
+        };
+        if (!prev) endWall(ax, az, inner0, 1);
+        if (!next) endWall(bx, bz, inner1, -1);
         this.stats.arcades++;
       } else {
         // 店面直接貼在牆上

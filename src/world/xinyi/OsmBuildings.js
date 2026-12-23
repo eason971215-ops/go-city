@@ -4,7 +4,7 @@ import { staticMesh } from '../../utils/meshes.js';
 import { createRandom } from '../../utils/random.js';
 import { clamp } from '../../utils/math.js';
 import { FACADE_LAYOUT } from '../textures.js';
-import { ARCADE_DEPTH, ARCADE_HEIGHT } from './Streetscape.js';
+import { ARCADE_DEPTH, ARCADE_HEIGHT, arcadeSpan } from './Streetscape.js';
 import { BuildingDetails } from './BuildingDetails.js'; // [建築細節] 公寓外牆立體的鐵窗、陽台、冷氣
 
 const REGION = 480; // 分區大小（公尺）
@@ -245,7 +245,7 @@ function addWallColliders(collision, ring, y0, y1, hole = false, kinds = null) {
   }
 }
 
-/** 騎樓那一面：牆往內退到店面的位置（兩端接著別的騎樓時讓出轉角，可以走過去） */
+/** 騎樓那一面：牆往內退到店面的位置（兩端接著別的騎樓時讓出轉角，可以走過去；尖的轉角縮短，不會凸到人行道上） */
 function addArcadeCollider(collision, ring, kinds, i, y0, y1) {
   const n = ring.length / 2;
   const j = (i + 1) % n;
@@ -256,8 +256,11 @@ function addArcadeCollider(collision, ring, kinds, i, y0, y1) {
   const length = Math.hypot(dx, dz);
   const tx = dx / length;
   const tz = dz / length;
-  const s0 = kinds[(i - 1 + n) % n] === 2 ? ARCADE_DEPTH : 0;
-  const s1 = kinds[j] === 2 ? length - ARCADE_DEPTH : length;
+  // 牆有厚度：正面和背面都不能超出外框
+  const front = arcadeSpan(ring, kinds, i, ARCADE_DEPTH);
+  const back = arcadeSpan(ring, kinds, i, ARCADE_DEPTH + WALL_THICKNESS);
+  const s0 = Math.max(front.s0, back.s0);
+  const s1 = Math.min(front.s1, back.s1);
   if (s1 - s0 < 0.2) return;
   const s = (s0 + s1) / 2;
   const inset = ARCADE_DEPTH + WALL_THICKNESS / 2;
