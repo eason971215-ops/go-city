@@ -78,9 +78,11 @@ export function install(g = game()) {
   // 開進被路邊停車擋住的車道（lane.blocked）：記下來
   {
     const tr = g.traffic;
-    tr._plan = (...args) => {
+    // 用 function 和 this：自動駕駛的「分身」（Object.create(traffic)，道路網換成照路線選）也會呼叫到這裡，
+    // 要用分身自己的道路網排路徑；以前固定用 tr，自動駕駛在測試時會變成照 NPC 的選法亂開
+    tr._plan = function (...args) {
       const [ai, lane, x, z] = args;
-      const out = call(tr, '_plan', args);
+      const out = Object.getPrototypeOf(tr)._plan.apply(this, args); // 「現在」的 prototype（見上面的 call）
       if (state.on && lane?.blocked && lane.line) state.blockedEntries.push({ lane: lane.index, road: lane.edge?.name || `#${lane.edge?.id}`, x: Math.round(x), z: Math.round(z), t: +g.clock.toFixed(1), core: lane.core });
       return out;
     };
