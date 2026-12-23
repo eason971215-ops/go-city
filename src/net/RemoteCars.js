@@ -2,6 +2,7 @@ import { Euler, Group, Matrix4, Mesh, Quaternion, Vector3 } from 'three';
 import { SvjModel } from '../vehicles/svj/SvjModel.js';
 import { P1Model } from '../vehicles/p1/P1Model.js';
 import { CAR_TYPES } from '../vehicles/carTypes.js';
+import { buildCopLook } from '../police/copLook.js';
 import { createVehicleMaterials, getVehicleModel, getWheelGeometry } from '../vehicles/VehicleModel.js';
 
 /**
@@ -32,7 +33,8 @@ function buildCustom(type) {
   return anchor;
 }
 
-export function buildShadowCar(type, color) {
+/** cop：這台是警車（加上車頂警示燈和「警察」字樣） */
+export function buildShadowCar(type, color, cop = false) {
   if (CAR_TYPES[type]?.custom) return buildCustom(type);
   materials ??= createVehicleMaterials();
   const model = getVehicleModel(CAR_TYPES[type] ? type : 'sports');
@@ -51,11 +53,13 @@ export function buildShadowCar(type, color) {
     if (w.x < -0.01) wheel.rotation.y = Math.PI;
     group.add(wheel);
   }
+  const skin = cop ? buildCopLook(model.spec) : null;
+  if (skin) group.add(skin.group);
   const place = (x, y, z, yaw) => {
     group.position.set(x, y, z);
     group.rotation.y = yaw;
   };
-  return { group, paint, model, height: (model.spec.height ?? 1.5) + 0.6, place };
+  return { group, paint, skin, model, height: (model.spec.height ?? 1.5) + 0.6, place };
 }
 
 const STALE = 8000; // 這麼久沒消息就收起來
@@ -67,21 +71,22 @@ export class RemoteCars {
     this.seen = 0;
   }
 
-  /** list：[[key, 車款, 顏色, x, y, z, yaw], …] */
+  /** list：[[key, 車款, 顏色, x, y, z, yaw, 是不是警車], …] */
   receive(list) {
     this.seen = performance.now();
     const keep = new Set();
     for (const item of Array.isArray(list) ? list.slice(0, 12) : []) {
-      const [key, type, color, x, y, z, yaw] = item;
+      const [key, type, color, x, y, z, yaw, isCop] = item;
+      const cop = isCop === 1;
       const k = String(key);
       keep.add(k);
       let car = this.cars.get(k);
-      if (car && (car.type !== type || car.color !== color)) {
+      if (car && (car.type !== type || car.color !== color || car.cop !== cop)) {
         this._drop(car);
         car = null;
       }
       if (!car) {
-        car = { key: k, type, color, shadow: buildShadowCar(String(type), String(color)) };
+        car = { key: k, type, color, cop, shadow: buildShadowCar(String(type), String(color), cop) };
         this.cars.set(k, car);
         this.scene.add(car.shadow.group);
       }
@@ -117,6 +122,7 @@ export class RemoteCars {
   _drop(car) {
     this.scene.remove(car.shadow.group);
     car.shadow.paint.dispose();
+    car.shadow.skin?.dispose();
   }
 
   clear() {

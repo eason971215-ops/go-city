@@ -274,7 +274,7 @@ class Avatar {
       this.fake.velocity.set(s.vx ?? 0, 0, s.vz ?? 0);
       this._useWeapon(s.w);
     } else if (s.m === 'car') {
-      this._useCar(s.type, s.color);
+      this._useCar(s.type, s.color, s.pc === 1);
       Object.assign(this.carTarget, { x: s.x, y: s.y, z: s.z, yaw: s.yaw });
       if (first) {
         this._place(s.x, s.y, s.z, s.yaw);
@@ -282,12 +282,13 @@ class Avatar {
     }
   }
 
-  _useCar(type, color) {
-    const key = `${type}|${color}`;
+  /** cop：他開的是警車（車頂警示燈、「警察」字樣跟著車子走） */
+  _useCar(type, color, cop = false) {
+    const key = `${type}|${color}|${cop ? 1 : 0}`;
     if (key === this.carKey) return;
     this._dropCar();
     this.carKey = key;
-    const shadow = buildShadowCar(type, color);
+    const shadow = buildShadowCar(type, color, cop);
     this._paint = shadow.paint;
     this.carModel = shadow.model;
     this.carHeight = shadow.height;
@@ -345,6 +346,7 @@ class Avatar {
     if (!this.car) return;
     this.scene.remove(this.car);
     this._paint?.dispose();
+    this._shadow?.skin?.dispose();
     this.car = null;
     this.carKey = '';
   }
@@ -915,7 +917,7 @@ export class Multiplayer {
       if (car === g.vehicle || car.driven || car.ghost) continue;
       if (car === this._lastCar && Math.hypot(car.position.x - p.x, car.position.z - p.z) > 400) continue; // 開過就丟在很遠的地方：不用傳
       const type = car.custom || CAR_TYPES[car.type] ? car.type : 'sports';
-      list.push([`c${vehicles.cars.indexOf(car)}`, type, car.color ?? '#c8ccd2', r(car.position.x), r(car.position.y), r(car.position.z), r(car.yaw)]);
+      list.push([`c${vehicles.cars.indexOf(car)}`, type, car.color ?? '#c8ccd2', r(car.position.x), r(car.position.y), r(car.position.z), r(car.yaw), g.police?.cars?.isCop(car) ? 1 : 0]);
     }
     this._broadcast({ t: 'cars', id: this.id, list });
   }
@@ -1268,6 +1270,7 @@ export class Multiplayer {
       Object.assign(s, { m: 'copilot', of: this.planes.cop.id, x: r(p.x), y: r(p.y), z: r(p.z) });
     } else if (g.mode === 'driving' && car?.position) {
       Object.assign(s, { m: 'car', k: `c${g.vehicles.cars.indexOf(car)}`, ci: g.vehicles.cars.indexOf(car), real: car.type, hx: r(car._home?.x ?? 1e6), hz: r(car._home?.z ?? 1e6), type: car.custom || CAR_TYPES[car.type] ? car.type : 'sports', color: car.color ?? '#c8ccd2', x: r(car.position.x), y: r(car.position.y), z: r(car.position.z), yaw: r(car.yaw) });
+      if (g.police?.cars?.isCop(car)) s.pc = 1; // 警車：別人那邊也畫警示燈和「警察」字樣
     } else if (g.mode === 'onFoot' && g.player?.position) {
       const p = g.player.position;
       const v = g.player.velocity;

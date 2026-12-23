@@ -1,4 +1,5 @@
-import { BoxGeometry, CanvasTexture, DoubleSide, Group, Mesh, MeshBasicMaterial, PlaneGeometry, SRGBColorSpace, Vector3 } from 'three';
+import { Group, Vector3 } from 'three';
+import { buildCopLook } from './copLook.js';
 
 /**
  * [警察] 警車：開場時從城市裡的路邊停車借幾台轎車，漆成白色、加上車頂警示燈和車身的「警察」字樣，
@@ -32,25 +33,6 @@ function wrap(a) {
   while (a > Math.PI) a -= Math.PI * 2;
   while (a < -Math.PI) a += Math.PI * 2;
   return a;
-}
-
-function decalTexture() {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 64;
-  const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#163a8a';
-  ctx.fillRect(0, 0, 512, 64);
-  ctx.fillStyle = '#f2c230';
-  ctx.fillRect(0, 50, 512, 8);
-  ctx.fillStyle = '#ffffff';
-  ctx.font = '900 40px "Microsoft JhengHei", "Segoe UI", sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('警 察  POLICE  110', 256, 27);
-  const texture = new CanvasTexture(canvas);
-  texture.colorSpace = SRGBColorSpace;
-  return texture;
 }
 
 export class PoliceCars {
@@ -102,9 +84,6 @@ export class PoliceCars {
     }
     const rest = candidates.filter((car) => !pick.includes(car)).sort((a, c) => Math.hypot(c.position.x - p.x, c.position.z - p.z) - Math.hypot(a.position.x - p.x, a.position.z - p.z));
     while (pick.length < COP_COUNT && rest.length) pick.push(rest.shift());
-    const texture = pick.length ? decalTexture() : null;
-    const decal = new MeshBasicMaterial({ map: texture, side: DoubleSide, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -2 });
-    const dark = new MeshBasicMaterial({ color: '#15171b' });
     for (const car of pick) {
       car.pool = 'police';
       game.vehicles.setColor(car, COLOR);
@@ -112,25 +91,9 @@ export class PoliceCars {
       car.spec = { ...car.spec, topSpeed: (car.spec.topSpeed ?? 1) * 1.25, accel: (car.spec.accel ?? 1) * 1.35, mass: (car.spec.mass ?? 1) * 1.6 };
       car.mass = car.spec.mass;
       car.inertia = (car.mass * (car.spec.length ** 2 + car.spec.width ** 2)) / 12;
-      const look = new Group();
-      look.matrixAutoUpdate = false;
-      const roof = car.spec.height;
-      const bar = new Mesh(new BoxGeometry(1.15, 0.1, 0.26), dark);
-      bar.position.set(0, roof + 0.05, 0.25);
-      const red = new MeshBasicMaterial({ color: '#4a0a0a', toneMapped: false });
-      const blue = new MeshBasicMaterial({ color: '#0a1a4a', toneMapped: false });
-      const left = new Mesh(new BoxGeometry(0.5, 0.12, 0.22), red);
-      left.position.set(-0.29, roof + 0.13, 0.25);
-      const right = new Mesh(new BoxGeometry(0.5, 0.12, 0.22), blue);
-      right.position.set(0.29, roof + 0.13, 0.25);
-      const plate = new PlaneGeometry(Math.min(2.6, car.spec.length * 0.56), 0.3);
-      const sideL = new Mesh(plate, decal);
-      sideL.rotation.y = -Math.PI / 2;
-      sideL.position.set(-(car.spec.width / 2 + 0.012), 0.72, 0.05);
-      const sideR = new Mesh(plate, decal);
-      sideR.rotation.y = Math.PI / 2;
-      sideR.position.set(car.spec.width / 2 + 0.012, 0.72, 0.05);
-      look.add(bar, left, right, sideL, sideR);
+      const skin = buildCopLook(car.spec);
+      const look = skin.group;
+      look.matrixAutoUpdate = false; // 位置每格直接跟著車身（_updateLook）
       this.group.add(look);
       // 停到警察局附近大馬路的路邊（寬的路才停，不擋車流）；找不到就停在原本的地方
       const door = stations[pick.indexOf(car) % Math.max(1, stations.length)];
@@ -144,8 +107,7 @@ export class PoliceCars {
       this.cops.push({
         car,
         look,
-        red,
-        blue,
+        skin,
         active: false, // 出動中
         home: { x: car.position.x, y: car.position.y, z: car.position.z, yaw: car.yaw },
         away: false, // 不在原本停的地方
@@ -216,11 +178,12 @@ export class PoliceCars {
       if (this._dispatch(cop, playerPos)) count++;
     }
     for (const cop of this.cops) {
-      if (cop.car === game.vehicle) continue;
-      if (cop.active && target && !inside) this._chase(cop, dt, target, stars, playerPos);
-      else if (cop.active) this._holdStill(cop);
-      else this._idle(cop, playerPos);
-      this._updateLook(cop);
+      if (cop.car !== game.vehicle) {
+        if (cop.active && target && !inside) this._chase(cop, dt, target, stars, playerPos);
+        else if (cop.active) this._holdStill(cop);
+        else this._idle(cop, playerPos);
+      }
+      this._updateLook(cop); // 玩家開走的警車也要：不然警示燈和「警察」字樣會留在原地
     }
     this._updateSiren(dt, playerPos, inside);
   }
@@ -433,13 +396,10 @@ export class PoliceCars {
 
   /** 車頂警示燈：出動中紅藍交替閃；車身字樣貼著車子 */
   _updateLook(cop) {
-    const car = cop.car;
-    cop.look.matrix.copy(car.bodyMatrix);
+    cop.look.visible = !cop.car.ghost; // [多人連線] 別的玩家開走這台：車子藏起來，警示燈和字樣也要一起藏
+    cop.look.matrix.copy(cop.car.bodyMatrix);
     cop.look.matrixWorldNeedsUpdate = true;
-    const on = cop.active;
-    const phase = Math.floor(this._blink * 6) % 2 === 0;
-    cop.red.color.set(on && phase ? '#ff2a2a' : '#4a0a0a');
-    cop.blue.color.set(on && !phase ? '#2f6bff' : '#0a1a4a');
+    cop.skin.flash(cop.active, Math.floor(this._blink * 6) % 2 === 0);
   }
 
   /** 警笛：最近的出動中警車越近越大聲，聲音高低來回變化 */

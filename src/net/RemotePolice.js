@@ -1,7 +1,7 @@
-import { BoxGeometry, Group, Mesh, MeshBasicMaterial, Vector3 } from 'three';
+import { Vector3 } from 'three';
 import { CharacterModel } from '../player/CharacterModel.js';
 import { CAR_TYPES } from '../vehicles/carTypes.js';
-import { createVehicleMaterials, getVehicleModel, getWheelGeometry } from '../vehicles/VehicleModel.js';
+import { buildShadowCar } from './RemoteCars.js';
 import { damp } from '../utils/math.js';
 
 /**
@@ -15,43 +15,11 @@ const UNIFORM = { jacket: '#7fa6d1', collar: '#7fa6d1', pants: '#1c2a44', backpa
 const STALE = 3000; // 這麼久沒消息：警察都收起來
 const COP_PAINT = '#f3f5f7';
 
-let materials = null;
-let barGeometry = null;
-let lampGeometry = null;
-const darkMaterial = new MeshBasicMaterial({ color: '#15171b' });
-
-/** 一台警車的影子：白色車身＋車頂紅藍警示燈 */
+/** 一台警車的影子：白色車身＋車頂紅藍警示燈＋「警察」字樣 */
 function buildCopCar(type) {
-  materials ??= createVehicleMaterials();
-  const model = getVehicleModel(CAR_TYPES[type] ? type : 'sedan');
-  const group = new Group();
-  const paint = materials.paint.clone();
-  paint.color.set(COP_PAINT);
-  for (const [geometry, material] of [[model.paint, paint], [model.trim, materials.trim], [model.glass, materials.glass]]) {
-    const mesh = new Mesh(geometry, material);
-    mesh.castShadow = true;
-    group.add(mesh);
-  }
-  for (const w of model.wheels) {
-    const wheel = new Mesh(getWheelGeometry(w.style), materials.wheel);
-    wheel.position.set(w.x, w.y, w.z);
-    wheel.scale.set(w.width, w.radius, w.radius);
-    if (w.x < -0.01) wheel.rotation.y = Math.PI;
-    group.add(wheel);
-  }
-  const roof = model.spec.height ?? 1.5;
-  barGeometry ??= new BoxGeometry(1.15, 0.1, 0.26);
-  lampGeometry ??= new BoxGeometry(0.5, 0.12, 0.22);
-  const bar = new Mesh(barGeometry, darkMaterial);
-  bar.position.set(0, roof + 0.05, 0.25);
-  const red = new MeshBasicMaterial({ color: '#4a0a0a', toneMapped: false });
-  const blue = new MeshBasicMaterial({ color: '#0a1a4a', toneMapped: false });
-  const left = new Mesh(lampGeometry, red);
-  left.position.set(-0.29, roof + 0.13, 0.25);
-  const right = new Mesh(lampGeometry, blue);
-  right.position.set(0.29, roof + 0.13, 0.25);
-  group.add(bar, left, right);
-  return { group, paint, red, blue, type, target: { x: 0, y: 0, z: 0, yaw: 0 }, fresh: true };
+  const known = CAR_TYPES[type] && !CAR_TYPES[type].custom ? type : 'sedan';
+  const { group, paint, skin } = buildShadowCar(known, COP_PAINT, true);
+  return { group, paint, skin, type, target: { x: 0, y: 0, z: 0, yaw: 0 }, fresh: true };
 }
 
 export class RemotePolice {
@@ -132,8 +100,7 @@ export class RemotePolice {
       let d = t.yaw - g.rotation.y;
       d = Math.atan2(Math.sin(d), Math.cos(d));
       g.rotation.y += d * Math.min(1, dt * 10);
-      car.red.color.set(phase ? '#ff2a2a' : '#4a0a0a');
-      car.blue.color.set(phase ? '#0a1a4a' : '#2f6bff');
+      car.skin.flash(true, phase);
     }
     for (const o of this.officers) {
       o.character.root.visible = !hidden;
@@ -167,8 +134,7 @@ export class RemotePolice {
   _dropCar(car) {
     this.scene.remove(car.group);
     car.paint.dispose();
-    car.red.dispose();
-    car.blue.dispose();
+    car.skin.dispose();
   }
 
   _dropOfficer(o) {
