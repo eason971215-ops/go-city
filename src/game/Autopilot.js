@@ -75,6 +75,8 @@ const BLOCK_DELAY = 0.4; // 擋住這麼久才處理（秒），之後每次再�
 const BLOCK_RETRY = 1.5;
 const BLOCK_TRIES = 3; // 同一台車最多試幾次繞過去
 const BLOCK_GIVEUP = 6; // 繞不過去、停著等這麼久就換回玩家開（秒）
+const MUTUAL_STILL = 6; // 互相等的車停著這麼久（秒）：當成停著的車處理
+const BLOCK_MUTUAL_GAP = 10; // 互相等的車、沒人開的車離我這麼近以內（公尺）：停在路口裡也從旁邊繞過去
 const BLOCK_NEAR_GOAL = 12; // 擋路的車就在目的地前面：停在這裡就算到了
 const NEAR_STOP = 30; // 被擋住或塞住時，離要停的地方（沿著路）這麼近也算到了（公尺）
 const JOB_NEAR = 5; // 打工的上下車點要停得準（計程車、公車站）：離這麼近才算
@@ -84,24 +86,25 @@ const BOX_PATIENCE = 6; // 在停止線讓路口裡的車這麼久（秒）：�
 const BOX_STILL = 8; // 路口裡的車停著不動這麼久（秒）：當成卡住了，車身沒擋到自己的路線就不等它
 const BLOCK_JAMMED = 3; // 前面的 NPC 車想開卻開不動這麼久（秒；卡在路樹、燈桿、路緣）：也算不會動的車
 const BLOCK_CHAIN = 10; // 往前追幾台車：排在不會動的車後面的一整排車（例如巷子裡停著的車後面卡了 5 台 NPC）也算不會動
-const BLOCK_STILL = 20; // 前面的 NPC 車停著不動這麼久（秒；不是在等紅燈，例如在路口一直讓車）：試著換車道繞過去（不放棄，可能只是塞車）
+const BLOCK_STILL = 10; // 前面的 NPC 車停著不動這麼久（秒；不是在等紅燈，例如在路口一直讓車）：試著換車道繞過去（不放棄，可能只是塞車）
 const JAM_PROGRESS = 6; // 塞車時往前開了這麼多（公尺）就重新算停了多久
 const SLOW_DISTANCE = 30; // 要往前開這麼遠（公尺）才算有在前進
-const SLOW_GIVEUP = 100; // 這麼久（秒，等紅燈、讓車也算）都沒前進這麼遠：塞死了（車陣偶爾挪一點也一樣），改走別條路或倒車重新找路
+const SLOW_GIVEUP = 60; // 這麼久（秒，等紅燈、讓車也算）都沒前進這麼遠：塞死了（車陣偶爾挪一點也一樣），改走別條路或倒車重新找路
 const AVOID_TIME = 120; // 被擋住的路，這段時間內找路時先不走（秒）
 const AVOID_COST = 400;
-const JAM_REROUTE = 25; // 停著不動（不是在等紅燈、不是在路口讓車）這麼久：試試看改走別條路（秒），之後每次多等一倍
+const JAM_REROUTE = 12; // 停著不動（不是在等紅燈、不是在路口讓車）這麼久：試試看改走別條路（秒），之後每次多等一倍
 const JAM_DETOUR_MAX = 60; // 塞車時改走的路最多比原本的路多花這麼久（秒），不然繼續等
-const JAM_GIVEUP = 90; // 塞住這麼久就換回玩家開
+const JAM_GIVEUP = 40; // 塞住這麼久就換回玩家開
 // 過不去的時候不交還給玩家，自己想辦法（只有玩家自己踩油門、煞車、轉方向才結束）
 const RESCUE_BACK = 1.2; // 倒車多久（秒），每多救一次多倒一點
 const RESCUE_BACK_MAX = 3.6;
 const RESCUE_RESET = 90; // 這麼久（秒）沒再出事，就從頭算「救了幾次」
+const RESCUE_BOX = 75; // 在很大的路口中間：路口另一邊、車頭前方的車道這麼遠以內也接（公尺）
 const RESCUE_FAR = 45; // 附近找不到車道時，往外找到這麼遠（公尺）
 const BOLD_AFTER = 3; // 救了這麼多次還過不去：大膽一點（路口裡停著不動、不在自己路線上的車就不等，路口讓車等太久就慢慢開過去）
 const BOLD_TIME = 45; // 大膽多久（秒）
-const YIELD_STUCK = 35; // 在路口讓車讓了這麼久（秒）還在讓：大膽一點
-const DEAD_STILL = 60; // 前面的 NPC 車停著不動這麼久（秒，不是在等紅燈）：當成停著的車（卡死了）
+const YIELD_STUCK = 15; // 在路口讓車讓了這麼久（秒）還在讓：大膽一點
+const DEAD_STILL = 25; // 前面的 NPC 車停著不動這麼久（秒，不是在等紅燈）：當成停著的車（卡死了）
 const BYPASS_SPEED = 3; // 繞過停著的車時開多快（公尺/秒）
 const BYPASS_MARGIN = 0.7; // 繞過去時和停著的車保持多遠（公尺）
 const BYPASS_TIMEOUT = 25; // 繞這麼久還沒繞過去就重新找路（秒）
@@ -221,7 +224,7 @@ export class Autopilot {
       return false;
     }
     // 附近的車道接不上（停在路邊、車頭歪、在停車場）：往外找遠一點的車道慢慢開過去
-    const pick = this._findLane(car) ?? this._findLane(car, RESCUE_FAR);
+    const pick = this._findLane(car) ?? this._findLane(car, RESCUE_FAR) ?? this._findLane(car, RESCUE_BOX); // 在很大的路口中間也接得上
     if (!pick) {
       hud.showToast('自動駕駛：附近找不到可以接上的車道，先把車開到馬路上（車頭朝行車方向）', 3400);
       return false;
@@ -802,6 +805,8 @@ export class Autopilot {
       () => this._findLane(car, RESCUE_FAR),
       () => (this._rescueTime > 1 ? this._findLane(car, RESCUE_FAR, true) : null),
       () => (this._rescueTime > 1 ? this._findLane(car, RESCUE_FAR, true, false) : null),
+      // 在很大的路口中間（例如忠孝東路 × 基隆路，路口 60 公尺寬；繞過停著的車之後停在路口裡）：再往前找遠一點
+      () => (this._rescueTime > 1 ? this._findLane(car, RESCUE_BOX) : null),
     ];
     let pick = null;
     for (const find of tries) {
@@ -848,7 +853,7 @@ export class Autopilot {
     const lane = ai.lane;
     const p = car.position;
     const me = projectLine(lane.line, p.x, p.z);
-    const b = projectLine(lane.line, blocker.position.x, blocker.position.z);
+    const b = projectBeyond(lane, blocker.position.x, blocker.position.z); // 停在路口裡（車道盡頭之後）也算得出前後、左右
     if (b.s < me.s) return false;
     const blat = (blocker.position.x - b.x) * -b.tz + (blocker.position.z - b.z) * b.tx; // 停著的車在車道中心右邊多少（公尺）
     const reach = blockerReach(blocker, b.tx, b.tz); // 停著的車沿著車道方向、左右各佔多寬
@@ -966,7 +971,7 @@ export class Autopilot {
     if (by.i >= by.pts.length - 3) {
       // 繞過去了：接回車道
       this._bypass = null;
-      const pick = this._findLane(car);
+      const pick = this._findLane(car) ?? this._findLane(car, RESCUE_FAR) ?? this._findLane(car, RESCUE_BOX); // 繞完停在大路口裡：往前找遠一點
       if (pick && this._planFrom(pick.lane, pick.s)) {
         this._lane = pick.lane;
         this._timer = 0;
@@ -995,7 +1000,8 @@ export class Autopilot {
     // 一路上一直看：前面幾公尺有車或有人就停
     let target = BYPASS_SPEED;
     const check = this._bypassClear(by.pts.slice(by.i, by.i + 12), by.blocker, 0);
-    if (check !== 'ok' || this._pilot._carNear(car, 0.2, 2 + Math.max(0, v)) || this._personAhead(car, 3 + Math.max(0, v))) {
+    // 前面的車：要繞過去的那台不算（繞行路線已經確認過離它夠遠；車頭還沒轉過去時，正前方的探測會一直看到它而停著不動）
+    if (check !== 'ok' || this._carAhead(car, 0.2, 2 + Math.max(0, v), by.blocker) || this._personAhead(car, 3 + Math.max(0, v))) {
       target = 0;
       by.wait += dt;
       if (check === 'blocked' && by.wait > 3) {
@@ -1005,6 +1011,30 @@ export class Autopilot {
       }
     } else by.wait = 0;
     this._pilot._applySpeed(car, v, target, 0.35);
+  }
+
+  /** 車頭正前方 distance 公尺內有沒有車（和 NPC 司機的探測一樣），skip 那台不算 */
+  _carAhead(car, margin, distance, skip) {
+    const front = car.halfLength;
+    const halfWidth = car.halfWidth + margin;
+    const px = car.position.x;
+    const pz = car.position.z;
+    const reach = front + distance + 6;
+    for (const other of this.game.vehicles.cars) {
+      if (other === car || other === skip) continue;
+      const dx = other.position.x - px;
+      const dz = other.position.z - pz;
+      if (dx * dx + dz * dz > reach * reach || Math.abs(other.position.y - car.position.y) > 2.5) continue;
+      if (dx * car.fx + dz * car.fz < -other.radius) continue;
+      for (let d = 0; d <= distance + 0.01; d += 0.8) {
+        const fx = px + car.fx * (front + d);
+        const fz = pz + car.fz * (front + d);
+        for (const side of [-halfWidth, 0, halfWidth]) {
+          if (distanceToObb(other, fx + car.rx * side, fz + car.rz * side) < 0.4) return true;
+        }
+      }
+    }
+    return false;
   }
 
   // ---------- 被不會動的車擋住 ----------
@@ -1083,7 +1113,10 @@ export class Autopilot {
     const ahead = blocker?.ai;
     const still = blocker && blocker.speed < 0.4;
     // NPC 車停著不動很久（不是在等紅燈）：多半是卡死了（例如瑞湖街停了 4 分多鐘的車），也當成停著的車處理（換車道、改路、從旁邊繞過去）
-    const parked = still && (this._parked(blocker) || (!ahead.stopping && (ahead.still ?? 0) > DEAD_STILL));
+    // 互相等（對方在等我讓開、我也在等它；例如路口裡轉彎轉太大、停在我前面的車）：也當成停著的車；
+    // 後面又有車倒不了車的話，停在路口裡也從旁邊繞過去（以前只繞同一條車道上停著的車，在路口裡的就一直倒車、併車道、再倒車）
+    const mutual = still && !!ahead && ahead.blockedBy === car && (ahead.still ?? 0) > MUTUAL_STILL && ob.gap < BLOCK_MUTUAL_GAP;
+    const parked = still && (mutual || this._parked(blocker) || (!ahead.stopping && (ahead.still ?? 0) > DEAD_STILL));
     // 停很久的 NPC 車（不是在等紅燈：在路口等行人、等路口淨空、一直讓車）：可能等一下就開走，只試著換車道，不放棄
     const waiting = still && !parked && !ahead.stopping && (ahead.still ?? 0) > BLOCK_STILL;
     if (!(parked || waiting) || ob.gap > BLOCK_SEE) {
@@ -1116,7 +1149,9 @@ export class Autopilot {
     }
     if (parked && this._blockTime > BLOCK_GIVEUP && v < 0.5) {
       // 換不了車道、也沒有別條路：從旁邊慢慢繞過去（對向沒車、旁邊沒東西才繞）；繞不過去就倒車重新找路
-      if (at < ai.turnStartS - 1 && this._startBypass(ai, blocker)) return true;
+      // 停在路口裡、就在前面不遠：互相等的車、沒人開的車也從旁邊繞過去
+      const inBox = (mutual || !ahead) && ob.gap < BLOCK_MUTUAL_GAP;
+      if ((at < ai.turnStartS - 1 || inBox) && this._startBypass(ai, blocker)) return true;
       if (this._blockTime > BLOCK_GIVEUP * 3) {
         this._rescue('前面的路被停著的車擋住了');
         return true;
@@ -1721,6 +1756,16 @@ export class Autopilot {
 function smooth(t) {
   const u = clamp(t, 0, 1);
   return u * u * (3 - 2 * u);
+}
+
+/** 投影到車道上；點在車道盡頭之後（路口裡）時沿著最後的方向延伸，s 會大於車道長度 */
+function projectBeyond(lane, px, pz) {
+  const hit = projectLine(lane.line, px, pz);
+  if (hit.s < lane.length - 0.01) return hit;
+  const end = lane.line.at(lane.length);
+  const along = (px - end.x) * end.tx + (pz - end.z) * end.tz;
+  if (along <= 0) return hit;
+  return { s: lane.length + along, x: end.x + end.tx * along, z: end.z + end.tz * along, tx: end.tx, tz: end.tz, d: Math.abs((px - end.x) * -end.tz + (pz - end.z) * end.tx) };
 }
 
 /** 車道上距離 s 的點和方向；超過車道盡頭就沿著最後的方向延伸 */
