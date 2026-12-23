@@ -105,7 +105,14 @@ function parse(bytes) {
     const cls = u8();
     const bridge = u8();
     const width = u16() / 10;
-    lines.push({ cls, bridge: bridge === 1, width, p: pts() });
+    const p = pts();
+    let deck = null;
+    if (bridge === 1) {
+      // 高架鐵路：每點的橋面高度
+      deck = new Float32Array(p.length / 2);
+      for (let k = 0; k < deck.length; k++) deck[k] = u16() / 10 - off;
+    }
+    lines.push({ cls, bridge: bridge === 1, width, p, deck });
   }
   return { i, j, grid, heights, roads, buildings, areas, lines };
 }
@@ -668,6 +675,7 @@ function buildRoads(tile, sample, out) {
   out.bridges = bridges;
   out.decks = decks;
   out.colliders.push(...colliders);
+  out.occupied = occupied; // 高架鐵路的橋墩也要避開道路
   out.centerlines = centerlines;
 }
 
@@ -806,7 +814,11 @@ function buildRails(tile, sample, out) {
   const rails = new Geo();
   for (const l of tile.lines) {
     const name = cfg.lineClasses[l.cls];
-    if (!name.startsWith('rail:') || l.bridge) continue; // 高架的鐵路、捷運（還沒做橋）先不畫
+    if (!name.startsWith('rail:')) continue;
+    if (l.bridge) {
+      buildViaduct(rails, out.bridges, out.colliders, out.occupied, l, name, sample);
+      continue;
+    }
     const { p } = densify(l.p, 7);
     const f = frames(p);
     if (f.n < 2) continue;
@@ -816,6 +828,66 @@ function buildRails(tile, sample, out) {
     strip(rails, p, f, -gauge, 0.05, (k, x, z) => sample(x, z) + 0.2, STEEL, 3);
   }
   out.rails = rails;
+}
+
+/**
+ * 高架的鐵路、捷運、高鐵：箱型的橋面（兩邊矮牆）＋上面的軌道＋每 30 公尺一根橋墩（不立在路上）。
+ * 碰撞只有橋墩（不能開上去；從旁邊撞會被橋墩擋住）
+ */
+function buildViaduct(rails, bridges, colliders, occupied, l, name, sample) {
+  const { p, extra: deck } = densify(l.p, 6, l.deck);
+  const f = frames(p);
+  if (f.n < 2) return;
+  const half = name === 'rail:rail' ? 3.2 : 2.8; // 一條軌道的高架寬度（雙軌常常畫成兩條線，會併在一起）
+  const THICK = 1.8;
+  const WALL = 1.0;
+  const top = (k) => deck[k];
+  // 上面：道碴、兩條鋼軌
+  strip(rails, p, f, 0, half, (k) => top(k) + 0.02, CONCRETE_DARK, 4);
+  strip(rails, p, f, 0, 1.5, (k) => top(k) + 0.06, GRAVEL, 3);
+  const gauge = name === 'rail:rail' || name === 'rail:subway' ? 0.72 : 0.54;
+  strip(rails, p, f, gauge, 0.05, (k) => top(k) + 0.2, STEEL, 3);
+  strip(rails, p, f, -gauge, 0.05, (k) => top(k) + 0.2, STEEL, 3);
+  for (let k = 0; k < f.n - 1; k++) {
+    const ha = deck[k];
+    const hb = deck[k + 1];
+    if (ha - sample(p[k * 2], p[k * 2 + 1]) < 1 && hb - sample(p[k * 2 + 2], p[k * 2 + 3]) < 1) continue; // 貼地的部分
+    const nxa = f.nx[k] * half * f.miter[k];
+    const nza = f.nz[k] * half * f.miter[k];
+    const nxb = f.nx[k + 1] * half * f.miter[k + 1];
+    const nzb = f.nz[k + 1] * half * f.miter[k + 1];
+    const ax = p[k * 2];
+    const az = p[k * 2 + 1];
+    const bx = p[k * 2 + 2];
+    const bz = p[k * 2 + 3];
+    const lx = f.nx[k];
+    const lz = f.nz[k];
+    // 左右側面（含矮牆）、底面
+    bridges.quad(ax + nxa, ha - THICK, az + nza, bx + nxb, hb - THICK, bz + nzb, bx + nxb, hb + WALL, bz + nzb, ax + nxa, ha + WALL, az + nza, 0, 0, 1, 1, CONCRETE, lx, 0, lz);
+    bridges.quad(bx - nxb, hb - THICK, bz - nzb, ax - nxa, ha - THICK, az - nza, ax - nxa, ha + WALL, az - nza, bx - nxb, hb + WALL, bz - nzb, 0, 0, 1, 1, CONCRETE, -lx, 0, -lz);
+    bridges.quad(ax + nxa, ha - THICK, az + nza, ax - nxa, ha - THICK, az - nza, bx - nxb, hb - THICK, bz - nzb, bx + nxb, hb - THICK, bz + nzb, 0, 0, 1, 1, CONCRETE_DARK, 0, -1, 0);
+    // 矮牆內側、頂
+    const ia = 0.25 / half;
+    bridges.quad(bx + nxb * (1 - ia), hb, bz + nzb * (1 - ia), ax + nxa * (1 - ia), ha, az + nza * (1 - ia), ax + nxa * (1 - ia), ha + WALL, az + nza * (1 - ia), bx + nxb * (1 - ia), hb + WALL, bz + nzb * (1 - ia), 0, 0, 1, 1, CONCRETE_DARK, -lx, 0, -lz);
+    bridges.quad(ax - nxa * (1 - ia), ha, az - nza * (1 - ia), bx - nxb * (1 - ia), hb, bz - nzb * (1 - ia), bx - nxb * (1 - ia), hb + WALL, bz - nzb * (1 - ia), ax - nxa * (1 - ia), ha + WALL, az - nza * (1 - ia), 0, 0, 1, 1, CONCRETE_DARK, lx, 0, lz);
+    bridges.quad(ax + nxa * (1 - ia), ha + WALL, az + nza * (1 - ia), bx + nxb * (1 - ia), hb + WALL, bz + nzb * (1 - ia), bx + nxb, hb + WALL, bz + nzb, ax + nxa, ha + WALL, az + nza, 0, 0, 1, 1, CONCRETE, 0, 1, 0);
+    bridges.quad(ax - nxa, ha + WALL, az - nza, bx - nxb, hb + WALL, bz - nzb, bx - nxb * (1 - ia), hb + WALL, bz - nzb * (1 - ia), ax - nxa * (1 - ia), ha + WALL, az - nza * (1 - ia), 0, 0, 1, 1, CONCRETE, 0, 1, 0);
+  }
+  // 橋墩：每 30 公尺一根，橋面離地 4 公尺以上、底下不是路
+  for (let s = 15; s < f.s[f.n - 1]; s += 30) {
+    let k = 0;
+    while (k < f.n - 2 && f.s[k + 1] < s) k++;
+    const t = f.s[k + 1] > f.s[k] ? (s - f.s[k]) / (f.s[k + 1] - f.s[k]) : 0;
+    const x = p[k * 2] + (p[k * 2 + 2] - p[k * 2]) * t;
+    const z = p[k * 2 + 1] + (p[k * 2 + 3] - p[k * 2 + 1]) * t;
+    const h = deck[k] + (deck[k + 1] - deck[k]) * t - THICK;
+    const g = sample(x, z);
+    if (h - g < 4) continue;
+    if (occupied?.blocks(x, z, 1.2, h - 0.5, -1)) continue;
+    const angle = Math.atan2(f.nx[k], -f.nz[k]);
+    bridges.box(x, z, 0.9, 1.2, angle, g - 1, h, CONCRETE_DARK);
+    colliders.push(x, z, 0.9, 1.2, angle, g - 1, h);
+  }
 }
 
 // ---------------------------------------------------------------------------

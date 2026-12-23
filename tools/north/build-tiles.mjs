@@ -395,8 +395,9 @@ const key2 = (x, z) => `${x},${z}`;
 // - 抬高的量沿著橋平滑（layer 1 接 layer 2 的地方慢慢爬上去），離錨點 RAMP 公尺內慢慢降到 0
 const RAMP = 90;
 const BRIDGE_STEP = 15;
-const bridgeWays = new Map(); // way id → { p, nodes }
-{
+/** 一組橋（道路或鐵路）一起算橋面高度：回傳 way id → { p（補過點的公尺座標）, deck（每點的橋面高度） } */
+async function solveBridges(file, accept, liftOf, label) {
+  const bridgeWays = new Map(); // way id → { p, nodes }
   const nodeOfKey = new Map();
   const nodeX = [];
   const nodeZ = [];
@@ -411,9 +412,9 @@ const bridgeWays = new Map(); // way id → { p, nodes }
     lifts.push(-1);
     return nodeX.length - 1;
   };
-  for await (const r of lines('roads.ndjson')) {
-    if (!r.b || r.t || ROAD_CLASSES.indexOf(r.k) < 0) continue;
-    const lift = r.y >= 1 ? 6 * Math.min(r.y, 4) : r.y < 0 ? 0 : 1.5;
+  for await (const r of lines(file)) {
+    if (!accept(r)) continue;
+    const lift = liftOf(r);
     const src = r.p;
     const pts = [];
     const nodes = [];
@@ -546,8 +547,12 @@ const bridgeWays = new Map(); // way id → { p, nodes }
     deckOf[k] = Math.max(ground[k] + 0.15, base[k] + lift[k] * ramp);
   }
   for (const w of bridgeWays.values()) w.deck = Array.from(w.nodes, (k) => deckOf[k]);
-  log(`橋 ${bridgeWays.size} 條、${N} 個點（錨點 ${anchor.reduce((a, b) => a + b, 0)}）`);
+  log(`${label} ${bridgeWays.size} 條、${N} 個點（錨點 ${anchor.reduce((a, b) => a + b, 0)}）`);
+  return bridgeWays;
 }
+const bridgeWays = await solveBridges('roads.ndjson', (r) => r.b && !r.t && ROAD_CLASSES.indexOf(r.k) >= 0, (r) => (r.y >= 1 ? 6 * Math.min(r.y, 4) : r.y < 0 ? 0 : 1.5), '橋');
+// 高架的鐵路、捷運、高鐵：比道路高（至少 8 公尺，跨過地面的路）
+const railBridges = await solveBridges('lines.ndjson', (l) => l.b && !l.t && l.k.startsWith('rail:'), (l) => (l.y < 0 ? 0 : Math.max(8, 6 * Math.min(l.y || 1, 4))), '鐵路高架');
 let roadCount = 0;
 let bridgeCount = 0;
 let tunnelSkipped = 0;
@@ -796,10 +801,11 @@ for await (const l of lines('lines.ndjson')) {
   const cls = LINE_CLASSES.indexOf(l.k);
   if (cls < 0 || l.t) continue; // 地下的不要
   const width = l.w >= 1 && l.w <= 120 ? l.w : (LINE_WIDTH[l.k] ?? 3.2);
-  const p = simplify(meters(l.p), 0.5);
-  for (const run of splitLine(p)) {
+  const rb = l.b && l.k.startsWith('rail:') ? railBridges.get(l.id) : null;
+  const p = rb ? rb.p : simplify(meters(l.p), 0.5);
+  for (const run of splitLine(p, rb ? rb.deck : null)) {
     if (run.p.length < 4) continue;
-    tileOf(run.i, run.j).lines.push({ cls, bridge: l.b ? 1 : 0, width, p: run.p });
+    tileOf(run.i, run.j).lines.push({ cls, bridge: rb ? 1 : 0, width, p: run.p, deck: rb ? run.e : null });
   }
   lineCount++;
 }
@@ -935,6 +941,7 @@ for (let j = J0; j <= J1; j++) {
       w.u8(l.bridge ? 1 : 0);
       w.u16(l.width * 10);
       w.pts(l.p, ox, oz);
+      if (l.bridge) for (const h of l.deck) w.u16(encodeH(h)); // 高架鐵路：每點的橋面高度
     }
     const data = gzipSync(w.done(), { level: 9 });
     writeFileSync(join(outDir, 't', `${i}_${j}.bin`), data);
