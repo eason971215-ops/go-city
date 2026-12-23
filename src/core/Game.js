@@ -52,6 +52,7 @@ import { findHome, pickHome, isApartment, HOME_RULE } from '../game/Home.js';
 import { findOutfit, lookColors } from '../game/Outfits.js';
 import { Garage } from '../game/Garage.js'; // [消費] 車行、機車行買的車
 import { Belongings } from '../game/Belongings.js'; // [我的東西]
+import { OnlineShop } from '../game/OnlineShop.js'; // [網購]
 import { Boarding } from '../vehicles/Boarding.js'; // [上下車] 上車、下車、搶車、綁架的動作
 import { PoliceSystem } from '../police/PoliceSystem.js'; // [警察] 通緝星等、罰單簡訊、警車追捕、搶劫、綁架
 import { seatsFor, seatLabel, seatEye } from '../vehicles/Seats.js'; // [座位] 駕駛座、副駕駛座、後座
@@ -519,6 +520,7 @@ export class Game {
     this.police = new PoliceSystem(this); // [警察] 要在手機之前（手機的「簡訊」App 用 police.messages）
     this.messages = this.police.messages; // [警察] 手機簡訊
     this.weapons = new WeaponSystem(this); // [武器] 要在警察之後
+    this.onlineShop = new OnlineShop(this); // [網購] GO Phone 的「GO 購物」
     this.phone = new Phone(this); // [手機] GO Phone（要在兌換碼、設定之後）
     this.police.jail.resume(); // [監獄] 上次還沒關完：回到牢房
 
@@ -619,6 +621,7 @@ export class Game {
       if (!inside) this.boarding.tick(dt); // [上下車] 車上的人跟著車子（要在行人更新之前）
       if (!inside) this.pedestrians.update(dt, this._getPedestrianContext()); // 車子動完之後，行人才知道有沒有被撞到
       this.police.update(dt); // [警察] 通緝、罰單期限、警車追捕（車子動完之後才知道有沒有撞車）
+      this.onlineShop?.update(dt); // [網購] 外送員騎車、箱子送到門口、走過去拆箱（車子動完之後）
       this.weapons.update(dt); // [武器] 攻擊、目擊者報警、警察還擊（要在警察之後：小地圖標記加在警察的後面）
       this.life.update(dt); // 很久沒受傷會慢慢回血
       if (this._wasted) this._updateWasted(dt);
@@ -1376,7 +1379,7 @@ export class Game {
       .filter((item) => item.id !== home?.id)
       .map((item) => doors.find((door) => door.id === item.id))
       .filter(Boolean)
-      .map((door) => ({ id: door.id, x: door.ax, z: door.az, color: '#d9a441', label: '房', address: door.address }));
+      .map((door) => ({ id: door.id, x: door.ax, z: door.az, color: '#ffb02e', label: '家', address: door.address })); // [網購] 名下每一間都是「家」
   }
 
   /** 家裡的衣櫃：換衣服（記在存檔裡，下次打開遊戲還是穿這套） */

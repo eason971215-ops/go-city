@@ -83,6 +83,7 @@ export class SaveGame {
     data.wardrobe = Array.isArray(saved.wardrobe) ? saved.wardrobe : [];
     data.worn = Array.isArray(saved.worn) ? saved.worn : [];
     data.homes = Array.isArray(saved.homes) ? saved.homes : null;
+    data.parcels = Array.isArray(saved.parcels) ? saved.parcels.filter((p) => p && Array.isArray(p.items)) : []; // [網購]
     if (data.hair !== null && typeof data.hair !== 'object') data.hair = null;
     for (const key of ['cash', 'bank', 'health', 'fines', 'fitness', 'gymPasses', 'homePaid']) if (!Number.isFinite(data[key])) data[key] = base[key];
     return data;

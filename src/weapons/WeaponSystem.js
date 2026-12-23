@@ -120,6 +120,30 @@ export class WeaponSystem {
     return a;
   }
 
+  /** [網購] 拆開包裹：拿到一把武器（槍附送和武器行一樣多的子彈） */
+  grant(id) {
+    const def = WEAPON[id];
+    if (!def) return;
+    if (!this.owns(id)) {
+      this.data.owned[id] = true;
+      if (def.kind === 'gun') {
+        const a = this._ammo(id);
+        a.mag = def.mag;
+        a.reserve += Math.max(0, def.start - def.mag);
+      }
+    }
+    this.game.save.markDirty();
+    this._render(true);
+  }
+
+  /** [網購] 拆開包裹：子彈 */
+  addAmmo(id, rounds) {
+    if (!WEAPON[id] || !(rounds > 0)) return;
+    this._ammo(id).reserve += rounds;
+    this.game.save.markDirty();
+    this._render(true);
+  }
+
   // ---------- 武器行 ----------
 
   /** 武器行櫃台的選單（Shops 的 'weapons' 站點；shops 用來付錢、顯示結果） */

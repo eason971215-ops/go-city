@@ -132,6 +132,18 @@ const GOODS = {
   ],
 };
 
+/** [網購] 手機外送的吃的（各種店的菜單＋藥局；from：哪一種店） */
+const FROM = { convenience: '便利商店', supermarket: '超市', restaurant: '餐廳', cafe: '咖啡店', bar: '酒吧' };
+export const DELIVERY_FOOD = [
+  ...Object.entries(FOOD).flatMap(([use, list]) => list.map((food) => ({ ...food, from: FROM[use] ?? '' }))),
+  ...MEDICINE.map((food) => ({ ...food, from: '藥局' })),
+];
+
+/** [網購] 手機買得到的用品（一般商店、專櫃的東西，同名的只列一次） */
+export const GOODS_LIST = Object.values(GOODS)
+  .flat()
+  .filter((goods, i, all) => all.findIndex((other) => other.label === goods.label) === i);
+
 const HAIRCUT_PRICE = 350; // 剪髮（換髮型）
 const DYE_PRICE = 1200; // 染髮
 const SHAMPOO_PRICE = 250; // 洗頭＋頭皮按摩

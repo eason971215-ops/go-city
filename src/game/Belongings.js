@@ -1,5 +1,6 @@
 import { HeadphoneMusic } from '../audio/HeadphoneMusic.js';
 import { findGear, findOutfit, ownedGear, ownedOutfits } from './Outfits.js';
+import { DELIVERY_FOOD } from './Shops.js';
 
 /**
  * [我的東西] 在店裡買的東西真的可以穿、可以用：走路時按 B、GO Phone 的「我的東西」、家裡的置物櫃都打得開。
@@ -50,6 +51,15 @@ const ITEMS = {
   '101 明信片': { decor: 'card' },
   '101 鑰匙圈': { decor: 'keyring' },
 };
+
+/** [網購] 外送送來的吃的：「外送・牛肉麵」，吃一份少一份 */
+const DELIVERED = '外送・';
+function itemDef(name) {
+  if (ITEMS[name]) return ITEMS[name];
+  if (!name.startsWith(DELIVERED)) return null;
+  const food = DELIVERY_FOOD.find((f) => f.label === name.slice(DELIVERED.length));
+  return food ? { use: `吃了${food.label}`, heal: food.heal, eat: true, meal: true, about: `生命值 +${food.heal}，吃一份少一份` } : null;
+}
 
 const CASES = ['#2a2c31', '#d7262b', '#2f6fd6', '#f2c14e', '#7fd1b9', '#f08bb4', '#ffffff'];
 
@@ -155,7 +165,7 @@ export class Belongings {
 
   /** 一樣東西在選單上的一行 */
   item(name, count) {
-    const def = ITEMS[name] ?? {};
+    const def = itemDef(name) ?? {};
     const { shops } = this.game;
     const row = { label: name, detail: def.about ?? '', note: `×${count}` };
     if (def.wear) {
@@ -239,6 +249,7 @@ export class Belongings {
     if (def.guide) return this._guide();
     if (def.fix) return this._fix();
     if (def.eat) life.addItem(name, -1);
+    if (def.meal) life.addStat('meals'); // [網購] 外送的餐
     if (def.rest) this._usedAt[name] = this._now();
     if (def.hours) shops.hooks.advanceHours?.(def.hours);
     const healed = def.heal ? life.heal(def.heal) : 0;

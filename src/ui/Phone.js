@@ -31,6 +31,7 @@ const APPS = [
   { id: 'bus', name: '公車捷運', glyph: '🚏', bg: 'linear-gradient(150deg, #4fd1c5, #1f7ae0)' }, // [公車到站] 最近的公車站牌、捷運站，公車幾秒到
   { id: 'phone', name: '電話', glyph: '📞', bg: 'linear-gradient(150deg, #5ee07a, #1fa64a)' },
   { id: 'sms', name: '簡訊', glyph: '💬', bg: 'linear-gradient(150deg, #6fd3ff, #2f6bff)' }, // [警察] 警察局的罰單、通緝簡訊
+  { id: 'shop', name: 'GO 購物', glyph: '🛒', bg: 'linear-gradient(150deg, #5be3a0, #1f9d63)' }, // [網購] 吃的、用品、武器、車、房子送到家
   { id: 'items', name: '我的東西', glyph: '🎒', bg: 'linear-gradient(150deg, #b58cff, #6a4bd8)' }, // [我的東西]
   { id: 'casino', name: 'GO 娛樂場', glyph: '🎲', bg: 'linear-gradient(150deg, #ff5f6d, #8e2de2)' }, // [娛樂場] 遊戲裡的假錢；作者不支持賭博
   { id: 'redeem', name: '兌換碼', glyph: '🎁', bg: 'linear-gradient(150deg, #ffd84d, #f08a1c)' },
@@ -314,6 +315,12 @@ export class Phone {
 
   _launch(id) {
     const game = this.game;
+    if (id === 'shop') {
+      // [網購]
+      this.close();
+      if (!game.onlineShop?.open()) game.hud.showToast('現在不能網購', 1800);
+      return;
+    }
     if (id === 'items') {
       this.close();
       if (!game.belongings?.open()) game.hud.showToast('現在不能拿東西', 1800);

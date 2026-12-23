@@ -567,7 +567,7 @@ export class BigMap {
     if (home) {
       list.push({ kind: 'home', key: 'home', x: home.x, z: home.z, name: '我的家', type: '你的家', address: game._home?.address ?? '', icon: home.label || '家', color: home.color || '#ffb02e' });
     }
-    for (const other of minimap.homes ?? []) list.push({ kind: 'home', key: `home:${other.id}`, x: other.x, z: other.z, name: '我的房子', type: '你的另一間房子', address: other.address ?? '', icon: other.label, color: other.color }); // [我的房子]
+    for (const other of minimap.homes ?? []) list.push({ kind: 'home', key: `home:${other.id}`, x: other.x, z: other.z, name: '我的家', type: '你的另一個家（我的東西 → 我的房子可以換成主要的家）', address: other.address ?? '', icon: other.label, color: other.color }); // [我的房子]
     const car = game.playerCar?.car;
     if (car && !(game.mode === 'driving' && game.vehicle === car)) {
       list.push({ kind: 'car', key: 'car', x: car.position.x, z: car.position.z, name: '我的車（V12 超跑）', type: '你的車停在這裡', icon: 'V12', color: '#8fdc32', follow: () => car.position });
