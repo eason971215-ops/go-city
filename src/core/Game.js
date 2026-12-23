@@ -1578,6 +1578,12 @@ export class Game {
   }
 
   _updateCamera(dt) {
+    // [飛機破圖] 開飛機看機外（鏡頭離飛機 50 公尺）：鏡頭的最近距離拉到 1 公尺，遠處的深度精準很多，飛機、城市不會閃爍破圖
+    const near = this.mode === 'flying' && this.view !== 'first' ? 1 : this.config.camera.near;
+    if (this.camera.near !== near) {
+      this.camera.near = near;
+      this.camera.updateProjectionMatrix();
+    }
     if (this.mode === 'flying') return this.transit.pilot.updateCamera(dt); // [飛機]
     if (this.mode === 'driving') this.vehicleRig.update(dt, this.vehicle, this.view);
     else if (this.view === 'first') this.firstPersonRig.update(dt, this.player);

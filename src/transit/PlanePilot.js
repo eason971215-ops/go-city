@@ -182,6 +182,7 @@ export class PlanePilot {
   _exit() {
     const game = this.game;
     const o = this.plane.object;
+    for (const m of o.userData.gear ?? []) m.visible = true; // [飛機] 停好：起落架放下來
     this.airport.parkSlot(this.plane); // 停在這裡（重新加碰撞）
     this.engine.stop();
     this.cockpit.detach(); // [駕駛艙]
@@ -393,6 +394,13 @@ export class PlanePilot {
     o.quaternion.setFromEuler(_euler);
     this._syncPlayer();
     this._updatePanel(dt, pos.y - ground);
+    // [飛機] 離地 40 公尺以上收起落架，低於 30 公尺放下來
+    const gear = o.userData.gear;
+    if (gear) {
+      const h = pos.y - ground;
+      const down = !this.airborne || h < 30 || (gear[0].visible && h < 40);
+      if (gear[0].visible !== down) for (const m of gear) m.visible = down;
+    }
     this._updateCockpit(dt, pos, pos.y - ground); // [駕駛艙]
   }
 

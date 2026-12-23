@@ -234,13 +234,26 @@ export class Airport {
       slot.object.position.copy(slot.homePos);
       slot.object.rotation.set(0, slot.homeYaw, 0);
       slot.object.visible = true;
+      for (const m of slot.object.userData.gear ?? []) m.visible = true; // [飛機] 新的一架：起落架放下來
       this.parkSlot(slot);
     }, 120000);
+  }
+
+  /** [飛機破圖] 離鏡頭 450 公尺以上的飛機：窗戶、線條不畫（太遠了會和機身搶著畫，變成破碎的虛線） */
+  _lod() {
+    const cam = this.game.camera.position;
+    for (const plane of this.group.children) {
+      const decals = plane.userData.decals;
+      if (!decals || !plane.visible) continue;
+      const near = plane.position.distanceToSquared(cam) < 450 * 450;
+      if (decals[0].visible !== near) for (const m of decals) m.visible = near;
+    }
   }
 
   // ---------- 起飛、降落 ----------
 
   update(dt) {
+    this._lod(); // [飛機破圖]
     if (!this.runway) return;
     if (this.tour) {
       this._updateTour(dt);
@@ -709,15 +722,22 @@ function numberTexture(text) {
 const shared = {};
 function sharedGeometry() {
   if (shared.body) return shared;
-  shared.body = new CylinderGeometry(2.0, 2.0, 30, 16, 1, true).rotateX(Math.PI / 2);
-  shared.nose = new SphereGeometry(2.0, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2).rotateX(-Math.PI / 2).scale(1, 0.95, 2.2);
-  shared.tail = new ConeGeometry(2.0, 8, 16, 1, true).rotateX(Math.PI / 2);
+  // [飛機破圖] 機身兩頭封起來、機頭機尾和機身一樣粗（以前機尾壓扁了，從後面、下面看得到機身裡面的破洞）
+  shared.body = new CylinderGeometry(2.0, 2.0, 30, 24, 1, false).rotateX(Math.PI / 2);
+  shared.nose = new SphereGeometry(2.0, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2).rotateX(-Math.PI / 2).scale(1, 1, 2.2);
+  shared.tail = new ConeGeometry(2.0, 8, 24, 1, false).rotateX(Math.PI / 2);
+  // 機尾往上翹：底部（接機身那一圈）不動，越往尾巴越往上
+  {
+    const pos = shared.tail.attributes.position;
+    for (let i = 0; i < pos.count; i++) pos.setY(i, pos.getY(i) + ((pos.getZ(i) + 4) / 8) * 1.1);
+    shared.tail.computeVertexNormals();
+  }
   shared.wing = wingGeometry(17, 5.5, 1.6, 0.35);
   shared.stab = wingGeometry(6.5, 3.2, 1.2, 0.18);
   shared.fin = finGeometry();
   shared.engine = new CylinderGeometry(1.05, 0.9, 4.2, 14).rotateX(Math.PI / 2);
   shared.windows = new BoxGeometry(0.06, 0.4, 22);
-  shared.stripe = new BoxGeometry(0.05, 0.35, 30);
+  shared.stripe = new BoxGeometry(0.05, 0.35, 28);
   shared.gear = new CylinderGeometry(0.55, 0.55, 0.5, 10).rotateZ(Math.PI / 2);
   shared.strut = new BoxGeometry(0.2, 1.6, 0.2);
   return shared;
@@ -772,7 +792,10 @@ function finGeometry() {
 export function makeAirliner(livery) {
   const g = sharedGeometry();
   const body = new MeshStandardMaterial({ color: livery.body, metalness: 0.25, roughness: 0.45 });
-  const stripe = new MeshStandardMaterial({ color: livery.stripe, roughness: 0.5 });
+  // [飛機破圖] 貼在機身上的線條、窗戶：往鏡頭拉近一點畫，不會和機身搶（遠看變成一段一段的虛線）
+  const decal = { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 };
+  const stripe = new MeshStandardMaterial({ color: livery.stripe, roughness: 0.5, ...decal });
+  const windowMat = new MeshStandardMaterial({ color: '#1d242c', roughness: 0.3, metalness: 0.4, ...decal });
   const tail = new MeshStandardMaterial({ color: livery.tail, roughness: 0.5, side: DoubleSide });
   const dark = new MeshStandardMaterial({ color: '#1d242c', roughness: 0.3, metalness: 0.4 });
   const grey = new MeshStandardMaterial({ color: '#9aa1a8', metalness: 0.5, roughness: 0.4, side: DoubleSide });
@@ -789,11 +812,16 @@ export function makeAirliner(livery) {
   const Y = 3.4; // 機身中心離地
   add(g.body, body, 0, Y, 0);
   add(g.nose, body, 0, Y, -15);
-  add(g.tail, body, 0, Y + 0.6, 19).scale.set(1, 0.7, 1);
-  add(g.windows, dark, 2.0, Y + 0.6, -1);
-  add(g.windows, dark, -2.0, Y + 0.6, -1);
-  add(g.stripe, stripe, 2.01, Y - 0.2, 0);
-  add(g.stripe, stripe, -2.01, Y - 0.2, 0);
+  add(g.tail, body, 0, Y, 19);
+  // 窗戶、線條離機身表面 4 公分（以前 1 公分，遠一點就閃爍、斷斷續續）；遠的時候不畫（Airport.update 的 lod）
+  const decals = [
+    add(g.windows, windowMat, 2.04, Y + 0.6, -1),
+    add(g.windows, windowMat, -2.04, Y + 0.6, -1),
+    add(g.stripe, stripe, 2.04, Y - 0.2, 0),
+    add(g.stripe, stripe, -2.04, Y - 0.2, 0),
+  ];
+  for (const m of decals) m.castShadow = false;
+  plane.userData.decals = decals;
   const glass = add(new BoxGeometry(2.2, 0.5, 0.06), dark, 0, Y + 0.9, -17.3); // 駕駛艙窗
   glass.rotation.x = -0.5;
   glass.name = 'CockpitGlass'; // [駕駛艙] 坐在駕駛艙裡面時藏起來（不然會從裡面擋住擋風玻璃）
@@ -805,10 +833,12 @@ export function makeAirliner(livery) {
   add(g.engine, grey, 6.2, Y - 2.2, -1.5);
   add(g.engine, grey, -6.2, Y - 2.2, -1.5);
   // 起落架
+  const gear = [];
   for (const [x, z] of [[0, -12], [2.4, 2], [-2.4, 2]]) {
-    add(g.strut, grey, x, 1.0, z);
-    add(g.gear, dark, x, 0.4, z);
+    gear.push(add(g.strut, grey, x, 1.0, z));
+    gear.push(add(g.gear, dark, x, 0.4, z));
   }
+  plane.userData.gear = gear; // [飛機] 起落架：飛高了收起來
   plane.userData.setLivery = (l) => {
     stripe.color.set(l.stripe);
     tail.color.set(l.tail);
