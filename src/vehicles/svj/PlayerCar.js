@@ -1,3 +1,4 @@
+import { SVJ_STORAGE_KEY } from '../../game/saveKeys.js';
 import { nearMine } from '../../traffic/ParkedCars.js';
 import { V12Engine } from '../../audio/V12Engine.js';
 import { obbVsAabb, obbVsObb } from '../../physics/obb.js';
@@ -6,7 +7,7 @@ import { Color } from 'three';
 import { DRIVE_MODES, MODE_ORDER } from './Drivetrain.js';
 import { CABIN_FILL } from './materials.js';
 
-const STORAGE_KEY = 'gocity.svj.v1'; // 里程數（關掉網頁再打開還在）
+const STORAGE_KEY = SVJ_STORAGE_KEY; // 里程數（關掉網頁再打開還在）
 // 車廂補光（見 materials.js 的 CABIN_FILL）：太陽、天空亮度乘上的倍數，晚上剩一點路燈的光
 const FILL_SUN = 2.4;
 const FILL_SKY = 7;

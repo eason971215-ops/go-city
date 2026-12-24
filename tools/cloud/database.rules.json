@@ -1,0 +1,18 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "accounts": {
+      "$id": {
+        ".read": "$id.length === 64",
+        ".write": "$id.length === 64 && newData.exists()",
+        ".validate": "newData.hasChildren(['save', 'rev', 'dev', 'at'])",
+        "save": { ".validate": "newData.isString() && newData.val().length > 1 && newData.val().length < 200000" },
+        "rev": { ".validate": "newData.isNumber() && newData.val() === (data.exists() ? data.val() + 1 : 1)" },
+        "dev": { ".validate": "newData.isString() && newData.val().length <= 24" },
+        "at": { ".validate": "newData.val() === now" },
+        "$other": { ".validate": false }
+      }
+    }
+  }
+}

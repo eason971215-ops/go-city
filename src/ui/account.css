@@ -1,0 +1,103 @@
+/* [雲端帳號] 帳號視窗（外框沿用 redeem.css，見 AccountPanel.js） */
+.redeem[hidden],
+.account [hidden] {
+  display: none;
+}
+
+.account-open {
+  border-color: rgba(143, 244, 255, 0.5);
+}
+
+.account-ask {
+  z-index: 60;
+}
+
+.account-head {
+  margin: 14px 0 8px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--accent);
+}
+
+.account-wide {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+}
+
+.account-wide small {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 600;
+  opacity: 0.8;
+}
+
+.account button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.account .redeem-input {
+  letter-spacing: 0.04em;
+}
+
+.account-found {
+  margin-top: 14px;
+  padding: 12px;
+  border: 1px solid var(--panel-border);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.05);
+  font-size: 14px;
+}
+
+.account-about,
+.account-note,
+.account-state {
+  margin: 8px 0;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.account-note,
+.account-state {
+  color: var(--muted);
+}
+
+.account-code {
+  padding: 14px 8px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.07);
+  font-family: Consolas, Menlo, monospace;
+  font-size: 23px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-align: center;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.account-buttons {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.account-plain {
+  flex: 1;
+  padding: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.07);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.account-plain:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 2px;
+}

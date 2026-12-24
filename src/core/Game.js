@@ -28,6 +28,7 @@ import { Navigation } from '../game/Navigation.js'; // [地圖導航] 沿著道�
 import { Autopilot } from '../game/Autopilot.js'; // [自動駕駛] 地圖選好目的地後，車子照 NPC 的開法自己開過去
 import { TouchControls, wantsTouch } from '../ui/TouchControls.js'; // [手機觸控] 手機、平板的搖桿與按鈕
 import { RedeemPanel } from '../ui/RedeemPanel.js'; // [兌換碼] 開始／暫停畫面的「兌換碼」：輸入兌換碼領獎勵
+import { AccountPanel } from '../ui/AccountPanel.js'; // [雲端帳號] 暫停畫面的「帳號」：用代碼登入，換裝置接著玩
 import { KeyBindPanel } from '../ui/KeyBindPanel.js'; // [自定義按鍵] 暫停畫面的「自定義按鍵」
 import { SettingsPanel } from '../ui/SettingsPanel.js'; // [設定] 開始／暫停畫面的「設定」：音量、畫質、FPS 上限、視野、靈敏度、兌換碼
 import { Phone } from '../ui/Phone.js'; // [手機] GO Phone（K）：打工、短片、地圖、電話、兌換碼、設定
@@ -117,7 +118,9 @@ function waitForPaint() {
 const _seatVec = new Vector3(); // [座位]
 
 export class Game {
-  constructor({ container, hud, config = CONFIG }) {
+  constructor({ container, hud, config = CONFIG, storage, account = null }) {
+    this._storage = storage; // [雲端帳號] 存檔放在哪裡（main.js 先看過雲端）
+    this.account = account; // [雲端帳號]
     this.container = container;
     this.hud = hud;
     // [手機觸控] 手機、平板：用搖桿和按鈕操作（開始畫面也換成觸控的玩法說明）
@@ -178,7 +181,8 @@ export class Game {
     };
 
     // 存檔、錢與生命值、店家選單（關掉網頁再打開，錢和生命值都還在）
-    this.save = new SaveGame();
+    this.save = new SaveGame(this._storage);
+    if (this.account) this.save.onFlush = (text) => this.account.noteSaved(text); // [雲端帳號]
     this.life = new PlayerLife({ save: this.save, hud, onWasted: () => this._onWasted() });
     this.menu = new Menu(document.getElementById('menu'));
     this.shops = new Shops({
@@ -528,6 +532,7 @@ export class Game {
     this.redeem = new RedeemPanel(this); // [兌換碼] 暫停畫面多一個「兌換碼」按鈕（兌換碼寫在 src/game/RedeemCodes.js）
     this.settings = new SettingsPanel(this); // [設定] 暫停畫面的「設定」按鈕（要在鏡頭、畫質、聲音、兌換碼都建好之後）
     this.keyBinds = new KeyBindPanel(this); // [自定義按鍵] 暫停畫面的「自定義按鍵」按鈕（要在設定之後）
+    this.accountPanel = new AccountPanel(this); // [雲端帳號] 暫停畫面的「帳號」按鈕
     this.boarding = new Boarding(this); // [上下車]
     this.skydive = new Skydive(this); // [跳傘]
     this.teleporter = new Teleporter(this); // [傳送陣]

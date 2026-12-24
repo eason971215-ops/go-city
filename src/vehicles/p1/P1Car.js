@@ -1,3 +1,4 @@
+import { P1_STORAGE_KEY } from '../../game/saveKeys.js';
 import { Color } from 'three';
 import { P1Engine } from '../../audio/P1Engine.js';
 import { approach, clamp, damp } from '../../utils/math.js';
@@ -5,7 +6,7 @@ import { PlayerCar } from '../svj/PlayerCar.js';
 import { DRIVE_MODES, MODE_ORDER } from './Drivetrain.js';
 import { P1_CABIN_FILL } from './materials.js';
 
-const STORAGE_KEY = 'gocity.p1.v1'; // 里程數（關掉網頁再打開還在）
+const STORAGE_KEY = P1_STORAGE_KEY; // 里程數（關掉網頁再打開還在）
 // 車廂補光（見 materials.js 的 P1_CABIN_FILL）
 const FILL_SUN = 2.4;
 const FILL_SKY = 7;

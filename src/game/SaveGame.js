@@ -1,10 +1,11 @@
+import { SAVE_KEY as KEY, LEGACY_MONEY } from './saveKeys.js';
+
 /**
  * 存檔：錢、銀行存款、生命值、罰單、家、買的車和衣服、設定…存在瀏覽器的 localStorage。
  * 關掉網頁再打開，進度都還在。改了資料呼叫 markDirty()，幾秒內會自動寫入。
  * 測試用：網址加上 ?save=memory，存檔只放在記憶體裡，不會讀寫瀏覽器裡真的存檔（重新整理後是新的存檔）。
+ * ?save=test-名字：存在瀏覽器裡，但是和真的存檔分開（測試重新整理、雲端帳號用）。
  */
-const KEY = 'gocity.save.v1';
-const LEGACY_MONEY = 'gocity.money'; // 舊版任務系統存的錢
 
 function defaults() {
   return {
@@ -42,12 +43,17 @@ function memoryStorage() {
   };
 }
 
-function safeStorage() {
-  if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('save') === 'memory') return memoryStorage();
+export function safeStorage() {
+  const mode = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('save') : null;
+  if (mode === 'memory') return memoryStorage();
   try {
     const s = window.localStorage;
     s.setItem('gocity.test', '1');
     s.removeItem('gocity.test');
+    if (/^test-\w+$/.test(mode ?? '')) {
+      const at = (k) => `${mode}:${k}`;
+      return { getItem: (k) => s.getItem(at(k)), setItem: (k, v) => s.setItem(at(k), v), removeItem: (k) => s.removeItem(at(k)) };
+    }
     return s;
   } catch {
     return memoryStorage(); // 無痕模式等不能存檔的情況：這次遊戲還是能玩，只是不會留下來
@@ -60,6 +66,14 @@ export class SaveGame {
     this.data = this._load();
     this._dirty = false;
     this._timer = 0;
+    this.locked = false;
+    this.onFlush = null; // [雲端帳號] 寫進瀏覽器之後呼叫
+  }
+
+  /** [雲端帳號] 換帳號、登出：之後這一頁不能再寫存檔（馬上要重新整理，不能蓋掉新的進度） */
+  lock() {
+    this.locked = true;
+    this.storage = memoryStorage(); // 超跑的里程數也不再寫
   }
 
   _load() {
@@ -113,8 +127,11 @@ export class SaveGame {
   flush() {
     this._timer = 0;
     this._dirty = false;
+    if (this.locked) return;
     try {
-      this.storage.setItem(KEY, JSON.stringify(this.data));
+      const text = JSON.stringify(this.data);
+      this.storage.setItem(KEY, text);
+      this.onFlush?.(text);
     } catch {
       // 存不下（空間滿了）：不影響遊戲
     }
