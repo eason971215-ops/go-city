@@ -10,9 +10,12 @@ const HOST = 'wss://0.peerjs.com/peerjs';
 const KEY = 'peerjs';
 
 export class Signal {
-  /** id：自己的代號；onMessage({ type, src, payload }) */
-  constructor(id, onMessage) {
+  /** id：自己的代號；onMessage({ type, src, payload })；keep：斷線時自己用同一個代號連回去（房主用） */
+  constructor(id, onMessage, { keep = false } = {}) {
     this.id = id;
+    this.keep = keep;
+    this.token = Math.random().toString(36).slice(2, 12); // 同一個代號＋同一個 token，伺服器才肯讓我連回去
+    this._retry = 0;
     this.onMessage = onMessage;
     this.ws = null;
     this._beat = 0;
@@ -21,17 +24,16 @@ export class Signal {
   /** 連上介紹人。成功 resolve；代號被別人用了、連不上就 reject（Error 的 code：'taken'、'offline'） */
   open() {
     return new Promise((resolve, reject) => {
-      const token = Math.random().toString(36).slice(2, 12);
       let done = false;
       const fail = (code, message) => {
         if (done) return;
         done = true;
-        this.close();
+        this._drop();
         reject(Object.assign(new Error(message), { code }));
       };
       let ws;
       try {
-        ws = new WebSocket(`${HOST}?key=${KEY}&id=${encodeURIComponent(this.id)}&token=${token}&version=1.5.4`);
+        ws = new WebSocket(`${HOST}?key=${KEY}&id=${encodeURIComponent(this.id)}&token=${this.token}&version=1.5.4`);
       } catch {
         fail('offline', '連不上連線伺服器');
         return;
@@ -48,6 +50,7 @@ export class Signal {
         if (data.type === 'OPEN') {
           clearTimeout(timer);
           done = true;
+          clearInterval(this._beat);
           this._beat = setInterval(() => this.send({ type: 'HEARTBEAT' }), 5000);
           resolve();
         } else if (data.type === 'ID-TAKEN') {
@@ -67,6 +70,7 @@ export class Signal {
       ws.onclose = () => {
         clearTimeout(timer);
         if (!done) fail('offline', '連線伺服器斷線了');
+        else if (this.ws === ws) this._again(2000);
       };
     });
   }
@@ -75,7 +79,23 @@ export class Signal {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(message));
   }
 
+  /** 房主：過一下再連回介紹人那裡（連不上就越等越久） */
+  _again(wait) {
+    this._drop();
+    if (!this.keep) return;
+    clearTimeout(this._retry);
+    this._retry = setTimeout(() => {
+      if (this.keep) this.open().catch(() => this._again(Math.min(20000, wait * 1.6)));
+    }, wait);
+  }
+
   close() {
+    this.keep = false;
+    clearTimeout(this._retry);
+    this._drop();
+  }
+
+  _drop() {
     clearInterval(this._beat);
     this._beat = 0;
     const ws = this.ws;

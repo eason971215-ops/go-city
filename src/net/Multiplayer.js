@@ -11,6 +11,7 @@ import { Signal } from './Signal.js';
 import { RemotePolice } from './RemotePolice.js';
 import { RemoteCars, buildShadowCar } from './RemoteCars.js';
 import { SharedTraffic } from './SharedTraffic.js';
+import { Track } from './Track.js';
 import { DRIVING, RIDING, SEATED, STAND, applyPose } from '../player/Poses.js';
 import { seatEye } from '../vehicles/Seats.js';
 import { SharedPlanes, seatAvatarInPlane } from './SharedPlanes.js'; // [副駕駛] 別人開的飛機、坐副駕駛
@@ -27,12 +28,21 @@ import './net.css';
  *   沒犯罪的人不會被追（通緝星星是每個人自己的），名字旁邊顯示他的通緝星星。
  * - 路上的 NPC 車流、行人、警察、任務、錢還是每個人自己的（之後的版本再同步）。
  * - 房主關掉遊戲（或離開），世界就結束了。
+ * - 網路斷一下（換基地台、Wi-Fi 不穩、手機切出去）：不會離開世界，自動重新連線，房主幫他留位子（REJOIN_TIME）。
+ * - 網路塞車時先不送會過期的東西（位置、車流），不讓瀏覽器把連線塞爆關掉。
  * - 有些網路（例如部分行動網路）不允許瀏覽器直接連線，會連不上：換 Wi-Fi 再試。
  */
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const MAX_PLAYERS = 6;
 const SEND_RATE = 1 / 10;
+const CAR_SEND_RATE = 1 / 20; // 開車時傳快一點，別人看起來才順
+const REJOIN_TIME = 75000; // 斷線後幾毫秒內重新連上都算沒離開
+const LOST_AFTER = 5000; // 瀏覽器說「斷斷續續」超過這麼久：不等了，直接重新連
+const DIAL_TIME = 12000; // 重新連線一次最多等多久
+/** 塞車時可以不送的東西（馬上就會有新的）：還沒送出去的資料超過這麼多 bytes 就先跳過 */
+const SKIP_OVER = { s: 48000, traffic: 24000, cops: 48000, cars: 96000, env: 96000 };
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const COP_RATE = 0.15; // 自己的警察多久傳一次
 const ENV_RATE = 4;
 const ICE = [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }, { urls: 'stun:global.stun.twilio.com:3478' }];
@@ -86,25 +96,42 @@ class Link {
     this.player = null; // 房主：這條線上是哪位玩家
     this._events = { onMessage, onOpen, onClose };
     this.closed = false;
+    this.fast = null; // 位置用的通道：掉了就算了，不用等重送（才不會一卡一卡）
+    this.bye = false; // 對方是自己離開的（不是斷線）
     this.pc.addEventListener('connectionstatechange', () => {
-      if (['failed', 'closed'].includes(this.pc.connectionState)) this.close();
+      const state = this.pc.connectionState;
+      clearTimeout(this._lostTimer);
+      if (state === 'failed' || state === 'closed') this.close();
+      else if (state === 'disconnected') this._lostTimer = setTimeout(() => this.close(), LOST_AFTER);
     });
-    this.pc.addEventListener('datachannel', (event) => this._use(event.channel));
+    this.pc.addEventListener('datachannel', (event) => (event.channel.label === 'fast' ? this._useFast(event.channel) : this._use(event.channel)));
+  }
+
+  _useFast(channel) {
+    this.fast = channel;
+    channel.onmessage = (event) => this._receive(event);
+  }
+
+  /** 加入的人：房主也是新版時，多開一條送位置的通道 */
+  openFast() {
+    if (!this.fast && !this.closed) this._useFast(this.pc.createDataChannel('fast', { ordered: false, maxRetransmits: 0 }));
+  }
+
+  _receive(event) {
+    let data;
+    try {
+      data = JSON.parse(event.data);
+    } catch {
+      return;
+    }
+    this._events.onMessage?.(this, data);
   }
 
   _use(channel) {
     this.channel = channel;
     channel.onopen = () => this._events.onOpen?.(this);
     channel.onclose = () => this.close();
-    channel.onmessage = (event) => {
-      let data;
-      try {
-        data = JSON.parse(event.data);
-      } catch {
-        return;
-      }
-      this._events.onMessage?.(this, data);
-    };
+    channel.onmessage = (event) => this._receive(event);
   }
 
   /** 加入的人：開一條資料通道，產生邀請 */
@@ -131,13 +158,22 @@ class Link {
     return this.channel?.readyState === 'open';
   }
 
-  send(data) {
-    if (this.open) this.channel.send(typeof data === 'string' ? data : JSON.stringify(data));
+  /** kind：data 已經是文字時，告訴我是哪一種（塞車時可不可以跳過） */
+  send(data, kind = data?.t) {
+    if (!this.open) return;
+    const channel = kind === 's' && this.fast?.readyState === 'open' ? this.fast : this.channel;
+    if (channel.bufferedAmount > (SKIP_OVER[kind] ?? Infinity)) return;
+    try {
+      channel.send(typeof data === 'string' ? data : JSON.stringify(data));
+    } catch {
+      // 剛好斷線或塞滿了：這一則不送
+    }
   }
 
   close() {
     if (this.closed) return;
     this.closed = true;
+    clearTimeout(this._lostTimer);
     try {
       this.channel?.close();
       this.pc.close();
@@ -188,7 +224,7 @@ class Avatar {
     this.tag.visible = false;
     this.car = null;
     this.carKey = '';
-    this.carTarget = { x: 0, y: 0, z: 0, yaw: 0 };
+    this.track = new Track(); // 他的車最近的位置（平滑播放）
     this.state = null;
     this.seen = 0;
     this.weaponId = '';
@@ -257,7 +293,7 @@ class Avatar {
 
   /** 收到他的最新位置 */
   receive(s) {
-    const first = !this.state || this.state.m !== s.m;
+    const first = !this.state || this.state.m !== s.m || (s.m === 'car' && this.state.k !== s.k);
     const stars = Math.max(0, Math.min(5, Number(s.st) || 0));
     if (stars !== (this.stars ?? 0)) {
       this.stars = stars;
@@ -275,10 +311,11 @@ class Avatar {
       this._useWeapon(s.w);
     } else if (s.m === 'car') {
       this._useCar(s.type, s.color, s.pc === 1);
-      Object.assign(this.carTarget, { x: s.x, y: s.y, z: s.z, yaw: s.yaw });
       if (first) {
+        this.track.reset();
         this._place(s.x, s.y, s.z, s.yaw);
       }
+      this.track.push(s, this.seen);
     }
   }
 
@@ -351,7 +388,12 @@ class Avatar {
     this.carKey = '';
   }
 
-  update(dt) {
+  /** 他的車這一格該在哪裡（now：Multiplayer.frameNow） */
+  carPose(now) {
+    return this.state?.m === 'car' ? this.track.sample(now) : null;
+  }
+
+  update(dt, now) {
     const s = this.state;
     const stale = performance.now() - this.seen > 6000; // 6 秒沒消息就先藏起來
     const foot = s?.m === 'foot' && !stale;
@@ -375,11 +417,8 @@ class Avatar {
       this.tag.position.set(p.x, p.y + 2.15, p.z);
     } else if (driving) {
       const c = this.carAt;
-      const t = this.carTarget;
-      if ((c.x - t.x) ** 2 + (c.z - t.z) ** 2 > 900) c.set(t.x, t.y, t.z);
-      let d = t.yaw - this.carYaw;
-      d = Math.atan2(Math.sin(d), Math.cos(d));
-      this._place(damp(c.x, t.x, 10, dt), damp(c.y, t.y, 10, dt), damp(c.z, t.z, 10, dt), this.carYaw + d * Math.min(1, dt * 10));
+      const t = this.carPose(now);
+      if (t) this._place(t.x, t.y, t.z, t.yaw);
       this.tag.position.set(c.x, c.y + this.carHeight, c.z);
     }
   }
@@ -423,6 +462,26 @@ export class Multiplayer {
     this.planes = new SharedPlanes(this); // [副駕駛] 別人開的飛機（影子飛機）、坐副駕駛
     this.rideNear = null; // 旁邊可以坐的別人的車（畫面提示「F 坐 ○○ 的車」）
     this.onChange = null; // 手機 App 重畫
+    this.key = randomId(16); // 重新連線時證明是同一個人（只給房主）
+    this.reconnecting = false; // 加入的人：斷線了，正在重新連
+    this.away = new Map(); // 房主：斷線中的人 id → 計時器（時間到才算離開）
+    // 分頁被蓋住時瀏覽器不跑畫面：每秒還是告訴大家我在哪裡，才不會從別人的畫面上消失
+    setInterval(() => {
+      if (this.connected && document.hidden) this._broadcast({ ...this._myState(), bg: 1 });
+    }, 1000);
+    // 關掉網頁：馬上告訴大家（不然大家會以為是斷線，一直等）
+    window.addEventListener('pagehide', (event) => {
+      if (event.persisted || !this.connected) return;
+      this._broadcast(this.role === 'host' ? { t: 'end' } : { t: 'bye', id: this.id });
+    });
+  }
+
+  /** 這一格的時間（毫秒，和 performance.now() 同一個起點）：同一格裡都一樣，格和格之間剛好差 dt */
+  get frameNow() {
+    const now = performance.now();
+    const elapsed = (this.game.timer?.getElapsed() ?? 0) * 1000;
+    if (this._clockBase === undefined || Math.abs(elapsed + this._clockBase - now) > 60 || elapsed + this._clockBase > now) this._clockBase = now - elapsed;
+    return elapsed + this._clockBase;
   }
 
   get connected() {
@@ -447,7 +506,7 @@ export class Multiplayer {
     this._setStatus('正在建立世界…');
     for (let attempt = 0; attempt < 3; attempt++) {
       const code = randomId(6);
-      const signal = new Signal(worldId(code), (m) => this._onSignalHost(m));
+      const signal = new Signal(worldId(code), (m) => this._onSignalHost(m), { keep: true }); // 介紹人斷線會自己連回去：代碼一直有效
       try {
         await signal.open();
         this.signal = signal;
@@ -490,7 +549,7 @@ export class Multiplayer {
     }
     this.signal = signal;
     const link = new Link(worldId(code), {
-      onOpen: () => link.send({ t: 'hello', id: this.id, name: this.name, look: this._look() }),
+      onOpen: () => link.send(this._hello()),
       onMessage: (_, data) => this._onGuestMessage(data),
       onClose: () => this._lostHost(),
     });
@@ -510,6 +569,75 @@ export class Multiplayer {
     return true;
   }
 
+  _hello() {
+    return { t: 'hello', id: this.id, key: this.key, name: this.name, look: this._look() };
+  }
+
+  /** 加入的人：斷線了，留在世界裡，一直試到連上或超過 REJOIN_TIME */
+  async _reconnect() {
+    if (this.reconnecting) return;
+    const run = (this.reconnecting = {});
+    const until = performance.now() + REJOIN_TIME;
+    this.link = null;
+    this._setStatus('連線斷了，正在重新連線…');
+    this.game.hud.showToast('連線斷了，正在重新連線…', 4000);
+    while (this.reconnecting === run && performance.now() < until) {
+      if (await this._dial(run)) return;
+      if (this.reconnecting === run) await pause(1500);
+    }
+    if (this.reconnecting === run) this.leave('和世界的連線中斷了，重新連線沒有成功');
+  }
+
+  /** 重新連到房主一次。回傳有沒有連上（收到 welcome） */
+  _dial(run) {
+    return new Promise((resolve) => {
+      const target = worldId(this.code);
+      let signal = null;
+      let link = null;
+      let over = false;
+      const finish = (ok) => {
+        if (over) return;
+        over = true;
+        clearTimeout(timer);
+        signal?.close();
+        if (!ok && link) {
+          link._events.onClose = null;
+          link.close();
+        }
+        resolve(ok);
+      };
+      const timer = setTimeout(() => finish(false), DIAL_TIME);
+      const alive = () => !over && this.reconnecting === run;
+      signal = new Signal(`gocity-p-${randomId(10).toLowerCase()}`, (m) => {
+        if (m.type === 'CANDIDATE' && m.payload?.kind === 'answer' && link && m.src === target) link.accept(m.payload.sdp).catch(() => finish(false));
+        else if (m.type === 'EXPIRE' || m.type === 'ERROR') finish(false);
+      });
+      (async () => {
+        await signal.open();
+        if (!alive()) return finish(false);
+        link = new Link(target, {
+          onOpen: () => link.send(this._hello()),
+          onMessage: (_, data) => {
+            if (!over && data.t === 'welcome') {
+              if (!alive()) return finish(false);
+              link._events.onClose = () => this._lostHost();
+              this.link = link;
+              this.reconnecting = false;
+              finish(true);
+            }
+            if (this.link === link) this._onGuestMessage(data);
+            else if (data.t === 'full') finish(false);
+          },
+          onClose: () => finish(false),
+        });
+        const offer = await link.offer();
+        if (!alive()) return finish(false);
+        signal.send({ type: 'CANDIDATE', dst: target, payload: wrap('offer', offer) });
+        return null;
+      })().catch(() => finish(false));
+    });
+  }
+
   _failJoin(message) {
     clearTimeout(this._joinTimer);
     this.busy = false;
@@ -527,6 +655,9 @@ export class Multiplayer {
   leave(message = '已經離開世界') {
     if (!this.connected && !this.busy) return;
     clearTimeout(this._joinTimer);
+    this.reconnecting = false;
+    for (const timer of this.away.values()) clearTimeout(timer);
+    this.away.clear();
     if (this.role === 'host') this._broadcast({ t: 'end' });
     else this.link?.send({ t: 'bye', id: this.id });
     const links = [...this.links.values(), this.link].filter(Boolean);
@@ -534,7 +665,7 @@ export class Multiplayer {
     this.link = null;
     for (const link of links) {
       link._events.onClose = null;
-      link.close();
+      setTimeout(() => link.close(), 300); // 等「我離開了」送出去再關
     }
     this.signal?.close();
     this.signal = null;
@@ -578,18 +709,38 @@ export class Multiplayer {
 
   _onHostMessage(link, data) {
     if (data.t === 'hello') {
-      if (this.players.size + 1 >= MAX_PLAYERS) {
+      const id = String(data.id).slice(0, 12);
+      const old = this.players.get(id);
+      const back = Boolean(old && old.key && old.key === data.key); // 斷線的人回來了
+      if ((old && !back) || (!old && this.players.size + 1 >= MAX_PLAYERS)) {
         link.send({ t: 'full' });
         setTimeout(() => link.close(), 500);
         return;
       }
-      const info = { id: String(data.id).slice(0, 12), name: String(data.name ?? '玩家').slice(0, 12), look: data.look ?? null };
+      const info = { id, name: String(data.name ?? '玩家').slice(0, 12), look: data.look ?? null };
+      if (back) {
+        const before = this._linkOf(id); // 舊的那條線（可能還沒發現斷了）
+        if (before) {
+          before.player = null;
+          before.close();
+        }
+        clearTimeout(this.away.get(id));
+        this.away.delete(id);
+      }
       link.player = info.id;
-      const others = [{ id: this.id, name: this.name, look: this._look() }, ...[...this.players.values()].map(({ id, name, look }) => ({ id, name, look }))];
-      link.send({ t: 'welcome', players: others, env: this._env(), noWeapons: this.noWeapons });
-      this._addPlayer(info);
-      this._broadcast({ t: 'join', ...info }, link);
+      const others = [{ id: this.id, name: this.name, look: this._look() }, ...[...this.players.values()].filter((p) => p.id !== id).map(({ id, name, look }) => ({ id, name, look }))];
+      link.send({ t: 'welcome', players: others, env: this._env(), noWeapons: this.noWeapons, fast: 1 });
       this._carsTimer = 0.5; // 新來的人也要看到大家停著的車
+      if (back) {
+        this._applyInfo({ t: 'look', id, look: info.look });
+        this._broadcast({ t: 'look', id, look: info.look }, link);
+        this.shared.followersChanged();
+        this._system(`${info.name} 重新連上了`);
+        return;
+      }
+      this._addPlayer(info);
+      this.players.get(id).key = typeof data.key === 'string' ? data.key : null;
+      this._broadcast({ t: 'join', ...info }, link);
       this._system(`${info.name} 加入了世界`);
       return;
     }
@@ -626,6 +777,7 @@ export class Multiplayer {
       if (data.to === this.id) this.planes.onSwitch(data);
       else this._linkOf(data.to)?.send(data);
     } else if (data.t === 'bye') {
+      link.bye = true;
       link.close();
     }
   }
@@ -633,10 +785,24 @@ export class Multiplayer {
   _dropLink(link) {
     this.links.delete(link.remote);
     if (!link.player) return;
-    const p = this.players.get(link.player);
-    this._removePlayer(link.player);
-    this._broadcast({ t: 'left', id: link.player });
-    if (p) this._system(`${p.name} 離開了世界`);
+    const id = link.player;
+    const p = this.players.get(id);
+    if (!p) return;
+    if (link.bye || !p.key) return this._playerLeft(id);
+    // 不是自己離開的：幫他留位子，等他重新連線
+    clearTimeout(this.away.get(id));
+    this.away.set(id, setTimeout(() => this._playerLeft(id), REJOIN_TIME + 5000));
+    this._system(`${p.name} 斷線了，正在等他重新連線`);
+  }
+
+  _playerLeft(id) {
+    clearTimeout(this.away.get(id));
+    this.away.delete(id);
+    const p = this.players.get(id);
+    if (!p) return;
+    this._removePlayer(id);
+    this._broadcast({ t: 'left', id });
+    this._system(`${p.name} 離開了世界`);
   }
 
   _env() {
@@ -662,15 +828,23 @@ export class Multiplayer {
   _onGuestMessage(data) {
     if (data.t === 'welcome') {
       clearTimeout(this._joinTimer);
+      const back = this.role === 'guest'; // 重新連上的
       this.noWeapons = Boolean(data.noWeapons);
       this.role = 'guest';
       this.busy = false;
       this.signal?.close(); // 連上了就不用介紹人
       this.signal = null;
+      if (data.fast) this.link?.openFast();
+      if (back) {
+        // 斷線時離開的人
+        const here = new Set((data.players ?? []).map((p) => p.id));
+        for (const id of [...this.players.keys()]) if (!here.has(id)) this._removePlayer(id);
+        this._carsTimer = 0;
+      }
       for (const info of data.players ?? []) this._addPlayer(info);
       this._applyEnv(data.env);
       this._setStatus('');
-      this._system(`加入了世界 ${this.code}！`);
+      this._system(back ? '重新連上了！' : `加入了世界 ${this.code}！`);
       return;
     }
     if (data.t === 'full') {
@@ -703,7 +877,7 @@ export class Multiplayer {
   }
 
   _lostHost() {
-    if (this.role === 'guest') this.leave('和世界的連線中斷了');
+    if (this.role === 'guest') this._reconnect();
     else if (this.busy) this._failJoin('連線失敗：這個網路可能不允許直接連線，換 Wi-Fi 試試');
   }
 
@@ -807,8 +981,9 @@ export class Multiplayer {
   update(dt) {
     if (!this.connected) return;
     const inside = Boolean(this.game.interiors?.active);
+    const now = this.frameNow;
     for (const p of this.players.values()) {
-      p.avatar.update(dt);
+      p.avatar.update(dt, now);
       p.police?.update(dt, inside);
       p.cars?.update(inside, p.avatar.state?.m === 'car' ? p.avatar.state.k : null, this._myCars());
     }
@@ -826,7 +1001,7 @@ export class Multiplayer {
     this._updateMap();
     this._sendTimer -= dt;
     if (this._sendTimer <= 0) {
-      this._sendTimer = SEND_RATE;
+      this._sendTimer = this.game.mode === 'driving' && !this.riding ? CAR_SEND_RATE : SEND_RATE;
       this._broadcast(this._myState());
     }
     if (this.role === 'host') {
@@ -889,6 +1064,7 @@ export class Multiplayer {
     const p = this.players.get(data.id);
     if (!p) return;
     const was = p.avatar.state;
+    if (was?.ts > data.ts && was.ts - data.ts < 5000) return; // 比較舊的位置晚到了：不要倒退
     if (data.m === 'ride' && data.of === this.id && !(was?.m === 'ride' && was.of === this.id)) this.game.hud.showToast(`${p.name} 坐上你的車了`, 2400);
     if (was?.m === 'ride' && was.of === this.id && !(data.m === 'ride' && data.of === this.id)) this.game.hud.showToast(`${p.name} 下車了`, 2000);
     // [副駕駛]
@@ -1218,16 +1394,36 @@ export class Multiplayer {
       return;
     }
     const a = this.players.get(r.id)?.avatar;
-    if (!a || a.state?.m !== 'car' || !a.car?.visible) {
+    // 只是暫時沒收到他的位置（斷線、他切到別的分頁）不算下車：車子停著等
+    if (!a || a.state?.m !== 'car' || !a.car) {
       const name = this.players.get(r.id)?.name ?? '司機';
       this._stopRide(`${name} 下車了`);
       if (g.mode === 'driving') g._exitVehicle();
       return;
     }
     a.car.visible = false; // 我坐在「我這邊的車」裡：他的影子車就不用畫（不然疊兩台）
-    const c = a.carAt;
-    r.car.place(c.x, c.y, c.z, a.carYaw);
-    g.vehicles.refresh(r.car);
+    if (this._rideMoved) this._rideMoved = false;
+    else this._moveRide(); // 暫停、正在下車：Game._updateDriving 沒有跑
+  }
+
+  /** Game._updateDriving 在車輛物理之後、鏡頭之前呼叫：我坐的車跟著司機（鏡頭和車子才會在同一格） */
+  driveRide() {
+    if (this.riding && this.game.vehicle === this.riding.car) this._rideMoved = this._moveRide();
+  }
+
+  _moveRide() {
+    const { car, id } = this.riding;
+    const pose = this.players.get(id)?.avatar.carPose(this.frameNow);
+    if (!pose) return false;
+    car.place(pose.x, pose.y, pose.z, pose.yaw);
+    car.vx = pose.vx; // 輪子會轉、時速表會動
+    car.vz = pose.vz;
+    car.yawRate = pose.yawRate;
+    car.steer = pose.steer;
+    car.impact = 0; // 撞車是司機那邊算的
+    car.wake();
+    this.game.vehicles.refresh(car);
+    return true;
   }
 
   _stopRide(text) {
@@ -1260,7 +1456,8 @@ export class Multiplayer {
   _myState() {
     const g = this.game;
     const r = (v) => Math.round(v * 100) / 100;
-    const s = { t: 's', id: this.id, st: g.police?.stars || 0, lead: this.shared?.leaderId ?? this.id, h: this.role === 'host' ? 1 : 0, tk: this.shared ? [...this.shared.claimed] : [] };
+    const r3 = (v) => Math.round(v * 1000) / 1000;
+    const s = { t: 's', id: this.id, ts: Math.round(this.frameNow * 10) / 10, st: g.police?.stars || 0, lead: this.shared?.leaderId ?? this.id, h: this.role === 'host' ? 1 : 0, tk: this.shared ? [...this.shared.claimed] : [] };
     const car = g.vehicle;
     if (g.interiors?.active) s.m = 'none';
     else if (this.riding && car === this.riding.car) Object.assign(s, { m: 'ride', of: this.riding.id, seat: this.riding.seat, x: r(car.position.x), y: r(car.position.y), z: r(car.position.z) });
@@ -1269,7 +1466,7 @@ export class Multiplayer {
       const p = g.player.position;
       Object.assign(s, { m: 'copilot', of: this.planes.cop.id, x: r(p.x), y: r(p.y), z: r(p.z) });
     } else if (g.mode === 'driving' && car?.position) {
-      Object.assign(s, { m: 'car', k: `c${g.vehicles.cars.indexOf(car)}`, ci: g.vehicles.cars.indexOf(car), real: car.type, hx: r(car._home?.x ?? 1e6), hz: r(car._home?.z ?? 1e6), type: car.custom || CAR_TYPES[car.type] ? car.type : 'sports', color: car.color ?? '#c8ccd2', x: r(car.position.x), y: r(car.position.y), z: r(car.position.z), yaw: r(car.yaw) });
+      Object.assign(s, { m: 'car', k: `c${g.vehicles.cars.indexOf(car)}`, ci: g.vehicles.cars.indexOf(car), real: car.type, hx: r(car._home?.x ?? 1e6), hz: r(car._home?.z ?? 1e6), type: car.custom || CAR_TYPES[car.type] ? car.type : 'sports', color: car.color ?? '#c8ccd2', x: r3(car.position.x), y: r3(car.position.y), z: r3(car.position.z), yaw: Math.round(car.yaw * 1e4) / 1e4, vx: r(car.vx), vz: r(car.vz), sr: r(car.steer) });
       if (g.police?.cars?.isCop(car)) s.pc = 1; // 警車：別人那邊也畫警示燈和「警察」字樣
     } else if (g.mode === 'onFoot' && g.player?.position) {
       const p = g.player.position;
@@ -1297,7 +1494,7 @@ export class Multiplayer {
   _broadcast(data, except = null) {
     if (this.role === 'host') {
       const text = JSON.stringify(data);
-      for (const link of this.links.values()) if (link !== except && link.player) link.send(text);
+      for (const link of this.links.values()) if (link !== except && link.player) link.send(text, data.t);
     } else if (this.role === 'guest') this.link?.send(data);
   }
 

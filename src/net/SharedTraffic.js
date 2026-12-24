@@ -15,7 +15,8 @@ import { damp, dampAngle } from '../utils/math.js';
 const NEAR_IN = 220; // 這麼近就開始共用
 const NEAR_OUT = 300; // 共用中，離這麼遠才分開
 const SEND_RATE = 0.1;
-const LOOK_RATE = 5; // 每隔幾秒把所有路人的衣服重傳一次（新加入的人也拿得到）
+const LOOK_RATE = 5; // 路人的衣服、車漆每隔幾秒重傳一輪（分散在每一次傳，不會一次塞一大包）
+const LOOK_SLOTS = Math.round(LOOK_RATE / 0.1);
 const SEND_RANGE = 320; // 只傳離某個玩家這麼近的車和路人
 const SNAP = 8; // 車子差這麼多公尺就直接搬過去
 const STALE = 1.5; // 這麼久沒收到帶頭的人的資料：先自己跑
@@ -30,7 +31,8 @@ export class SharedTraffic {
     this.followers = [];
     this._pick = 0;
     this._send = 0;
-    this._looks = 0;
+    this._slot = 0;
+    this._all = true; // 下一次把全部的衣服、車漆都傳出去（有新的人跟著我）
     this._sentLook = new Map(); // 路人 index → 上次傳過的衣服（物件）
     this._sentPaint = new Map(); // 車 index → 上次傳過的車漆
     this.snap = null; // 收到的最新資料
@@ -80,7 +82,7 @@ export class SharedTraffic {
     if (me) {
       for (const p of mp.players.values()) {
         const s = p.avatar.state;
-        if (!s || s.m === 'none' || performance.now() - p.avatar.seen > 6000 || !Number.isFinite(s.x)) continue;
+        if (!s || s.m === 'none' || s.bg || performance.now() - p.avatar.seen > 6000 || !Number.isFinite(s.x)) continue;
         const d = Math.hypot(s.x - me.x, s.z - me.z);
         if (s.lead === mp.id && d < NEAR_OUT) followers.push(p);
         const reach = this.leaderId === p.id ? NEAR_OUT : NEAR_IN;
@@ -99,7 +101,13 @@ export class SharedTraffic {
       this.snap = null;
       if (was !== null) this._resume();
     }
+    if (followers.some((p) => !this.followers.includes(p))) this.followersChanged();
     this.followers = next ? [] : followers;
+  }
+
+  /** 有新的人跟著我（或斷線回來）：全部的衣服、車漆重傳一次 */
+  followersChanged() {
+    this._all = true;
   }
 
   // ---------- 帶頭的人：傳出去 ----------
@@ -118,13 +126,12 @@ export class SharedTraffic {
     this._send -= dt;
     if (this._send > 0) return;
     this._send = SEND_RATE;
-    this._looks -= SEND_RATE;
-    const fullLooks = this._looks <= 0;
-    if (fullLooks) this._looks = LOOK_RATE;
+    this._slot = (this._slot + 1) % LOOK_SLOTS;
     this._park -= SEND_RATE;
     const parked = this._park <= 0;
     if (parked) this._park = PARK_RATE;
-    mp._broadcast(this._snapshot(fullLooks, parked));
+    mp._broadcast(this._snapshot(parked));
+    this._all = false;
   }
 
   _near(x, z, spots) {
@@ -146,8 +153,9 @@ export class SharedTraffic {
     return out;
   }
 
-  _snapshot(fullLooks, withParked) {
+  _snapshot(withParked) {
     const g = this.mp.game;
+    const again = (i) => this._all || i % LOOK_SLOTS === this._slot;
     const traffic = g.traffic;
     const spots = this._spots();
     const skip = new Set([g.vehicle, this.mp._lastCar]);
@@ -162,9 +170,9 @@ export class SharedTraffic {
       const ctl = car.controls;
       const flags = (car.driven ? 1 : 0) | (ctl.brake > 0 || ctl.autoBrake ? 2 : 0);
       c.push([i, r2(p.x), r2(p.y), r2(p.z), r2(car.yaw), r2(car.vx), r2(car.vz), r2(car.steer), flags]);
-      // 車漆（重新出現的車會換顏色）、機車騎士的衣服：換了才傳，每 5 秒全部重傳一次
+      // 車漆（重新出現的車會換顏色）、機車騎士的衣服：換了才傳，每 5 秒輪流重傳一次
       const paint = `${car.color}|${car.riderColors?.shirt ?? ''}|${car.riderColors?.helmet ?? ''}`;
-      if (fullLooks || this._sentPaint.get(i) !== paint) {
+      if (again(i) || this._sentPaint.get(i) !== paint) {
         this._sentPaint.set(i, paint);
         paints.push([i, car.color, car.riderColors?.shirt ?? null, car.riderColors?.helmet ?? null]);
       }
@@ -177,7 +185,7 @@ export class SharedTraffic {
       const p = ped.position;
       if (!this._near(p.x, p.z, spots)) continue;
       o.push([ped.index, r2(p.x), r2(p.y), r2(p.z), r2(ped.yaw), r2(ped.move), r2(ped.run), r2(ped.fall ?? 0), r2(ped.vx), r2(ped.vz)]);
-      if (fullLooks || this._sentLook.get(ped.index) !== ped.look) {
+      if (again(ped.index) || this._sentLook.get(ped.index) !== ped.look) {
         this._sentLook.set(ped.index, ped.look);
         looks.push([ped.index, ped.look]);
       }

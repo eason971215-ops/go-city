@@ -846,6 +846,7 @@ export class Game {
     }
     this.autopilot?.update(dt); // [自動駕駛] 自動駕駛中：NPC 司機的程式接手油門、煞車、方向盤（玩家自己操作就換回來）
     this.vehicles.update(dt);
+    this.multiplayer?.driveRide(); // [多人連線] 坐朋友的車：車子擺到他那台的位置（要在鏡頭之前，不然車子會一直抖）
     // 開車撞得太用力會受傷（騎機車更危險）
     if (car.impact > CRASH_SAFE_IMPACT) {
       const scooter = car.spec.kind === 'scooter';
@@ -882,7 +883,7 @@ export class Game {
       return;
     }
     if (this.transit?.busRide?.requestStop()) return; // [交通] 坐公車時按 F：按下車鈴，下一站下車
-    if (Math.abs(this.vehicle.forwardSpeed) < this.config.vehicle.exitSpeed) this._exitVehicle();
+    if (this.multiplayer?.riding || Math.abs(this.vehicle.forwardSpeed) < this.config.vehicle.exitSpeed) this._exitVehicle(); // [多人連線] 坐朋友的車：隨時可以下車
     else {
       this._exitPending = true;
       if (this.passenger && this.vehicle.ai) this.hud.showToast('請司機靠邊停車…（停好就下車，再按一次 F 取消）', 2400); // [座位]
