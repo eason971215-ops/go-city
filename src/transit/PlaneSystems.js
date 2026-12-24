@@ -16,13 +16,13 @@
 
 export const SWITCHES = [
   { id: 'bat', key: '1', label: '電瓶', en: 'BAT' },
-  { id: 'apu', key: '2', label: '輔助動力 APU', en: 'APU' },
+  { id: 'apu', key: '2', label: '輔助動力 APU', touch: 'APU', en: 'APU' },
   { id: 'pump', key: '3', label: '燃油泵', en: 'FUEL PUMP' },
-  { id: 'eng0', key: '4', label: '左引擎啟動', en: 'ENG 1 START' },
-  { id: 'eng1', key: '5', label: '右引擎啟動', en: 'ENG 2 START' },
+  { id: 'eng0', key: '4', label: '左引擎啟動', touch: '左引擎', en: 'ENG 1 START' },
+  { id: 'eng1', key: '5', label: '右引擎啟動', touch: '右引擎', en: 'ENG 2 START' },
   { id: 'lights', key: '6', label: '外部燈光', en: 'BEACON / NAV / STROBE' },
-  { id: 'flaps', key: '7', label: '襟翼（起飛）', en: 'FLAPS T/O' },
-  { id: 'park', key: '8', label: '放開停留煞車', en: 'PARK BRAKE' },
+  { id: 'flaps', key: '7', label: '襟翼（起飛）', touch: '襟翼', en: 'FLAPS T/O' },
+  { id: 'park', key: '8', label: '放開停留煞車', touch: '放開煞車', en: 'PARK BRAKE' },
 ];
 
 const APU_TIME = 4;

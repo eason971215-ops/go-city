@@ -53,9 +53,9 @@ const BUTTONS = [
   { id: 'weather', key: 'KeyR', label: '天氣', bar: true },
   { id: 'sound', key: 'KeyN', label: '聲音', bar: true },
   { id: 'sync', key: 'KeyY', label: '同步', bar: true }, // [即時天氣] 台北現在的時間和天氣
-  { id: 'job', key: 'KeyJ', label: '打工', bar: true, when: 'jobs' }, // [打工] 信義區的打工選單
+  { id: 'job', key: 'KeyJ', label: '打工', bar: true, when: 'jobs', ground: true }, // [打工] 信義區的打工選單
   { id: 'phone', key: 'KeyK', label: '手機', bar: true }, // [手機] GO Phone（再按一次收起來）
-  { id: 'home', key: 'Digit0', label: '回家', bar: true }, // [回家] 一鍵傳送回家（和 0 一樣）
+  { id: 'home', key: 'Digit0', label: '回家', bar: true, ground: true }, // [回家] 一鍵傳送回家（和 0 一樣）
   { id: 'pause', label: '暫停', bar: true, action: 'pause' },
 ];
 
@@ -165,6 +165,7 @@ export class TouchControls {
     const autopilot = game.autopilot; // [自動駕駛]
     for (const { def, el } of this._buttons) {
       let show = !def.mode || def.mode === (flying ? 'fly' : driving ? 'drive' : 'foot'); // [飛機] 'fly'
+      if (show && flying && def.ground) show = false; // [飛機] 開飛機時不能打工、不能傳送回家：不要佔位置
       if (show && copilot && def.mode === 'fly' && def.id !== 'planeExit') show = false; // [副駕駛]
       if (show && def.when === 'autopilot') show = Boolean(autopilot?.available && (autopilot.active || game.navigation?.target)); // [自動駕駛] 信義區、導航中（或已經在自動駕駛）
       else if (show && def.when === 'kidnap') show = Boolean(game.police?.kidnapReady); // [警察] 停在路人旁邊、或車上有人質

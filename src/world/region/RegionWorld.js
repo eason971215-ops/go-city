@@ -28,6 +28,7 @@ import { RegionWoods } from './RegionWoods.js';
 import { freeAfterUpload, geometryOf } from './regionGeometry.js';
 import { SEA_LEVEL } from './regionHeights.js';
 import { fetchBytes } from './tileFormat.js';
+import { applyWater, waterTextures } from '../water/waterMaterial.js'; // [水面]
 
 /**
  * [北台灣] 無縫的大地圖：信義區＋松山機場（core）照舊用原本做得很細的地圖，
@@ -345,8 +346,9 @@ export class RegionWorld {
     const g = new PlaneGeometry(60000, 60000, 1, 1);
     g.rotateX(-Math.PI / 2);
     const material = new MeshStandardMaterial({ color: '#2d5d78', roughness: 0.32, metalness: 0.15 });
-    this.seaMaterial = material.clone();
+    this.seaMaterial = applyWater(material.clone(), { color: '#123f52', swell: 1 }); // [水面]
     addMask(material, this.maskUniforms, 'region-sea'); // 已經載入的格子自己鋪海面（_addSea）
+    applyWater(material, { color: '#123f52', swell: 1 }); // [水面]
     this.sea = new Mesh(g, material);
     this.sea.name = 'RegionSea';
     this.sea.position.y = SEA_LEVEL;
@@ -488,6 +490,7 @@ export class RegionWorld {
       boxes: null,
       lines: msg.lines,
       wet: msg.wet,
+      water: msg.water, // [水面] 游泳用：{ size, mask }
       deckGrid: this._indexDecks(msg.decks, msg.i * size, msg.j * size),
       buildings: msg.stats.buildings,
     });
@@ -516,7 +519,17 @@ export class RegionWorld {
     terrainGeo.computeBoundingSphere();
     for (const a of Object.values(terrainGeo.attributes)) a.onUpload(freeAfterUpload);
     terrainGeo.index.onUpload(freeAfterUpload);
-    const ground = new Mesh(terrainGeo, this._terrainMaterial(texture));
+    const material = this._terrainMaterial(texture);
+    if (msg.water) {
+      // [水面] 河、湖：地面的材質在有水的地方變成水
+      const { mask, flow } = waterTextures(msg.water);
+      applyWater(material, { mask, flow, flowRect: [msg.i * this.size, msg.j * this.size, this.size, this.size] });
+      texture.addEventListener('dispose', () => {
+        mask.dispose();
+        flow.dispose();
+      });
+    }
+    const ground = new Mesh(terrainGeo, material);
     ground.name = 'RegionGround';
     ground.receiveShadow = true;
     ground.matrixAutoUpdate = false;
@@ -857,6 +870,12 @@ export class RegionWorld {
     const gz = Math.min(rows - 2, Math.max(0, Math.floor((z - z0) / cell)));
     const k = gz * cols + gx;
     return [k, k + 1, k + cols, k + cols + 1].every((q) => classes[q] === 1);
+  }
+
+  /** [水面] 這一點在哪一格（還沒載入回傳 null） */
+  tileAt(x, z) {
+    const t = this.tiles.get(tileKey(Math.floor(x / this.size), Math.floor(z / this.size)));
+    return t?.heights ? t : null;
   }
 
   /** 信義區外面的這一點是水（海、河、湖）。還沒載入的格子不知道，回傳 false */

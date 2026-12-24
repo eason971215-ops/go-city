@@ -242,6 +242,24 @@ export class AudioSystem {
     if (wet > 0.2) this._noiseBurst({ time: t + 0.01, duration: 0.09, volume: volume * wet * 0.7, type: 'highpass', frequency: 2500 });
   }
 
+  /** [游泳] 掉進水裡的水花聲（strength 0～1.5） */
+  splash(strength = 1) {
+    if (!this.ready || this.muted) return;
+    const t = this.ctx.currentTime;
+    const volume = 0.14 + strength * 0.22;
+    this._noiseBurst({ time: t, duration: 0.5 + strength * 0.4, volume, type: 'bandpass', frequency: 1500, endFrequency: 420, attack: 0.015 });
+    this._noiseBurst({ time: t + 0.06, duration: 0.7 + strength * 0.4, volume: volume * 0.45, type: 'highpass', frequency: 3200, attack: 0.08 });
+    this._tone({ time: t, frequency: 150, endFrequency: 55, duration: 0.25, volume: volume * 0.8, type: 'sine' });
+  }
+
+  /** [游泳] 划水、涉水的聲音 */
+  paddle(strong = 0) {
+    if (!this.ready || this.muted) return;
+    const t = this.ctx.currentTime;
+    const f = 650 + Math.random() * 350;
+    this._noiseBurst({ time: t, duration: 0.38, volume: 0.07 + strong * 0.06, type: 'bandpass', frequency: f, endFrequency: f * 0.5, attack: 0.09 });
+  }
+
   /** 上下車的關門聲 */
   door() {
     if (!this.ready || this.muted) return;

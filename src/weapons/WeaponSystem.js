@@ -223,11 +223,12 @@ export class WeaponSystem {
     const onFoot = game.mode === 'onFoot' && !game.boarding?.active;
     const jailed = game.police?.jail?.active;
     const banned = game.multiplayer?.noWeapons; // [多人連線] 房主設定「禁止武器」
-    if (!onFoot || jailed || game._wasted || banned) {
+    const swimming = game.mode === 'onFoot' && game.player.swim?.active; // [游泳] 游泳時收起武器
+    if (!onFoot || jailed || game._wasted || banned || swimming) {
       if (this.current) this.holster(true);
     }
 
-    const free = onFoot && !jailed && !game._busy;
+    const free = onFoot && !jailed && !game._busy && !swimming;
     if (free) {
       if (input.wasPressed('KeyQ')) {
         if (banned) game.hud.showToast('這個世界禁止武器（房主設定的）', 1800);

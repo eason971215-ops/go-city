@@ -124,7 +124,8 @@ export class Skydive {
     const p = player.position;
     const world = game.world;
     const collision = world.collision;
-    const height = p.y - collision.topAt(p.x, p.z, p.y + 0.6, world.groundHeightAt(p.x, p.z)); // 離正下方的屋頂或地面多高
+    const floor = (x, z) => game.water?.above(x, z, world.groundHeightAt(x, z)) ?? world.groundHeightAt(x, z); // [水面] 海上：落在海面，不是海底
+    const height = p.y - collision.topAt(p.x, p.z, p.y + 0.6, floor(p.x, p.z)); // 離正下方的屋頂或地面多高
 
     if (this.state === 'free') {
       // 往下：重力 − 空氣阻力（越快阻力越大，到終端速度就不會再快）
@@ -175,7 +176,7 @@ export class Skydive {
     player.onGround = false;
 
     // 落地：地面、人行道或屋頂
-    const surface = collision.topAt(p.x, p.z, reach, world.groundHeightAt(p.x, p.z));
+    const surface = collision.topAt(p.x, p.z, reach, floor(p.x, p.z));
     this._height = p.y - surface;
     if (p.y <= surface) this._land(surface);
     else this._updatePanel(dt, p.y - surface);

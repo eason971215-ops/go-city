@@ -148,3 +148,63 @@
   .plane-checklist .pc-row kbd { min-width: 14px; font-size: 11px; }
   .plane-checklist .pc-auto { margin-top: 0; }
 }
+
+/* [飛機啟動] 手機、平板：檢查表平常是小地圖右邊的小按鈕，點「檢查表」才打開（四個一排），不擋駕駛艙和右上角的按鈕 */
+.is-touch .plane-checklist {
+  top: calc(10px + env(safe-area-inset-top));
+  left: calc(148px + env(safe-area-inset-left));
+  transform: none;
+  display: flex;
+  flex-flow: row nowrap;
+  gap: 6px;
+  width: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 12px;
+}
+.is-touch .plane-checklist[hidden] { display: none; }
+.is-touch .plane-checklist .pc-row {
+  justify-content: center;
+  min-height: 34px;
+  margin: 0;
+  padding: 0 10px;
+  border-color: rgba(255, 255, 255, 0.28);
+  background: rgba(10, 16, 28, 0.6);
+  white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
+}
+.is-touch .plane-checklist .pc-auto { border-color: rgba(232, 198, 106, 0.75); color: #ffe3a0; }
+.is-touch .plane-checklist .pc-more.is-done { opacity: 0.55; }
+.is-touch .plane-checklist.is-open {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  width: min(400px, calc(100vw - 470px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  padding: 5px;
+  border: 1px solid rgba(120, 170, 255, 0.35);
+  background: rgba(10, 18, 30, 0.9);
+}
+.is-touch .plane-checklist.is-open .pc-row { min-height: 30px; padding: 0 6px; gap: 3px; }
+.is-touch .plane-checklist.is-open .pc-row span { flex: 0 1 auto; }
+.is-touch .plane-checklist.is-open .pc-row.is-on { background: rgba(60, 160, 90, 0.22); border-color: rgba(110, 220, 140, 0.45); }
+.is-touch .plane-checklist .pc-head { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; }
+.is-touch .plane-checklist .pc-head b { flex: 1; color: #e8c66a; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.is-touch .plane-checklist .pc-close { min-width: 34px; }
+@media (max-height: 500px) {
+  .is-touch .plane-checklist { left: calc(126px + env(safe-area-inset-left)); }
+}
+@media (max-height: 340px) {
+  .is-touch .plane-checklist { left: calc(100px + env(safe-area-inset-left)); top: calc(4px + env(safe-area-inset-top)); }
+  .is-touch .plane-checklist .pc-row,
+  .is-touch .plane-checklist.is-open .pc-row { min-height: 26px; }
+}
+/* 直的手機：放在小地圖和按鈕下面 */
+@media (max-width: 760px) and (orientation: portrait) {
+  .is-touch .plane-checklist { top: calc(272px + env(safe-area-inset-top)); left: calc(12px + env(safe-area-inset-left)); }
+  .is-touch .plane-checklist.is-open { width: calc(100vw - 24px); }
+}
+/* 提示文字放到檢查表下面，不要蓋住按鈕 */
+@media (orientation: landscape) {
+  .is-touch:has(.plane-checklist:not([hidden])) .toast { top: calc(130px + env(safe-area-inset-top)); }
+}

@@ -8,6 +8,9 @@ import { World } from '../world/World.js';
 import { curbOffset, planDrivewayCars, planParkedCars } from '../world/city/Parking.js';
 import { CharacterMotor } from '../physics/CharacterMotor.js';
 import { Player } from '../player/Player.js';
+import { Swimming } from '../player/Swimming.js'; // [游泳]
+import { WaterSystem } from '../world/water/WaterSystem.js'; // [水面]
+import { WaterEffects } from '../world/water/WaterEffects.js';
 import { CharacterModel } from '../player/CharacterModel.js';
 import { PLAYER_RIDER, VehicleSystem } from '../vehicles/VehicleSystem.js';
 import { Cockpit } from '../vehicles/Cockpit.js';
@@ -115,6 +118,8 @@ function waitForPaint() {
     setTimeout(finish, 150);
   });
 }
+
+const WATER_MIRROR = [{ scale: 0.5, every: 2 }, { scale: 0.35, every: 3 }, { scale: 0 }, { scale: 0 }]; // [水面] 高、中畫質：水面倒映岸上的建築；低畫質只倒映天空
 
 /**
  * 遊戲主體：建立場景、串接各個系統，並執行每一格畫面的更新。
@@ -501,6 +506,9 @@ export class Game {
       obstacles: this.vehicles,
     });
     this.player = new Player(config.player, this.motor);
+    this.water = new WaterSystem(world); // [水面] 哪裡有水、波紋、倒影
+    this.waterEffects = new WaterEffects(this.scene); // [水面] 漣漪、水花
+    this.swimming = new Swimming(this.water, this.motor); // [游泳]
     this.player.spawn(start); // 從家門口出發（棋盤城市：地圖的出生點）
     if (this.view === 'third') this.player.pitch = -0.2; // 第三人稱一開始稍微往下看，看得到角色和前方的車
     this.character = new CharacterModel();
@@ -510,7 +518,7 @@ export class Game {
 
     const cam = config.camera;
     // 鏡頭不能鑽到地面以下：地形，或鏡頭下方的高架橋面
-    const cameraGround = (x, z, below = Infinity) => Math.max(groundHeightAt(x, z, below), collision.surfaceTop(x, z, below));
+    const cameraGround = (x, z, below = Infinity) => Math.max(this.water.above(x, z, groundHeightAt(x, z, below)), collision.surfaceTop(x, z, below)); // [水面] 也不能鑽到海面下
     this.firstPersonRig = new FirstPersonRig(this.camera, {
       eyeHeight: config.player.eyeHeight,
       stepHeight: config.player.stepHeight,
@@ -705,6 +713,7 @@ export class Game {
     this._updateCharacter(this.playing ? dt : 0);
     this._updateTimeOfDay(dt);
     this.festivals?.update(dt); // [節日活動] 倒數、煙火
+    this._updateWater(dt); // [水面]
     this.multiplayer?.update(dt); // [多人連線] 別的玩家的位置、送出自己的位置
     this.flashlight?.update(); // [相機] 手電筒跟著鏡頭
     this.navigation.update(dt); // [地圖導航] 剪掉走過的路線、偏離時重新規劃、抵達提示（要在小地圖更新之前）
@@ -733,11 +742,31 @@ export class Game {
     }
     // 後照鏡的畫面要在主畫面之前畫好
     this.cockpit.renderMirrors(this.renderer, this.scene, this.playing ? dt : 1);
+    this.water.renderReflection(this.renderer, this.scene, this.camera, dt, WATER_MIRROR[this.quality.index]); // [水面] 倒影
     this.renderer.render(this.scene, this.camera);
     this.cameraMode?.afterRender(); // [相機] 剛畫完：拍照（畫面還沒被清掉）
   }
 
   // ---------- 走路 ----------
+
+  /** [水面] 波紋流動；玩家在水裡時的漣漪、水花 */
+  _updateWater(dt) {
+    this.water.update(dt, { windSpeed: this.weather.windSpeed, rain: this.weather.rain });
+    const { player, swimming } = this;
+    if (this.mode === 'onFoot' && !this.interiors.active && player.swim) {
+      if (swimming.splash > 0) {
+        this.waterEffects.splash(player.position.x, player.swim.surface, player.position.z, swimming.splash);
+        this.audio.splash(swimming.splash);
+      }
+      this.waterEffects.trail(dt, player, this.character.root.rotation.y);
+      if (player.swim.active && !this._swimHint) {
+        this._swimHint = true;
+        this.hud.showToast(this.touchMode ? '游泳中：推搖桿往前游，游到岸邊就會自己站起來' : '游泳中：W 往前游、按住 Shift 游快一點，游到岸邊就會自己站起來', 3600);
+      }
+    }
+    swimming.splash = 0;
+    this.waterEffects.update(dt);
+  }
 
   /** [大地圖] 遠的地方不畫小東西：用鏡頭的位置；在觀景台、觀光飛行裡用窗外視角的位置 */
   _updateDetailCulling() {
@@ -761,8 +790,11 @@ export class Game {
     const fallSpeed = player.velocity.y;
     const airborne = !player.onGround;
     const startY = player.position.y;
+    player.swimming = inside ? null : this.swimming; // [游泳]
+    if (inside) player.swim = null;
     player.update(dt, this._readWalkIntent());
-    const landed = airborne && player.onGround && Math.abs(player.position.y - startY) < 3; // 掉出世界被送回出生點的不算
+    const landed = airborne && player.onGround && !player.swim && // [游泳] 掉進水裡不會摔傷
+      Math.abs(player.position.y - startY) < 3; // 掉出世界被送回出生點的不算
     if (landed && fallSpeed < -FALL_SAFE_SPEED) this.life.hurt((-fallSpeed - FALL_SAFE_SPEED) * FALL_DAMAGE);
 
     const p = player.position;
@@ -1900,7 +1932,8 @@ export class Game {
         this._lastSteps = steps;
         if (!driving) {
           const v = this.player.velocity;
-          audio.footstep(Math.min(1, Math.max(0, (Math.hypot(v.x, v.z) - 3) / 3)), inside ? 0 : this.weather.wetness);
+          if (this.player.swim) audio.paddle(this.player.swim.active && this.player.isRunning ? 1 : 0.3); // [游泳]
+          else audio.footstep(Math.min(1, Math.max(0, (Math.hypot(v.x, v.z) - 3) / 3)), inside ? 0 : this.weather.wetness);
         }
       }
     }
@@ -1976,6 +2009,7 @@ export class Game {
       speed = player.horizontalSpeed;
       state = '站立';
       if (!player.onGround) state = '空中';
+      else if (player.swim) state = player.swim.active ? '游泳' : '涉水'; // [游泳]
       else if (player.isRunning && speed > 0.5) state = '奔跑';
       else if (speed > 0.3) state = '行走';
       if (this.interiors.active) state = `室內・${state}`;

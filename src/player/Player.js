@@ -27,6 +27,9 @@ export class Player {
     this.hasMoveInput = false; // 這一格有沒有按方向鍵
     this.moveDirection = { x: 0, z: 0 }; // 想要移動的方向（世界座標，第三人稱角色會轉向這裡）
 
+    this.swimming = null; // [游泳] Swimming（Game 建立；室內是 null）
+    this.swim = null; // [游泳] 在水裡時的狀態，見 Swimming.js
+
     this._coyoteTimer = 0;
     this._jumpBufferTimer = 0;
     this._spawn = null;
@@ -56,6 +59,7 @@ export class Player {
     this.yaw = yaw;
     this.pitch = clamp(pitch, this.pitchMin, this.pitchMax);
     this.onGround = true;
+    this.swim = null; // [游泳]
     this.hasMoveInput = false;
   }
 
@@ -102,6 +106,7 @@ export class Player {
 
     this.isRunning = intent.run && moving;
     const speed = this.isRunning ? cfg.runSpeed : cfg.walkSpeed;
+    if (this.swimming?.step(this, dt, wishX, wishZ, moving, intent)) return; // [游泳] 在水裡：浮力、划水，不用走路的物理
 
     // 2) 速度逐漸趨近目標速度（有加速度，手感比較自然）
     let dvx = wishX * speed - this.velocity.x;

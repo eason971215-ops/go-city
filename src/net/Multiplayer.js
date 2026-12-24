@@ -1,3 +1,4 @@
+import { swimStateAt } from '../player/Swimming.js'; // [游泳]
 import { CanvasTexture, Group, Matrix4, Mesh, Quaternion, Sprite, SpriteMaterial, Vector3 } from 'three';
 import { CharacterModel } from '../player/CharacterModel.js';
 import { CAR_TYPES } from '../vehicles/carTypes.js';
@@ -412,7 +413,9 @@ class Avatar {
       this.fake.hasMoveInput = speed > 0.3;
       if (speed > 0.3) this.fake.moveDirection.set(v.x / speed, 0, v.z / speed);
       else this.character.setFacing(s.yaw ?? 0);
+      this.fake.swim = swimStateAt(this.water, p, this.fake.hasMoveInput); // [游泳] 他在水裡：做游泳的動作
       this.character.update(dt, this.fake);
+      this.effects?.trail(dt, this.fake, this.character.root.rotation.y);
       if (this.weaponId) this._poseWeapon(dt);
       this.tag.position.set(p.x, p.y + 2.15, p.z);
     } else if (driving) {
@@ -907,6 +910,8 @@ export class Multiplayer {
     if (!info?.id || info.id === this.id || this.players.has(info.id)) return;
     this._carsTimer = Math.min(this._carsTimer ?? 0, 0.5);
     const avatar = new Avatar(this.game.scene, info);
+    avatar.water = this.game.water; // [游泳]
+    avatar.effects = this.game.waterEffects;
     this.players.set(info.id, { id: info.id, name: info.name, look: info.look ?? null, avatar });
     this._changed();
   }

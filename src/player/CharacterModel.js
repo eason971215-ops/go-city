@@ -166,6 +166,9 @@ export class CharacterModel {
     this._run = 0; // 0 走路 → 1 奔跑
     this._air = 0; // 0 地上 → 1 空中
     this._sitting = false;
+    this._swim = 0; // [游泳] 0 站著 → 1 在水裡游
+    this._crawl = 0; // [游泳] 0 原地踩水 → 1 往前游自由式
+    this._stroke = 0; // [游泳] 划水循環
     // [手機] 拿出手機（Game 每格依照 phone.isOpen 設定 holdingPhone）：右手舉到胸前，手上的手機出現
     this.holdingPhone = false;
     this._phoneHold = 0;
@@ -304,7 +307,15 @@ export class CharacterModel {
     const before = this._phase;
     this._phase = (this._phase + dt * cyclesPerSecond * Math.PI * 2) % (Math.PI * 2);
     // 腳踩到地面的瞬間（腿擺到最前面）：給腳步聲用
-    if (this._move > 0.35 && player.onGround) {
+    // [游泳] 趴在水面划水；每划一下也算一步（聲音用）
+    const swim = player.swim?.active;
+    this._swim = damp(this._swim, swim ? 1 : 0, swim ? 7 : 9, dt);
+    if (this._swim < 0.002) this._swim = 0;
+    this._crawl = damp(this._crawl, swim && speed > 0.6 ? 1 : 0, 4, dt);
+    const strokeBefore = this._stroke;
+    this._stroke = (this._stroke + dt * (2.6 + speed * 0.75)) % (Math.PI * 2);
+    if (swim && speed > 0.6 && (this._stroke < strokeBefore || (strokeBefore < Math.PI && this._stroke >= Math.PI))) this.steps++;
+    if (!swim && this._move > 0.35 && player.onGround) {
       for (const mark of STEP_MARKS) {
         const crossed = this._phase >= before ? before < mark && mark <= this._phase : mark > before || mark <= this._phase;
         if (crossed) this.steps++;
@@ -366,7 +377,7 @@ export class CharacterModel {
       spreadR = lerp(spreadR, 0.12, torch);
     }
 
-    const umbrella = (this._umbrellaHold ?? 0) * (1 - air);
+    const umbrella = (this._umbrellaHold ?? 0) * (1 - air) * (1 - this._swim);
     let spreadL = spread;
     if (umbrella > 0.01) {
       shoulderL = lerp(shoulderL, 0.25, umbrella);
@@ -390,6 +401,43 @@ export class CharacterModel {
     const bob = move * (0.02 + 0.045 * run) * s * s * (1 - air);
     this.body.position.y = HIP_HEIGHT - bob + idle * breath * 0.004;
     this.torso.rotation.set(-(0.05 * move + 0.2 * run) + idle * breath * 0.012 - air * 0.08, s * 0.1 * move, 0);
+    if (this._swim > 0) this._poseSwim();
+    else if (this.body.rotation.x !== 0) this.body.rotation.x = 0;
+  }
+
+  /** [游泳] 停著：直立踩水、雙手在水面劃開；往前：趴平游自由式，雙手輪流划、雙腳打水、身體左右轉 */
+  _poseSwim() {
+    const w = this._swim;
+    const crawl = this._crawl;
+    const t = this._time;
+    const mix = (rotation, axis, tread, stroke) => {
+      rotation[axis] = lerp(rotation[axis], lerp(tread, stroke, crawl), w);
+    };
+    const arm = (part, side, phase) => {
+      // 自由式：手從頭前面（π）往下划到大腿（0），再從水面上（負的）甩回前面
+      const angle = Math.PI - phase;
+      const lifted = Math.max(0, -Math.sin(angle)); // 手在水面上往前甩的那一半
+      const scull = Math.sin(t * 3.1);
+      const target = lerp(0.95 + 0.12 * scull, angle, crawl);
+      part.shoulder.rotation.x = lerp(part.shoulder.rotation.x, target, w);
+      mix(part.shoulder.rotation, 'z', side * (0.75 + 0.3 * scull), side * (0.1 + 0.4 * lifted));
+      mix(part.elbow.rotation, 'x', 0.75, 0.15 + 0.95 * lifted + 0.35 * Math.max(0, Math.sin(angle)));
+    };
+    arm(this.leftArm, -1, this._stroke);
+    arm(this.rightArm, 1, (this._stroke + Math.PI) % (Math.PI * 2));
+    const kick = Math.sin(this._stroke * 3);
+    const pedal = Math.sin(t * 3.4);
+    mix(this.leftLeg.hip.rotation, 'x', 0.5 + 0.4 * pedal, kick * 0.24);
+    mix(this.rightLeg.hip.rotation, 'x', 0.5 - 0.4 * pedal, -kick * 0.24);
+    mix(this.leftLeg.knee.rotation, 'x', -0.85 - 0.35 * pedal, -0.16 - 0.16 * kick);
+    mix(this.rightLeg.knee.rotation, 'x', -0.85 + 0.35 * pedal, -0.16 + 0.16 * kick);
+    const roll = Math.sin(this._stroke) * 0.32;
+    this.body.rotation.x = -1.42 * crawl * w;
+    this.body.position.y = lerp(this.body.position.y, lerp(HIP_HEIGHT, 1.24, crawl), w);
+    mix(this.torso.rotation, 'x', 0.05, 0.1);
+    mix(this.torso.rotation, 'y', 0, roll);
+    this.head.rotation.x = 0.75 * crawl * w; // 抬頭看前面
+    this.head.rotation.y -= roll * crawl * w * 0.7;
   }
 
   /** 坐姿：大腿往前平放、小腿垂下、手放在腿上 */

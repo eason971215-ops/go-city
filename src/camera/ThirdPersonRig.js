@@ -44,7 +44,7 @@ export class ThirdPersonRig {
     const p = player.position;
 
     // 鏡頭繞著角色胸口的高度轉；踏上人行道時平滑上升
-    const targetY = p.y + this.pivotHeight;
+    const targetY = p.y + this.pivotHeight + (player.swim?.active ? 0.55 : 0); // [游泳] 水面上看得到人
     if (this._pivotY === null || Math.abs(targetY - this._pivotY) > 2) this._pivotY = targetY;
     else this._pivotY = damp(this._pivotY, targetY, player.onGround ? 14 : 22, dt);
     const pivotY = this._pivotY;

@@ -6,6 +6,7 @@ import { PARK, RoadArea } from './RoadWidening.js';
 import { staticMesh } from '../../utils/meshes.js';
 import { createRandom } from '../../utils/random.js';
 import { WALK_CLEAR } from '../region/lowDecks.js';
+import { applyWater } from '../water/waterMaterial.js'; // [水面]
 
 const REGION = 480; // 分區大小（公尺）：看不到的那一區整塊不畫
 export const CURB = 0.15; // 人行道高出路面多少
@@ -183,7 +184,7 @@ export function createRoadMaterials(textures) {
     lawns: layerMaterial(2, { map: textures.grass, roughness: 0.95, vertexColors: true }),
     paved: layerMaterial(1, { map: textures.asphalt, roughness: 0.9, vertexColors: true }),
     plain: layerMaterial(1, { map: textures.terrainDetail, roughness: 0.95, vertexColors: true }),
-    waters: layerMaterial(3, { color: '#3e6f7e', roughness: 0.06, metalness: 0.15 }),
+    waters: applyWater(layerMaterial(3, { color: '#3e6f7e', roughness: 0.06 })), // [水面]
   };
 }
 

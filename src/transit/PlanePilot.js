@@ -80,15 +80,22 @@ export class PlanePilot {
     this.checklist.className = 'plane-checklist';
     this.checklist.hidden = true;
     this.checklist.addEventListener('pointerdown', (event) => {
-      const btn = event.target.closest('[data-sw]');
+      const btn = event.target.closest('[data-sw], [data-list]');
       if (!btn) return;
       event.preventDefault();
       event.stopPropagation();
+      if (btn.dataset.list) {
+        this._listOpen = btn.dataset.list === 'open'; // 手機：打開／收起檢查表
+        this._listVersion = -1;
+        return;
+      }
       if (this.plane) this.press(btn.dataset.sw);
       else this.game.multiplayer?.planes?.press(btn.dataset.sw); // [副駕駛] 幫機長按
     });
     (document.getElementById('hud') ?? document.body).appendChild(this.checklist);
     this._listVersion = -1;
+    this._listOpen = false; // 手機：檢查表平常收成小按鈕，點了才打開
+    this._listDone = false;
   }
 
   /** [飛機啟動] 抬頭起飛要多快（看襟翼） */
@@ -143,10 +150,16 @@ export class PlanePilot {
   _updateChecklist(sys = this.sys, show = Boolean(this.plane) && !this.scene && !(this.airborne && this.sys.running) && this.game.playing, title = '啟動檢查表') {
     const el = this.checklist;
     if (el.hidden === show) el.hidden = !show;
-    const key = `${title}|${sys.version}`;
+    const touch = this.game.touchMode;
+    const key = `${title}|${sys.version}|${touch}|${sys.autoRunning}`;
+    if (!show) this._listOpen = false;
     if (!show || this._listVersion === key) return;
     this._listVersion = key;
-    const touch = this.game.touchMode;
+    if (touch) {
+      this._drawTouchList(sys, title);
+      return;
+    }
+    el.classList.remove('is-mini', 'is-open');
     const mark = { on: '✔', busy: '…', off: '○', blocked: '－' };
     const rows = SWITCHES.map((sw) => {
       const st = sys.status(sw.id);
@@ -154,6 +167,29 @@ export class PlanePilot {
     }).join('');
     const auto = sys.autoRunning ? '自動檢查中…' : '自動檢查（照順序全部打開）';
     el.innerHTML = `<b>${title}</b>${rows}<button type="button" class="pc-row pc-auto" data-sw="auto"><kbd>9</kbd><span>${auto}</span></button><small class="pc-tip">${touch ? '點一下開關' : '按數字鍵 1～9，或按住滑鼠右鍵看頭頂、操縱台的開關，對準按 E'}</small>`;
+  }
+
+  /** 手機、平板：檢查表收成小按鈕（不擋駕駛艙）；點「檢查表」才打開，全部打勾後自動收起來 */
+  _drawTouchList(sys, title) {
+    const el = this.checklist;
+    const states = SWITCHES.map((sw) => sys.status(sw.id));
+    const on = states.filter((s) => s === 'on').length;
+    const done = on === SWITCHES.length;
+    const ready = done || (sys.running && !sys.autoRunning && on === SWITCHES.length - 1 && sys.park); // 只剩放開煞車
+    if (ready && !this._listDone) this._listOpen = false;
+    this._listDone = ready;
+    const open = this._listOpen;
+    el.classList.toggle('is-open', open);
+    el.classList.toggle('is-mini', !open);
+    // 最前面一顆是「下一步」：先自動啟動，引擎好了換成放開煞車，都好了就不顯示
+    const auto = !sys.running || sys.autoRunning ? `<button type="button" class="pc-row pc-auto" data-sw="auto">${sys.autoRunning ? '啟動中…' : '▶ 自動啟動'}</button>` : sys.park ? '<button type="button" class="pc-row pc-auto" data-sw="park">放開煞車</button>' : '';
+    if (!open) {
+      el.innerHTML = `${auto}<button type="button" class="pc-row pc-more${done ? ' is-done' : ''}" data-list="open">檢查表 ${done ? '✔' : `${on}/${SWITCHES.length}`}</button>`;
+      return;
+    }
+    const mark = { on: '✔', busy: '…', off: '○', blocked: '－' };
+    const rows = SWITCHES.map((sw, i) => `<button type="button" class="pc-row is-${states[i]}" data-sw="${sw.id}"><span>${sw.touch ?? sw.label}</span><i>${mark[states[i]]}</i></button>`).join('');
+    el.innerHTML = `<div class="pc-head"><b>${title}</b>${auto}<button type="button" class="pc-row pc-close" data-list="close" aria-label="收起檢查表">✕</button></div>${rows}`;
   }
 
   get active() {
@@ -267,7 +303,7 @@ export class PlanePilot {
     this._listVersion = -1;
     if (!hijack) {
       game.view = 'first'; // 一上飛機先坐在駕駛艙，看得到開關
-      game.hud.showToast(game.touchMode ? '冷艙：照左邊的檢查表一個一個點開，或點「自動檢查」' : '冷艙：照左邊的檢查表按 1～8 啟動，或按 9 自動檢查（按住滑鼠右鍵看頭頂的開關、對準按 E）｜引擎轉起來後 8 放開停留煞車、W 加油門', 7000);
+      game.hud.showToast(game.touchMode ? '冷艙：點上面的「自動啟動」，或打開「檢查表」一個一個開' : '冷艙：照左邊的檢查表按 1～8 啟動，或按 9 自動檢查（按住滑鼠右鍵看頭頂的開關、對準按 E）｜引擎轉起來後 8 放開停留煞車、W 加油門', 7000);
     }
     this.panel.hidden = false;
     this._syncPlayer();
@@ -450,8 +486,8 @@ export class PlanePilot {
     const sys = this.sys;
     if (!this.airborne && this.throttle > 0.3 && this.speed < 1 && !this._nagged) {
       this._nagged = true;
-      if (!sys.running) game.hud.showToast(game.touchMode ? '引擎還沒啟動：點左邊檢查表的「自動檢查」' : '引擎還沒啟動：按 9 自動檢查，或照 1～8 的順序', 3000);
-      else if (sys.park) game.hud.showToast(game.touchMode ? '停留煞車還拉著：點「放開停留煞車」' : '停留煞車還拉著：按 8 放開', 2600);
+      if (!sys.running) game.hud.showToast(game.touchMode ? '引擎還沒啟動：點上面的「自動啟動」' : '引擎還沒啟動：按 9 自動檢查，或照 1～8 的順序', 3000);
+      else if (sys.park) game.hud.showToast(game.touchMode ? '停留煞車還拉著：點上面的「放開煞車」' : '停留煞車還拉著：按 8 放開', 2600);
     }
     if (this.throttle < 0.1) this._nagged = false;
     this.engine.update(dt, { throttle: this.throttle, speed: this.speed, cockpit: game.view === 'first', power: (sys.eng[0] + sys.eng[1]) / 2 });
@@ -644,7 +680,7 @@ export class PlanePilot {
     this._panelTimer = 0.1;
     const kmh = Math.round(this.speed * 3.6);
     const sys = this.sys;
-    const state = !sys.running && !this.airborne ? '冷艙：照左邊的檢查表啟動引擎' : sys.park && !this.airborne ? '停留煞車拉著（8 放開）' : !this.airborne ? (this.speed > this.liftoff ? '可以起飛了：滑鼠往上（或按 ↑）抬頭' : '地面滑行') : this.speed < STALL ? '⚠ 失速！加油門、壓機頭' : !sys.running ? '⚠ 引擎沒有運轉：滑翔中' : '飛行中';
+    const state = !sys.running && !this.airborne ? (this.game.touchMode ? '冷艙：點上面的「自動啟動」' : '冷艙：照左邊的檢查表啟動引擎') : sys.park && !this.airborne ? (this.game.touchMode ? '停留煞車拉著' : '停留煞車拉著（8 放開）') : !this.airborne ? (this.speed > this.liftoff ? (this.game.touchMode ? '可以起飛了：按住「抬頭」' : '可以起飛了：滑鼠往上（或按 ↑）抬頭') : '地面滑行') : this.speed < STALL ? '⚠ 失速！加油門、壓機頭' : !sys.running ? '⚠ 引擎沒有運轉：滑翔中' : '飛行中';
     this.panel.innerHTML = `<b>GO 航空 客機</b><span>時速 ${kmh} 公里</span><span>高度 ${Math.max(0, Math.round(height))} 公尺</span><span>油門 ${Math.round(this.throttle * 100)}%</span><em>${state}</em><small>W/S 油門・A/D 轉彎・滑鼠上下 機頭・空白鍵 煞車・V 視角・${this.airborne ? 'F 跳傘' : 'F 下飛機'}</small>`;
     this.panel.classList.toggle('warn', this.airborne && this.speed < STALL);
     this.panel.hidden = this.game.view === 'first'; // [駕駛艙] 駕駛艙視角看儀表板就好（右邊的螢幕不會被擋住）

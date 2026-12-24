@@ -71,11 +71,14 @@ export async function buildXinyiWorld(world, report) {
   const dug = digHoles(world.tunnelCuts?.quads); // [北台灣隧道] 隧道的引道：地面挖開
   if (dug) world.root.traverse((o) => /^Terrain/.test(o.name) && dug.cut(o));
 
+  world.waterAreas = map.areas.filter((a) => a.kind === 'water').map((a) => a.ring); // [水面] 游泳、倒影用
+
   await report(0.26, '整理道路網與路口…');
   const ramps = world.lowDecks; // [北台灣] 高架道路的匝道經過的地方：不畫停車格
   const taken = ramps && ((x, z) => ramps.covers(x, z, WALK_CLEAR, 1.2, ON_GROUND));
   const graph = new RoadGraph(map, { widen: true, taken }); // [路寬] 太窄的路依兩旁空間加寬
   world.graph = graph;
+  world.waterPaths = map.walks.filter((w) => !(w.layer > 0) && !w.bridge); // [水面] 水池上的步道可以站
   const groundedParts = groundFloatingParts(map.buildings); // [建築] 先補到地面，下一步才會一起避開馬路
   // 建築不能蓋到馬路上：和車道重疊的牆往後推，被道路穿過的低矮建築拿掉
   const clearance = clearBuildingsFromRoads(map.buildings, graph);

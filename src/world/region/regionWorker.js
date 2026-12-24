@@ -10,6 +10,7 @@ import { clearTileBuildings, laneLayout } from './streetWindow.js';
 import { dashed, densify, frames, Geo, hex, NoGeo, strip } from './workerGeo.js';
 import { CUT, cutMesh, cutPacked, isSunken, prepareTunnels, WALL_GAP } from './tunnelShape.js';
 import { buildTunnels } from './tunnelMesh.js';
+import { waterMap } from '../water/waterMap.js'; // [水面]
 import { slab, THICK } from './lowDecks.js';
 
 let TEX = 512; // 地表貼圖每格 512 × 512 像素（約 2 公尺一個像素；手機 256）
@@ -1142,6 +1143,8 @@ function buildTile(tile) {
   transfer.push(lines.buffer);
   const wet = waterMask(tile);
   if (wet) transfer.push(wet.buffer);
+  const water = ground ? waterMap(tile, cfg, TEX) : null; // [水面]
+  if (water) transfer.push(water.mask.buffer, water.flow.buffer);
   return {
     result: {
       type: 'tile',
@@ -1170,6 +1173,7 @@ function buildTile(tile) {
       decks,
       lines,
       wet,
+      water,
       stats: { buildings: out.buildingCount, roads: tile.roads.length, ms: out.ms },
     },
     transfer,
