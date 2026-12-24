@@ -241,6 +241,9 @@ export class JobSystem {
   }
 
   _jobItems(p) {
+    if (this.spots && !this.spots.inside(p.x, p.z)) {
+      return [{ label: '這附近沒有工作', detail: '計程車、外送、快遞、公車和任務都在信義區：打開地圖（M）導航回信義區就能接工作', disabled: true }];
+    }
     const items = [];
     const near = (type) => this._nearestVehicle(type, p);
     // 計程車

@@ -18,7 +18,13 @@ import { TrafficLights } from '../traffic/TrafficLights.js';
 import { TrafficSystem, planTrafficCars } from '../traffic/TrafficSystem.js';
 import { PedestrianSystem } from '../pedestrians/PedestrianSystem.js';
 import { OsmPedestrianSystem, OsmWalks } from '../pedestrians/OsmPedestrianSystem.js';
+import { RegionWalks } from '../pedestrians/RegionWalks.js';
 import { OsmRoadNetwork } from '../traffic/OsmRoadNetwork.js';
+import { keepOffPits } from '../traffic/pitLanes.js'; // [北台灣隧道]
+import { clearTracks } from '../world/xinyi/clearTracks.js'; // [車流]
+import { RegionLanes } from '../traffic/RegionLanes.js'; // [北台灣]
+import { markLowLanes } from '../world/region/lowDecks.js'; // [北台灣]
+import { RegionSignals } from '../traffic/RegionSignals.js'; // [北台灣]
 import { DayNight } from '../world/DayNight.js';
 import { NightLights } from '../world/NightLights.js';
 import { Weather } from '../world/Weather.js';
@@ -54,6 +60,8 @@ import { findHome, pickHome, isApartment, HOME_RULE } from '../game/Home.js';
 import { findOutfit, lookColors } from '../game/Outfits.js';
 import { Garage } from '../game/Garage.js'; // [消費] 車行、機車行買的車
 import { Belongings } from '../game/Belongings.js'; // [我的東西]
+import { missingHome, restoreHomes } from '../game/farHomes.js'; // [北台灣] 在信義區外面買的房子
+import { farParking } from '../world/region/farCurb.js'; // [北台灣] 自己的車在信義區外面停哪裡
 import { Teleporter } from '../game/Teleporter.js'; // [傳送陣] 兌換碼的傳送陣：在大地圖點哪裡就傳送到哪裡
 import { OnlineShop } from '../game/OnlineShop.js'; // [網購]
 import { Festivals } from '../game/Festivals.js'; // [節日活動] 跨年煙火
@@ -86,6 +94,8 @@ const WASTED_RESPAWN = 1.8; // 昏倒後畫面全暗時，把玩家送到醫院
 const WASTED_END = 3.6; // 畫面亮回來
 const FADE_OUT = 0.3; // 進出建築：畫面先變黑（秒）
 const FADE_IN = 0.15; // 換好場景之後過多久可以再動
+const OUTSIDE_WAIT = 20; // [北台灣] 走出建築：外面的地圖還沒載入時最多等幾秒（畫面先黑著）
+const OUTSIDE_NOTE = 2; // 等這麼久就告訴玩家
 
 const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 /** 地圖資料裡的名稱放進 HTML 之前要先跳脫（資料來自網路，不能信任） */
@@ -171,6 +181,7 @@ export class Game {
     this._doorPoint = { x: 0, y: 0, z: 0 };
     this._home = null; // 玩家的家（world.doors 裡的一個門；棋盤城市沒有）
     this._welcome = null; // 第一次按「開始」時顯示的提示（家在哪裡）
+    this._carsDue = []; // [北台灣] 要停到家附近的車，等那裡的街道載入
   }
 
   async start() {
@@ -252,16 +263,20 @@ export class Game {
     });
     await this.world.build((progress, text) => step(0.12 + progress * 0.74, text));
     if (this.world.region) this.renderer.localClippingEnabled = true; // [北台灣] 信義區的東西只畫在信義區範圍裡（外面是北台灣的格子）
-    if (this.world.map) hud.setMap(`${this.world.map.name}（真實街道與地形）`, `${this.world.map.attribution} · 地形：AWS Terrain Tiles`);
+    if (this.world.map) {
+      const houses = this.world.region ? ' · 部分房子：3D-GloBFP（Che et al. 2024，CC BY 4.0）' : ''; // [北台灣] OpenStreetMap 沒有的房子（授權規定要標示）
+      hud.setMap(`${this.world.map.name}（真實街道與地形）`, `${this.world.map.attribution}${houses} · 地形：AWS Terrain Tiles`);
+    }
     hud.setDoorsAvailable(Boolean(this.world.doorIndex)); // 有店家門口的地圖才顯示 E 鍵說明
 
     await step(0.87, '停放路邊車輛、安排車流、紅綠燈與行人…');
     const { world } = this;
     const collision = world.collision;
-    const groundHeightAt = (x, z) => world.groundHeightAt(x, z);
+    const groundHeightAt = (x, z, maxTop) => world.groundHeightAt(x, z, maxTop); // maxTop：[北台灣隧道]
     const spawn = world.spawnPoint;
     // 玩家的家：每次打開遊戲都從家門口出發（第一次玩時在出生點附近隨機給一間住宅）
     this._home = world.doorIndex ? this._setupHome(spawn) : null;
+    if (this._home?.region) await this._loadAround(this._home, () => step(0.87, '讀取你家附近的地圖…')); // [北台灣] 家在信義區外面
     const start = this._home
       ? this._doorSpot(this._home)
       : { x: spawn.x, y: collision.topAt(spawn.x, spawn.z, 1, groundHeightAt(spawn.x, spawn.z)), z: spawn.z, yaw: spawn.yaw };
@@ -316,13 +331,22 @@ export class Game {
     if (xinyi) {
       // 真實地圖：依照真實道路的車道、路口與人行道跑車流、紅綠燈和行人
       // 燈桿四周 0.4 公尺都要是人行道（不會立在路緣上、更不會在車道上）
-      const onWalk = (x, z) => world.sidewalks.topOffset(x, z) >= 0;
+      const inCore = (x, z) => !world.region || (x > world.region.core.minX && x < world.region.core.maxX && z > world.region.core.minZ && z < world.region.core.maxZ);
+      const onWalk = (x, z) => (inCore(x, z) ? world.sidewalks.topOffset(x, z) : world.region.streets?.topOffset(x, z) ?? -1) >= 0; // [北台灣] 外面的人行道
       const offRoad = (x, z) => !(world.roadArea?.depthFlat(x, z).depth > -0.4); // [路面] 也不能伸進任何一條路的車道
       const onSidewalk = (x, z) => offRoad(x, z) && onWalk(x, z) && onWalk(x + 0.4, z) && onWalk(x - 0.4, z) && onWalk(x, z + 0.4) && onWalk(x, z - 0.4);
-      this.roads = new OsmRoadNetwork(world.graph, { onSidewalk, isWalk: onWalk });
+      // [北台灣] 信義區邊界的切口、高架道路的匝道：接到外面的路
+      const gate = (j) => world.map.edgeNodes.has(j.node) || world.map.rampNodes.has(j.node);
+      this.roads = new OsmRoadNetwork(world.graph, { onSidewalk, isWalk: onWalk, gates: world.region ? gate : null });
+      if (world.region) keepOffPits(this.roads, world.tunnelCuts?.quads); // [北台灣隧道] 地下道旁邊的車道讓開擋土牆
       this.roads.markParked(parked); // 被路邊停車擋住的車道，AI 不開進去
+      world.stats.tracks = clearTracks(world, this.roads); // [車流] 站在車子穿過路口的路線上的路燈、樹拿掉
+      if (world.lowDecks && markLowLanes(this.roads.lanes, world.lowDecks)) this.roads.refreshCore(); // [北台灣] 上面的匝道太低
+      if (world.region) world.graph.elsewhere = farParking(world.region, this.roads); // [北台灣]
       this.parkedCars = new ParkedCars({ graph: world.graph, vehicles: this.vehicles, footprints: world.footprints, collision, seed: config.seed + 311 }); // [路寬] 路邊停車格
       parked.forEach((entry, k) => entry.bay && this.parkedCars.add(this.vehicles.cars[k], entry.bay));
+      world.region?.streets?.listen({ add: (t) => this.parkedCars.addTile(t), remove: (t) => this.parkedCars.removeTile(t) }); // [北台灣] 信義區外面的停車格
+      const lanes = world.region?.streets ? new RegionLanes({ network: this.roads, streets: world.region.streets, core: world.region.core }) : null; // [北台灣] 信義區外面的車道
       this._clearParking = () => this.vehicles.cars.forEach((car) => (car.custom || car.pool === 'owned') && this.parkedCars.clearAhead(car));
       if (this._home) this.playerCar.respawnNear(start.x, start.z); // 超跑停到家門口附近的路邊（用 [V12 超跑] 的重生方法）
       this.p1Car.respawnNear(start.x, start.z, false); // [P1 超跑] 油電超跑也停到附近的路邊（V12 超跑先停）
@@ -335,7 +359,15 @@ export class Game {
         heightAt: (x, z) => this.vehicles.heightAt(x, z, groundHeightAt(x, z) + 0.5), // 站在人行道上
         timing: traffic.signals,
         seed: config.seed + 404,
+        low: world.lowDecks,
       });
+      let walks = new OsmWalks(world.graph, this.roads, { surface: world.sidewalks, heightAt: groundHeightAt, runs: world.sidewalkRuns });
+      if (world.region?.streets) {
+        // [北台灣] 信義區外面的紅綠燈、行人的路線（跟著附近的街道載入、拆掉）
+        const { streets, core } = world.region;
+        new RegionSignals({ lights: this.trafficLights, lanes, streets, collision });
+        walks = new RegionWalks({ core: walks, lanes, streets, bounds: core });
+      }
       this.trafficLights.update(this.clock);
       this.traffic = new TrafficSystem({
         vehicles: this.vehicles,
@@ -354,7 +386,7 @@ export class Game {
         collision,
         config: config.pedestrians,
         seed: config.seed + 707,
-        walks: new OsmWalks(world.graph, this.roads, { surface: world.sidewalks, heightAt: groundHeightAt, runs: world.sidewalkRuns }),
+        walks,
       });
       this.pedestrians.populate(start);
     } else {
@@ -420,6 +452,7 @@ export class Game {
       streetLights: world.layout.streetLights,
       vehicles: this.vehicles,
       curbHeight: xinyi ? CURB - ROAD_SURFACE_Y : config.city.curbHeight, // 人行道比路面高多少
+      streets: world.region?.streets ?? null, // [北台灣] 信義區外面的路燈
     });
     this.weather = new Weather({
       scene: this.scene,
@@ -477,7 +510,7 @@ export class Game {
 
     const cam = config.camera;
     // 鏡頭不能鑽到地面以下：地形，或鏡頭下方的高架橋面
-    const cameraGround = (x, z, below = Infinity) => Math.max(groundHeightAt(x, z), collision.surfaceTop(x, z, below));
+    const cameraGround = (x, z, below = Infinity) => Math.max(groundHeightAt(x, z, below), collision.surfaceTop(x, z, below));
     this.firstPersonRig = new FirstPersonRig(this.camera, {
       eyeHeight: config.player.eyeHeight,
       stepHeight: config.player.stepHeight,
@@ -663,7 +696,7 @@ export class Game {
 
     this._updateCamera(dt);
     this._updateDetailCulling(); // [大地圖] 遠的地方不畫小東西（行道樹、路燈、水塔…）
-    if (!this.interiors.active) this.world.region?.update(this.camera.position.x, this.camera.position.z); // [北台灣] 載入附近的地圖格子、拆掉遠的
+    this._updateRegion(); // [北台灣] 載入附近的地圖格子、拆掉遠的
     if (!this.interiors.active) this.world.buildingDetails?.update(this.camera, this.quality.level); // [建築細節] 玩家附近的公寓：立體的鐵窗、陽台、冷氣（走遠了拆掉）
     this._updateCockpit(dt);
     this.playerCar.update(dt); // [V12 超跑] 發動／熄火、儀表、車燈、引擎聲（要在 _updateAudio 之前）
@@ -738,7 +771,7 @@ export class Game {
       this.interiors.update(dt, player);
       this._nearbyVehicle = null;
       this._nearbyDoor = null;
-      if (!this._busy && this.interiors.isWalkingOut(player)) this._startTransition(() => this._exitInterior());
+      if (!this._busy && this.interiors.isWalkingOut(player)) this._leaveRoom();
       return;
     }
     this._nearbyVehicle = this.vehicles.findEnterable(p.x, p.z, this.config.vehicle.enterDistance, p.y);
@@ -1103,7 +1136,7 @@ export class Game {
       if (!station) return;
       v.x = 0;
       v.z = 0;
-      if (station.action === 'exit') this._startTransition(() => this._exitInterior());
+      if (station.action === 'exit') this._leaveRoom();
       else this.shops.openStation(station, this.interiors.door);
       return;
     }
@@ -1117,10 +1150,10 @@ export class Game {
 
   // ---------- 進出建築 ----------
 
-  /** 進出建築：畫面先變黑，換好場景再亮回來 */
-  _startTransition(action) {
+  /** 進出建築：畫面先變黑，換好場景再亮回來。[北台灣] ready：回傳 false 時畫面先黑著等 */
+  _startTransition(action, ready = null) {
     if (this._transition) return;
-    this._transition = { timer: 0, action, done: false };
+    this._transition = { timer: 0, action, ready, done: false, told: false };
     this.hud.setFade(true);
   }
 
@@ -1128,7 +1161,15 @@ export class Game {
     const t = this._transition;
     t.timer += dt;
     if (!t.done && t.timer >= FADE_OUT) {
+      if (t.ready && t.timer < OUTSIDE_WAIT && !t.ready()) {
+        if (!t.told && t.timer > OUTSIDE_NOTE) {
+          t.told = true;
+          this.hud.showToast('外面的地圖還在載入，再等一下…', 3000);
+        }
+        return;
+      }
       t.done = true;
+      t.timer = FADE_OUT;
       t.action();
       this.hud.setFade(false);
     }
@@ -1188,6 +1229,52 @@ export class Game {
       this._leaveInterior();
       if (!this._enterInterior(door, { variant })) this._placePlayer(this._doorSpot(door));
     });
+  }
+
+  /** [北台灣] 走出去：外面的地圖還沒載入（剛傳送回外縣市的家）就等一下 */
+  _leaveRoom() {
+    const { door } = this.interiors;
+    this._startTransition(() => this._exitInterior(), () => !door || this._readyAt(door));
+  }
+
+  /** [北台灣] 這扇門外面的地圖載入好了沒（信義區裡面一直都是好的） */
+  _readyAt(door) {
+    const { region } = this.world;
+    return !door.region || !region?.ready || region.settledAt(door.ax, door.az);
+  }
+
+  /** [北台灣] 遊戲開始前：先把這扇門附近的地圖載入好（最多等 25 秒） */
+  async _loadAround(door, paint) {
+    const until = performance.now() + 25000;
+    while (!this._readyAt(door) && performance.now() < until) {
+      for (let k = 0; k < 8; k++) this.world.region.update(door.ax, door.az, door.y);
+      await paint();
+    }
+  }
+
+  /** [北台灣] 每格畫面：載入鏡頭附近的地圖；在室內時載入門口附近的（走出去就看得到） */
+  _updateRegion() {
+    const { region } = this.world;
+    if (!region) return;
+    const p = this.interiors.active ? this._worldPosition() : this.camera.position;
+    region.update(p.x, p.z, p.y);
+    if (!this._carsDue.length) return;
+    this._carsDue = this._carsDue.filter(({ door, park }) => {
+      if (!this._readyAt(door)) return true;
+      park();
+      return false;
+    });
+  }
+
+  /** 自己的車停到這扇門附近的路邊；[北台灣] 那裡的地圖還沒載入就等載入好再停 */
+  _parkAt(door, { svj = true, p1 = true, announce = true } = {}) {
+    const park = () => {
+      const spot = this._doorSpot(door);
+      if (svj) this.playerCar.respawnNear(spot.x, spot.z); // [V12 超跑]
+      if (p1) this.p1Car.respawnNear(spot.x, spot.z, announce); // [P1 超跑]
+    };
+    if (this._readyAt(door)) park();
+    else this._carsDue.push({ door, park });
   }
 
   /** 走出建築：回到門外，面向外面 */
@@ -1322,8 +1409,12 @@ export class Game {
       spot = { x: s.x, y: world.collision.topAt(s.x, s.z, 1, world.groundHeightAt(s.x, s.z)), z: s.z, yaw: s.yaw };
     }
     this._placePlayer(spot);
-    this.playerCar.respawnNear(spot.x, spot.z); // [V12 超跑] 每次重生，超跑都停在附近的路邊
-    this.p1Car.respawnNear(spot.x, spot.z); // [P1 超跑] 油電超跑也是
+    // 每次重生，兩台超跑都停在附近的路邊
+    if (home) this._parkAt(home);
+    else {
+      this.playerCar.respawnNear(spot.x, spot.z); // [V12 超跑]
+      this.p1Car.respawnNear(spot.x, spot.z); // [P1 超跑]
+    }
     if (home) return this._enterInterior(home, { wake: true }) ? '家裡' : '家門口';
     return hospital ? hospital.name : '出生點附近';
   }
@@ -1363,7 +1454,15 @@ export class Game {
       }
       return door;
     };
+    restoreHomes(world, data.homes); // [北台灣] 在信義區外面買的房子
     const saved = findHome(world, this.life.home);
+    const lost = saved ? null : missingHome(this.life);
+    if (lost) {
+      // [北台灣] 家在信義區外面，可是這次北台灣的地圖讀不到：先從信義區的房子出發，存檔不動（下次還是原本的家）
+      const other = (data.homes ?? []).map((item) => findHome(world, item.id)).find(Boolean) ?? pickHome(world, near, { apartmentsOnly: true });
+      this._welcome = `你的家（${lost.door.road || '信義區外面'}）附近的地圖這次讀不到，先從信義區出發；重新整理網頁再試一次`;
+      return other;
+    }
     this._sortHomes(saved, near);
     if (saved && (data.homeRule === HOME_RULE || isApartment(saved))) {
       this._welcome = this._homeReturned ?? welcomeBack(saved);
@@ -1427,6 +1526,7 @@ export class Game {
 
   /** [我的房子] 小地圖、大地圖上的家 */
   _refreshHomeMarkers() {
+    restoreHomes(this.world, this.life.data.homes); // [北台灣] 剛在信義區外面買的房子：走遠了也要留著
     if (!this.minimap) return;
     const home = this._home;
     this.minimap.home = home ? { x: home.ax, z: home.az, color: '#ffb02e', label: '家' } : null;
@@ -1509,16 +1609,14 @@ export class Game {
   /** [P1 超跑] 家裡的鑰匙架：把 V8 油電超跑叫到家門口附近的路邊 */
   _summonP1() {
     if (!this._home || !this.p1Car?.car) return false;
-    const spot = this._doorSpot(this._home);
-    this.p1Car.respawnNear(spot.x, spot.z, false);
+    this._parkAt(this._home, { svj: false, announce: false });
     return true;
   }
 
   /** 家裡的鑰匙架：把超跑叫到家門口附近的路邊 */
   _summonCar() {
     if (!this._home || !this.playerCar.car) return false;
-    const spot = this._doorSpot(this._home);
-    this.playerCar.respawnNear(spot.x, spot.z); // 用 [V12 超跑] 的重生方法：停到附近的路邊、熄火、加滿油
+    this._parkAt(this._home, { p1: false }); // 用 [V12 超跑] 的重生方法：停到附近的路邊、熄火、加滿油
     return true;
   }
 
@@ -1701,7 +1799,9 @@ export class Game {
   _updateTimeOfDay(dt) {
     const { dayNight, weather } = this;
     if (this.sync.weather) this.liveWeather.update(); // [即時天氣] 時間到了（每 10 分鐘）才會真的去抓；關掉同步時不抓
-    weather.update(dt, { camera: this.camera, lights: dayNight.lights, running: this.playing });
+    const eye = this.camera.position;
+    const covered = (this.world.region?.tunnels?.tubeAt(eye.x, eye.y, eye.z) ?? null) !== null; // [北台灣隧道] 隧道裡面不會下雨
+    weather.update(dt, { camera: this.camera, lights: dayNight.lights, running: this.playing, covered });
     const hourBefore = dayNight.hour;
     const fast = this.playing && !this._busy && this.input.isDown('KeyT');
     if (fast && this.sync.time) {
@@ -1726,7 +1826,7 @@ export class Game {
     const ahead = driving ? 10 : 5;
     const yaw = this._worldYaw(this.camera.rotation.y);
     this._lightFocus.set(target.x - Math.sin(yaw) * ahead, target.y, target.z - Math.cos(yaw) * ahead);
-    this.nightLights.update(dayNight.lights, driving ? this.vehicle : null, this._lightFocus, weather.wetness);
+    this.nightLights.update(dayNight.lights, driving ? this.vehicle : null, this._lightFocus, weather.wetness, target);
   }
 
   // ---------- 任務與小地圖 ----------

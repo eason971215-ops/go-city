@@ -67,7 +67,7 @@ export class CharacterMotor {
 
   /** 腳下的地面高度：地形，或頂面不高於 maxTop 的方塊（例如人行道） */
   groundHeight(x, z, maxTop, probeRadius) {
-    let ground = this.groundHeightAt(x, z);
+    let ground = this.groundHeightAt(x, z, maxTop); // maxTop：[北台灣隧道] 人在隧道裡面
     const surface = this.collision.surfaceTop(x, z, maxTop); // 高架橋、匝道
     if (surface > ground) ground = surface;
     this.collision.query(x - probeRadius, z - probeRadius, x + probeRadius, z + probeRadius, _nearby);
@@ -99,6 +99,7 @@ export class CharacterMotor {
     v.y -= this.gravity * dt;
     const previousY = p.y;
     p.y += v.y * dt;
+    if (v.y > 0) this._bumpHead(body, previousY); // [北台灣隧道] 跳起來頂到天花板
 
     // 3) 找出腳下的地面：地形或可以站上去的方塊頂面
     const ground = this.groundHeight(p.x, p.z, Math.max(previousY, p.y) + this.stepHeight, body.radius * 0.5);
@@ -132,7 +133,7 @@ export class CharacterMotor {
 
       for (const box of _nearby) {
         if (box.maxY <= stepTop) continue; // 夠低，可以直接踏上去
-        if (box.minY >= head) continue; // 在頭頂上方
+        if (box.minY >= head || box.tag === 'ceiling') continue; // 在頭頂上方
         if (box.obb) {
           // 斜的牆：和撞到車子的算法一樣
           const hit = circleVsObb(box.obb, p.x, p.z, r, _hit);
@@ -185,6 +186,18 @@ export class CharacterMotor {
         }
       }
       if (!pushed) break;
+    }
+  }
+
+  /** 往上跳時碰到天花板：停在天花板下面，開始往下掉 */
+  _bumpHead(body, previousY) {
+    const p = body.position;
+    this.collision.query(p.x, p.z, p.x, p.z, _nearby);
+    for (const box of _nearby) {
+      if (box.tag !== 'ceiling' || box.minY < previousY + body.height - 0.3 || box.minY > p.y + body.height) continue;
+      if (box.obb && distanceToObb(box.obb, p.x, p.z) > 0) continue;
+      p.y = Math.max(previousY, box.minY - body.height);
+      body.velocity.y = 0;
     }
   }
 

@@ -12,6 +12,9 @@ import { createWriteStream, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { blockKind, parseBlock, readBlocks } from './pbf.mjs';
 
+/** 標籤看起來像在地下（layer 是負的、還在蓋），其實在地面上的：瑞芳、三姓橋、基隆（北站）、雪隧文物館、海山漁港、機車停車場＆公車站 */
+const ABOVE_GROUND = new Set([193622251, 428129076, 1069178919, 678061149, 1420300335, 337356919]);
+
 const input = resolve(process.argv[2] ?? 'data/raw-north/osm/taiwan-latest.osm.pbf');
 const outDir = resolve(process.argv[3] ?? 'data/raw-north/features');
 mkdirSync(outDir, { recursive: true });
@@ -145,7 +148,9 @@ for (let i = 1; i < count; i++) {
 }
 
 function pointKind(t) {
-  if (t.highway === 'traffic_signals') return 'signal';
+  if (t.highway === 'traffic_signals' || t.crossing === 'traffic_signals') return 'signal';
+  if (t.highway === 'crossing') return 'cross';
+  if (t.natural === 'tree') return 'tree';
   if (t.highway === 'bus_stop') return 'bus';
   if (t.railway === 'subway_entrance' || t.railway === 'train_station_entrance') return 'entrance';
   if (t.railway === 'station' || t.public_transport === 'station') return 'station';
@@ -222,9 +227,13 @@ for (const buf of readBlocks(input)) {
           l: num(tags.lanes) ?? 0,
           o: tags.oneway === 'yes' || tags.oneway === '1' ? 1 : tags.oneway === '-1' ? -1 : hw === 'motorway' || tags.junction === 'roundabout' ? 1 : 0,
           b: tags.bridge && tags.bridge !== 'no' ? 1 : 0,
-          t: tags.tunnel && tags.tunnel !== 'no' ? 1 : 0,
+          t: tags.tunnel && tags.tunnel !== 'no' && tags.tunnel !== 'building_passage' ? 1 : 0,
+          u: tags.tunnel === 'building_passage' ? 1 : 0, // 從房子底下穿過去的通道（還在地面上）
           y: num(tags.layer) ?? 0,
           w: num(tags.width) ?? 0,
+          s: tags.sidewalk ?? tags['sidewalk:both'] ?? '', // 人行道標籤
+          v: tags.service ?? '', // 服務道路的種類（parking_aisle、driveway、alley…）
+          x: /^(no|private|permit|delivery|agricultural|forestry|emergency|military)$/.test(tags.motor_vehicle ?? tags.motorcar ?? tags.vehicle ?? tags.access ?? '') ? 1 : 0, // 一般車子不能開
           id,
           p,
         });
@@ -263,8 +272,22 @@ for (const buf of readBlocks(input)) {
 }
 log(`第 3 趟：道路 ${stats.roads}、建築 ${stats.buildings}、面 ${stats.areas}、線 ${stats.lines}；多邊形的 way ${memberGeom.size}`);
 
+/** 整棟都在地下的建築（地下街、捷運地下車站）：不能畫在地面上 */
+function underground(tags, id) {
+  if (ABOVE_GROUND.has(id)) return false;
+  const name = tags['name:zh'] ?? tags.name ?? '';
+  if (tags.location === 'underground' || /地下街/.test(name) || (/地下停車場$/.test(name) && !/大樓|暨/.test(name))) return true;
+  const levels = String(tags.level ?? '').split(/[;,]/).map((v) => v.trim()).filter(Boolean);
+  if (levels.length && levels.every((v) => parseFloat(v) < 0)) return true;
+  // layer 是負的：車站才算地下（一般的大樓有時候只是用 layer 表示畫在別的東西下面，例如南港展覽館）
+  const station = tags.building === 'transportation' || tags.building === 'train_station' || tags.station === 'subway' || /站$/.test(name);
+  if (num(tags.layer) < 0 && station) return true;
+  return tags.building === 'construction' && station; // 還在蓋的捷運站（萬大線都在地下）
+}
+
 function buildingInfo(tags, id, p) {
   return {
+    u: underground(tags, id) ? 1 : undefined,
     h: num(tags.height) ?? 0,
     lv: num(tags['building:levels']) ?? 0,
     mh: num(tags.min_height) ?? 0,

@@ -16,7 +16,8 @@ const _position = new Vector3();
 const _rotation = new Quaternion();
 const _matrix = new Matrix4();
 
-function createLampGeometry() {
+/** 立在人行道上的路燈：body 燈桿、head 燈頭（北台灣的街道 RegionStreets 也用） */
+export function createLampGeometry() {
   const base = new CylinderGeometry(0.17, 0.2, 0.45, 8);
   base.translate(0, 0.225, 0);
   const pole = new CylinderGeometry(0.07, 0.11, 6.5, 8);
@@ -29,12 +30,19 @@ function createLampGeometry() {
 }
 
 /** [夜間道路] 巷子牆上的路燈：一小段往牆裡伸的燈架和燈頭（沒有燈桿） */
-function createWallLampGeometry() {
+export function createWallLampGeometry() {
   const bracket = new BoxGeometry(0.07, 0.07, 1.1);
   bracket.translate(0, 4.32, 0.1);
   const head = new BoxGeometry(0.32, 0.12, 0.5);
   head.translate(0, 4.2, 0.7);
   return { body: bracket, head };
+}
+
+export function createLampMaterials() {
+  return {
+    bodyMaterial: new MeshStandardMaterial({ color: '#3a3f45', metalness: 0.6, roughness: 0.45 }),
+    headMaterial: new MeshStandardMaterial({ color: '#d9d6cc', emissive: '#ffe2a8', emissiveIntensity: 0.25, roughness: 0.4 }),
+  };
 }
 
 /**
@@ -47,13 +55,7 @@ export function buildStreetLights(lights, { collision }) {
   group.name = 'StreetLights';
   if (lights.length === 0) return group;
 
-  const bodyMaterial = new MeshStandardMaterial({ color: '#3a3f45', metalness: 0.6, roughness: 0.45 });
-  const headMaterial = new MeshStandardMaterial({
-    color: '#d9d6cc',
-    emissive: '#ffe2a8',
-    emissiveIntensity: 0.25,
-    roughness: 0.4,
-  });
+  const { bodyMaterial, headMaterial } = createLampMaterials();
   group.userData.headMaterial = headMaterial; // 晚上燈頭會亮起來
 
   const poles = lights.filter((light) => !light.wall);
@@ -72,7 +74,8 @@ export function buildStreetLights(lights, { collision }) {
       _matrix.compose(_position, _rotation, ONE);
       bodies.setMatrixAt(i, _matrix);
       heads.setMatrixAt(i, _matrix);
-      if (!light.wall) collision.addBox(light.x - 0.18, light.y, light.z - 0.18, light.x + 0.18, light.y + 6.5, light.z + 0.18, 'streetLight');
+      light.parts = [[bodies, i], [heads, i]]; // [車流] 擋到車子的話要拿掉（removeProps.js）
+      if (!light.wall) light.box = collision.addBox(light.x - 0.18, light.y, light.z - 0.18, light.x + 0.18, light.y + 6.5, light.z + 0.18, 'streetLight');
     });
     for (const mesh of [bodies, heads]) {
       mesh.instanceMatrix.needsUpdate = true;

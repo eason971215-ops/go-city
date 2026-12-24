@@ -99,7 +99,7 @@ export class VehicleSystem {
     this.batches = null;
     this.night = 0; // 0 白天～1 晚上：晚上有人開的車會開頭燈與尾燈
     this.hiddenRider = null; // 玩家第一人稱騎機車時，不畫自己那台車的騎士
-    this.heightAt = (x, z, maxTop) => collision.topAt(x, z, maxTop, groundHeightAt(x, z));
+    this.heightAt = (x, z, maxTop) => collision.topAt(x, z, maxTop, groundHeightAt(x, z, maxTop)); // maxTop：[北台灣隧道] 車子在隧道裡面
     this._rand = createRandom(8317);
   }
 
@@ -134,7 +134,7 @@ export class VehicleSystem {
       } else car.model = getVehicleModel(entry.type);
       const model = car.model;
       car.pool = entry.pool ?? 'parked';
-      car.place(entry.x, 0, entry.z, entry.yaw);
+      car.place(entry.x, this.startHeight(entry.x, entry.z), entry.z, entry.yaw);
       car.followGround(this.heightAt, 0, true);
       car.setHome();
       car.sleeping = true;
@@ -199,6 +199,11 @@ export class VehicleSystem {
       this._updateRider(car);
       this._writeMatrices(car);
     }
+  }
+
+  /** 還不知道高度的車先放在多高（接著 followGround 會貼到地面）：比地面低一點，不會站到人行道上，也不會掉進底下的隧道 */
+  startHeight(x, z) {
+    return Math.max(0, this.groundHeightAt(x, z) - 0.5);
   }
 
   /**
@@ -422,7 +427,7 @@ export class VehicleSystem {
     const r = car.radius;
     this.collision.query(x - r, z - r, x + r, z + r, _boxes);
     for (const box of _boxes) {
-      if (box.maxY <= car.position.y + CLIMBABLE || box.minY >= y + car.height) continue;
+      if (box.maxY <= car.position.y + CLIMBABLE || box.minY >= y + car.height || box.tag === 'ceiling') continue; // [北台灣隧道] 天花板不擋車（公車比有的地下道高）
       const hit = box.obb ? obbVsObb(car, box.obb, _hit) : obbVsAabb(car, box, _hit);
       if (hit) this._resolveStatic(car, hit);
     }

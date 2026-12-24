@@ -1,4 +1,5 @@
 import { clamp, damp } from '../utils/math.js';
+import { slopeDistance } from './slope.js';
 
 /** 細細的路燈桿、樹幹（還有室內的店員、客人）擋到鏡頭時不要把鏡頭拉近，否則經過時畫面會一直跳 */
 const IGNORE_FOR_CAMERA = new Set(['streetLight', 'tree', 'trafficLight', 'person']);
@@ -57,15 +58,17 @@ export class ThirdPersonRig {
     let allowed = this.collision.raycast(p.x, pivotY, p.z, backX, backY, backZ, this.distance + WALL_PADDING, IGNORE_FOR_CAMERA) - WALL_PADDING;
     if (backY < -0.01) {
       // 往上看時鏡頭會往下移，不能鑽到地面以下
-      const groundY = this.groundHeightAt(p.x + backX * this.distance, p.z + backZ * this.distance, pivotY) + GROUND_PADDING;
+      const groundY = Math.min(p.y, this.groundHeightAt(p.x + backX * this.distance, p.z + backZ * this.distance, pivotY)) + GROUND_PADDING;
       allowed = Math.min(allowed, (pivotY - groundY) / -backY);
     }
+    allowed = Math.min(allowed, slopeDistance(this.groundHeightAt, p.x, pivotY, p.z, backX, backY, backZ, this.distance, GROUND_PADDING));
     allowed = clamp(allowed, this.minDistance, this.distance);
     // 被擋住時立刻拉近；沒擋住時慢慢退回去
     this._distance = allowed < this._distance ? allowed : damp(this._distance, allowed, 4, dt);
 
     const d = this._distance;
-    this.camera.position.set(p.x + backX * d, pivotY + backY * d, p.z + backZ * d);
+    const low = this.groundHeightAt(p.x + backX * d, p.z + backZ * d, pivotY) + GROUND_PADDING; // 山坡：鏡頭抬到地面上
+    this.camera.position.set(p.x + backX * d, Math.max(pivotY + backY * d, low), p.z + backZ * d);
     // [武器] 拿槍時鏡頭移到右肩後面（shoulder 0～1，WeaponSystem 設定），角色才不會擋住準心
     if (this.shoulder > 0.001) {
       const rx = Math.cos(player.yaw);

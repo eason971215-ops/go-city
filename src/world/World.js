@@ -12,7 +12,8 @@ import { CollisionWorld } from '../physics/CollisionWorld.js';
 import { createRandom } from '../utils/random.js';
 import { createNoise2D } from '../utils/noise.js';
 import { buildXinyiWorld } from './xinyi/XinyiWorld.js';
-import { RegionWorld } from './region/RegionWorld.js'; // [北台灣]
+import { RegionWorld, loadManifest } from './region/RegionWorld.js'; // [北台灣]
+import { LowDecks } from './region/lowDecks.js';
 
 /** [北台灣] 信義區外面接上整個北台灣（網址加 ?region=0 可以關掉，只玩信義區） */
 function useRegion(config) {
@@ -51,6 +52,9 @@ export class World {
     this.map = null; // 真實地圖資料（xinyi）
     this.graph = null; // 真實道路網（xinyi）
     this.region = null; // [北台灣] 信義區外面的大地圖（RegionWorld）
+    this.lowDecks = null; // [北台灣] 信義區裡面離地不高的橋面（匝道）
+    this.tunnelCuts = null; // [北台灣隧道] 信義區裡面的隧道（北台灣的格子畫的）：地面要挖開的地方、要拿掉的路
+    this.useRegion = this.mapName === 'xinyi' && useRegion(config);
     this.roamBounds = null; // [北台灣] 玩家可以走、開車的範圍（有北台灣地圖時比 playBounds 大很多）
   }
 
@@ -66,12 +70,16 @@ export class World {
     await report(0, '繪製建築外牆與路面材質…');
     this.textures = createTextureSet(seed, this.anisotropy);
     if (this.mapName === 'xinyi') {
+      const regionBase = `${import.meta.env.BASE_URL}data/north/`;
+      const manifest = this.useRegion ? await loadManifest(regionBase).catch(() => null) : null;
+      if (manifest?.lowDecks?.length) this.lowDecks = new LowDecks(manifest.lowDecks); // [北台灣] 匝道經過的地方不放路燈、樹、人行道
+      if (manifest?.coreCuts) this.tunnelCuts = { quads: manifest.coreCuts, takes: manifest.coreTakes, ramps: manifest.coreRamps };
       await buildXinyiWorld(this, report);
-      if (useRegion(config)) {
+      if (this.useRegion) {
         // [北台灣] 信義區外面：台北、新北、基隆、桃園、新竹、宜蘭（邊走邊載入）
         try {
           const coarse = window.matchMedia?.('(pointer: coarse)')?.matches;
-          this.region = new RegionWorld(this, { base: `${import.meta.env.BASE_URL}data/north/`, quality: coarse ? 'low' : 'high' });
+          this.region = new RegionWorld(this, { base: regionBase, quality: coarse ? 'low' : 'high', manifest });
           await this.region.init(report);
         } catch (error) {
           console.warn('[北台灣] 地圖讀不到，只用信義區：', error);
@@ -149,9 +157,9 @@ export class World {
     await report(1, '城市建造完成');
   }
 
-  /** 角色腳下的地形高度 */
-  groundHeightAt(x, z) {
-    return this.terrain.sampleHeight(x, z);
+  /** 角色腳下的地形高度；maxTop：能踏上去的最高高度（[北台灣隧道] 人、車在隧道裡面時才知道要站在隧道的路面上，見 RegionTunnels） */
+  groundHeightAt(x, z, maxTop) {
+    return this.terrain.sampleHeight(x, z, maxTop);
   }
 
   get spawnPoint() {

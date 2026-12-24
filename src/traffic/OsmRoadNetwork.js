@@ -1,12 +1,15 @@
 import { Polyline, lanesPerDirection, travelSpan } from '../world/xinyi/RoadGraph.js';
 import { clamp } from '../utils/math.js';
 import { FootprintIndex } from '../world/xinyi/FootprintIndex.js';
+import { TurnTracks } from './turnTracks.js';
 
 const STRAIGHT = 0.42; // 轉向角小於這個（弧度）算直走
 const UTURN = 2.4; // 大於這個算迴轉
+const NOT_OUTSIDE = new Set(['service', 'busway']); // [北台灣] 信義區外面 NPC 不開的路（服務道路、公車專用道）
 const STEP = 1.5; // 路徑取樣間距（和 TrafficSystem 一樣）
 const SIGNAL_ARM = 3;
 const SHIFT_RATIO = 5; // 路口直走要往旁邊錯開 1 公尺時，至少用幾公尺的距離慢慢移過去
+const SMALL_SHIFT = 0.25; // 錯開不到這麼多就不管
 const NARROW_LANE = 3.4; // 單一車道寬度不超過這個的雙向道路算窄巷
 const NARROW_SETBACK = 2.5; // 窄巷的停止線往後退幾公尺
 const WALK_COVERED = 0.3; // 車道有超過這個比例壓在人行道或分隔島上，NPC 就不開
@@ -14,8 +17,35 @@ const MERGE_ANGLE = 0.8; // [車流] 轉向角小於這個（弧度，約 46 度
 const WALL_CHECK_RADIUS = 5.3; // [車流] 檢查轉彎路線會不會撞到房子時，用一般轎車的最小轉彎半徑排路線
 const WALL_CLEAR = 0.7; // 路線離房子的牆不到這麼遠（車身中心；轎車半個車寬約 0.9 公尺）就算會撞到
 const CURB_CLEAR = 1.1; // 轉彎時車身內側離路緣至少多遠（半個車寬再多一點） // 紅綠燈橫桿長度
+const FAR_SIDE = 5; // [車流] 直走要往旁邊移超過這麼多公尺：接到另一條路上（大馬路的快車道、慢車道是分開的路）
+const SIDE_ROOM = 1; // 這種路線在路口外面最多偏幾公尺（再多就會橫越旁邊在等紅燈的車）
+const ISLAND_CLEAR = 0.7; // [車流] 直走往旁邊切的路線，車身中間離分隔島、人行道至少多遠（樹種在離路邊 0.6 公尺的地方）
 /** 不同等級道路的速度倍率（巷子開慢一點，大馬路開快一點） */
 const SPEED = { 1: 0.55, 2: 0.8, 3: 1, 4: 1.1, 5: 1.2, 6: 1.3 };
+
+const TINY = 0.3; // 頭尾比這個短的小段（公尺）不留：方向不準
+
+/**
+ * 彎道內側平移以後，很短的小段會倒過來走（和原本的路差 180 度）。車子看車道頭尾的方向決定往哪裡轉，
+ * 倒過來就會以為前面的路都要迴轉，停在國道中間：把那個點拿掉
+ */
+function dropBackward(line, xs, zs) {
+  const keep = xs.map((_, i) => i);
+  for (let k = 0; k + 1 < keep.length && keep.length > 2; ) {
+    const [a, b] = [keep[k], keep[k + 1]];
+    const dx = xs[b] - xs[a];
+    const dz = zs[b] - zs[a];
+    const last = k + 2 === keep.length;
+    const tiny = (k === 0 || last) && Math.hypot(dx, dz) < TINY;
+    if (!tiny && dx * (line.x[b] - line.x[a]) + dz * (line.z[b] - line.z[a]) > 0) {
+      k++;
+      continue;
+    }
+    keep.splice(last ? k : k + 1, 1); // 頭尾的點不動
+    k = Math.max(0, k - 1);
+  }
+  return keep.length === xs.length ? new Polyline(xs, zs) : new Polyline(keep.map((i) => xs[i]), keep.map((i) => zs[i]));
+}
 
 /** 往右平移的折線（right normal = (-tz, tx)，轉角用斜接） */
 function offsetLine(line, offset) {
@@ -51,7 +81,7 @@ function offsetLine(line, offset) {
     xs[i] = x[i] - tz * offset * scale;
     zs[i] = z[i] + tx * offset * scale;
   }
-  return new Polyline(xs, zs);
+  return dropBackward(line, xs, zs);
 }
 
 const FILLET_RADIUS = 7; // [車流] 路段中間的折角（OSM 的路有轉角）用這個半徑的圓弧接起來
@@ -102,10 +132,62 @@ function filletLine(line, radius) {
   return changed ? new Polyline(xs, zs) : line;
 }
 
+/** 從 lane 一直往前開，到 next 的起點時偏右幾公尺 */
+function sideways(lane, next) {
+  const along = (next.x0 - lane.x1) * lane.tx1 + (next.z0 - lane.z1) * lane.tz1;
+  return (next.x0 - lane.x1 - lane.tx1 * along) * -next.tz0 + (next.z0 - lane.z1 - lane.tz1 * along) * next.tx0;
+}
+
+const straightInto = (lane, next) => Math.abs(turnAngle(lane.tx1, lane.tz1, next.tx0, next.tz0)) < STRAIGHT;
+
+/** 一整條路（inn 的每條車道）直走開進 group：路中間對路中間，要往旁邊移幾公尺 */
+function groupOffset(inn, group) {
+  const middle = (group.length - 1) / 2;
+  let sum = 0;
+  // 出口的中間：最左邊和最右邊那條的平均
+  for (const l of inn) sum += (sideways(l, group[Math.floor(middle)]) + sideways(l, group[Math.ceil(middle)])) / 2;
+  return Math.abs(sum / inn.length);
+}
+
+/** 從 lane 直走開進 group 這個方向，最少要往旁邊移幾公尺 */
+function sideOf(lane, group) {
+  let side = Infinity;
+  for (const l of group) side = Math.min(side, Math.abs(sideways(lane, l)));
+  return side;
+}
+
+/** 直走（或兩條車道幾乎平行）：一般的三次曲線，加進 path */
+function straightCurve(path, from, to, chord) {
+  const d = Math.max(1, chord * 0.42);
+  const p1x = from.x + from.tx * d;
+  const p1z = from.z + from.tz * d;
+  const p2x = to.x - to.tx * d;
+  const p2z = to.z - to.tz * d;
+  const n = Math.max(4, Math.ceil((chord * 1.2) / STEP));
+  for (let i = 1; i <= n; i++) {
+    const t = i / n;
+    const s = 1 - t;
+    const a = s * s * s;
+    const b = 3 * s * s * t;
+    const c = 3 * s * t * t;
+    const e = t * t * t;
+    path.push(a * from.x + b * p1x + c * p2x + e * to.x, a * from.z + b * p1z + c * p2z + e * to.z);
+  }
+}
+
+/** [北台灣] 只有一條路到這裡為止（地圖範圍的邊界）：回傳那條路；路口回傳 null */
+function soleEdge(node) {
+  const edges = new Set([...node.exitGroups, ...node.approachGroups].map((group) => group[0].edge));
+  return edges.size === 1 ? [...edges][0] : null;
+}
+
 /** 從 a 轉到 b 的角度（往右為正；x 往東、z 往南） */
 function turnAngle(ax, az, bx, bz) {
   return Math.atan2(ax * bz - az * bx, ax * bx + az * bz);
 }
+
+const before = (lane, back) => (back > 0 ? lane.line.at(lane.length - back) : { x: lane.x1, z: lane.z1, tx: lane.tx1, tz: lane.tz1 });
+const after = (next, fwd) => (fwd > 0 ? next.line.at(fwd) : { x: next.x0, z: next.z0, tx: next.tx0, tz: next.tz0 });
 
 /** [車流] 路名去掉「一段、二段…」（忠孝東路四段接五段也算同一條路）；沒有名字回傳空字串 */
 function roadName(edge) {
@@ -157,9 +239,9 @@ function straightTarget(lane, group) {
  * 以前每條路各自分配：信義路四段往東中間 2 線的外側那條接到最外側的出口，在信義路 × 基隆路裡橫越 3 條車道的路線，綠燈時兩邊互相等。
  * 回傳 Map（進來的車道 → 出口的第幾條）；只有一條路直走進來時回傳 null（照 straightTarget 的接法）
  */
-function jointStraight(node, group) {
+function jointStraight(node, group, use) {
   const first = group[0];
-  const lanes = node.approaches.filter((l) => l.edge !== first.edge && Math.abs(turnAngle(l.tx1, l.tz1, first.tx0, first.tz0)) < STRAIGHT);
+  const lanes = node.approaches.filter((l) => l.edge !== first.edge && straightInto(l, first) && use(l));
   if (lanes.length === 0 || lanes.every((l) => l.edge === lanes[0].edge)) return null;
   const nx = -first.tz0;
   const nz = first.tx0;
@@ -194,7 +276,7 @@ function jointStraight(node, group) {
 }
 
 /** [車流] 檢查路線用的簡單折線（和 TrafficSystem 的路徑一樣有 clear / push / line / length） */
-class SamplePath {
+export class SamplePath {
   constructor() {
     this.x = [];
     this.z = [];
@@ -239,13 +321,21 @@ class SamplePath {
  *          tx0, tz0（起點方向）, tx1, tz1（終點方向）, width, curbGap（到右側路緣）, speed, rank, group（紅綠燈組）}
  */
 export class OsmRoadNetwork {
-  /** onSidewalk(x, z)：這一點在人行道上（紅綠燈桿只立在人行道上） */
-  constructor(graph, { onSidewalk = () => true, isWalk = () => false } = {}) {
+  /**
+   * onSidewalk(x, z)：這一點在人行道上（紅綠燈桿只立在人行道上）
+   * [北台灣街道] 一次只算一格時：open(junction)：路在這裡離開計算的範圍（後面還有路，不是死路）；
+   * onShoulder(x, z)：路口旁邊沒有人行道時，燈桿可以立在這裡
+   * [北台灣] gates(junction)：信義區的路在這裡接到外面的北台灣（範圍的邊界、高架道路的匝道）；region：外面的車道（RegionLanes）
+   */
+  constructor(graph, { onSidewalk = () => true, isWalk = () => false, open = null, onShoulder = null, gates = null } = {}) {
     this.graph = graph;
     this.onSidewalk = onSidewalk;
+    this.onShoulder = onShoulder;
     this.isWalk = isWalk; // (x, z) 在人行道或分隔島上（轉彎路線不能切過去）
     this.nodes = [];
     this.lanes = [];
+    this.region = null;
+    this.gates = []; // { x, z, node }
 
     // 靠得很近的兩個路口（中間那段路短到放不下停止線和斑馬線）：合併成一個大路口
     const parent = new Map();
@@ -303,6 +393,7 @@ export class OsmRoadNetwork {
           signals: [],
           mainTx: 1, // 主要道路的方向（紅綠燈分組用）
           mainTz: 0,
+          junctions: group,
         };
         nodes.set(key, node);
         this.nodes.push(node);
@@ -372,8 +463,9 @@ export class OsmRoadNetwork {
             curbGap: (perDirection - 1 - k) * w + w / 2 + ((forward ? e.parkRight : e.parkLeft) ?? 0),
             speed: SPEED[e.rank] ?? 1,
             rank: e.rank,
-            // NPC 車會不會開進來（沒名字的服務道路多半是車道出入口、公園道路；穿過建築的窄巷會撞牆）
-            ai: !e.road.noCars && !(e.kind === 'service' && !e.name) && !e.throughBuilding,
+            // NPC 車會不會開進來（沒名字的服務道路多半是車道出入口、公園道路；穿過建築的窄巷會撞牆；
+            // 公車專用道一般車不能走：仁愛路的那條是逆向的，開進去會在路口和對面的車頭對頭卡住）
+            ai: !e.road.noCars && e.kind !== 'busway' && !(e.kind === 'service' && !e.name) && !e.throughBuilding,
             group: 'ns',
             siblings: group,
           };
@@ -392,7 +484,7 @@ export class OsmRoadNetwork {
     // 被人行道或分隔島蓋住大半的車道（OSM 上兩條路靠太近，例如主線旁邊的連絡道）：NPC 不開進去，
     // 不然看起來就是開上人行道或分隔島
     for (const lane of this.lanes) {
-      if (!lane.ai) continue;
+      if (!lane.ai || lane.edge.raised) continue;
       let covered = 0;
       let samples = 0;
       for (let s = 0; s <= lane.length; s += 2) {
@@ -403,23 +495,46 @@ export class OsmRoadNetwork {
       if (covered / samples > WALK_COVERED) lane.ai = false;
     }
 
+    if (gates) {
+      for (const node of this.nodes) {
+        for (const j of node.junctions) {
+          if (!gates(j)) continue;
+          node.gate = true;
+          this.gates.push({ x: j.x, z: j.z, node });
+        }
+      }
+      // 外面那一段 NPC 不開：這個接點當作死路，不然車子會停在邊界上，擋住後面的路口（仁愛路三段的公車專用道）
+      for (const { node } of this.gates) {
+        const edge = soleEdge(node);
+        node.border = edge !== null;
+        node.closed = edge !== null && NOT_OUTSIDE.has(edge.kind);
+      }
+    }
     // 死巷：開到底只能迴轉（車子不會往裡面開，也不在裡面出生）
     for (const lane of this.lanes) {
-      lane.deadEnd = lane.to.exitGroups.every((group) => group[0].edge === lane.edge);
+      lane.deadEnd = !(lane.to.gate && !lane.to.closed) && lane.to.exitGroups.every((group) => group[0].edge === lane.edge);
     }
     // [車流] 穿過路口會撞到房子的路線（lane.walled）：NPC 不走；只能走這種路線的車道也不開進去（下面的 _markCore）
     this.walledTurns = this._findWalledTurns(graph.map?.buildings ?? []);
     // NPC 只在「開得進去也開得出來」的最大一群車道裡開（不會開進死巷、公園道路卡住）
-    this._markCore();
+    if (open) this._markOpen(open);
+    else this._markCore();
 
     // 紅綠燈分組：和主要道路（等級最高的進入方向）平行的一組（'ns'），交叉的一組（'ew'）
+    const bigger = (lane, main) => {
+      if (lane.rank !== main.rank) return lane.rank > main.rank;
+      if (!open) return lane.length > main.length;
+      // [北台灣街道] 隔壁那一格也要選出同一條路：路可能在計算範圍的邊緣被截斷，所以長度只比 100 公尺以內；一樣長就比方向
+      const d = Math.min(lane.length, 100) - Math.min(main.length, 100);
+      return Math.abs(d) > 0.5 ? d > 0 : Math.abs(lane.tx1) > Math.abs(main.tx1) + 1e-6;
+    };
     for (const node of this.nodes) {
       if (node.approachGroups.length < 2) node.signalized = false;
       if (!node.signalized) continue;
       let main = null;
       for (const group of node.approachGroups) {
         const lane = group[0];
-        if (!main || lane.rank > main.rank || (lane.rank === main.rank && lane.length > main.length)) main = lane;
+        if (!main || bigger(lane, main)) main = lane;
       }
       node.mainTx = main.tx1;
       node.mainTz = main.tz1;
@@ -448,6 +563,7 @@ export class OsmRoadNetwork {
           changed = true;
         }
       }
+      if (this.region) this._markFar(car, out);
     }
     // [車流] 整個方向都被路邊停車擋住的路：NPC 開進去只能排在停的車後面出不來（基隆路一段380巷），
     // 重新標記 lane.core，這種車道和「只能開進這種車道」的車道 NPC 都不開進去
@@ -459,11 +575,12 @@ export class OsmRoadNetwork {
    * 每次只檢查一條（車流每 0.5 秒呼叫一次，輪流檢查）。cars：路上所有的車。回傳有沒有重新開放
    */
   recheckParked(cars) {
+    if (this._farParked?.length) this._recheckFar(cars);
     const lanes = this.lanes;
     let lane = null;
     for (let k = 0; k < lanes.length && !lane; k++) {
       this._recheck = ((this._recheck ?? -1) + 1) % lanes.length;
-      if (lanes[this._recheck].blocked) lane = lanes[this._recheck];
+      if (lanes[this._recheck].blocked && !lanes[this._recheck].shut) lane = lanes[this._recheck]; // shut：[北台灣] 上面的橋太低、匝道比較窄，一直都不走
     }
     if (!lane) return false;
     const out = this._recheckOut ?? (this._recheckOut = { s: 0, x: 0, z: 0 });
@@ -476,6 +593,47 @@ export class OsmRoadNetwork {
     lane.blocked = false;
     this._markCore();
     return true;
+  }
+
+  /** [北台灣] 信義區外面：玩家的車停在路邊，擋住的車道 NPC 換旁邊的走 */
+  _markFar(car, out) {
+    for (const lane of this.lanesNear(car.x, car.z, 3)) {
+      if (!lane.tile || lane.blocked || car.x < lane.minX - 3 || car.x > lane.maxX + 3 || car.z < lane.minZ - 3 || car.z > lane.maxZ + 3) continue;
+      if (lateralDistance(lane.line, car.x, car.z, out) >= 2.1) continue;
+      lane.blocked = true;
+      (this._farParked ??= []).push(lane);
+    }
+  }
+
+  /** 每次看一條：車子開走了就重新開放 */
+  _recheckFar(cars) {
+    const lane = this._farParked.shift();
+    if (![...this.region.tiles.values()].includes(lane.tile)) return; // 那一格已經拆掉了
+    const out = { s: 0, x: 0, z: 0 };
+    const parked = cars.some((car) => !car.ai && Math.abs(car.position.x - (lane.minX + lane.maxX) / 2) < 600 && Math.abs(car.position.z - (lane.minZ + lane.maxZ) / 2) < 600 && lateralDistance(lane.line, car.position.x, car.position.z, out) < 2.1);
+    if (parked) this._farParked.push(lane);
+    else lane.blocked = false;
+  }
+
+  /** [北台灣隧道] 有的車道、路線改成不能走了（pitLanes.js）：重新找「開得進去也開得出來」的車道 */
+  refreshCore() {
+    this._markCore();
+  }
+
+  /** [北台灣] 離 (x, z) r 公尺以內可能有的車道：信義區的，加上附近格子的（RegionLanes） */
+  *lanesNear(x, z, r) {
+    const near = (b) => x > b.minX - r && x < b.maxX + r && z > b.minZ - r && z < b.maxZ + r;
+    if (!this.box) {
+      this.box = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity };
+      for (const lane of this.lanes) {
+        this.box.minX = Math.min(this.box.minX, lane.minX);
+        this.box.maxX = Math.max(this.box.maxX, lane.maxX);
+        this.box.minZ = Math.min(this.box.minZ, lane.minZ);
+        this.box.maxZ = Math.max(this.box.maxZ, lane.maxZ);
+      }
+    }
+    if (near(this.box)) yield* this.lanes;
+    if (this.region) for (const rec of this.region.tiles.values()) if (near(rec)) yield* rec.lanes;
   }
 
   /** 路口（或路口群）對應的節點；沒有車道經過的路口給一個沒有紅綠燈的替身 */
@@ -497,8 +655,34 @@ export class OsmRoadNetwork {
   _joint(lane, group) {
     const node = lane.to;
     const cache = node.joint ?? (node.joint = new Map());
-    if (!cache.has(group)) cache.set(group, jointStraight(node, group));
+    if (!cache.has(group)) cache.set(group, jointStraight(node, group, (l) => !this._crossing(l, group)));
     return cache.get(group);
+  }
+
+  /**
+   * [車流] 好幾條一樣大的路並排開進大路口（仁愛路的快車道、慢車道、公車道分成五條）：lane 這條路開進 group 要不要橫越旁邊那條路的車。
+   * 整條路對整條路比：有別的出口正得多，group 也有別條路正對著它
+   */
+  _crossing(lane, group) {
+    const node = lane.to;
+    const fit = (node.fit ??= new Map());
+    let cache = fit.get(lane);
+    if (!cache) fit.set(lane, (cache = new Map()));
+    let out = cache.get(group);
+    if (out === undefined) {
+      const first = group[0];
+      const inn = node.approachGroups.find((q) => q.includes(lane));
+      out = false;
+      if (inn) {
+        const off = groupOffset(inn, group) - FAR_SIDE;
+        out =
+          off > 0 &&
+          node.exitGroups.some((q) => q[0].ai && q[0].rank >= first.rank && q[0].edge !== lane.edge && straightInto(lane, q[0]) && groupOffset(inn, q) < off) &&
+          node.approachGroups.some((q) => q[0].ai && q[0].rank >= first.rank && q[0].edge !== first.edge && straightInto(q[0], first) && groupOffset(q, group) < off);
+      }
+      cache.set(group, out);
+    }
+    return out;
   }
 
   /**
@@ -547,7 +731,8 @@ export class OsmRoadNetwork {
     return best;
   }
 
-  chooseNext(lane, rand, avoidRight = false, big = false) {
+  /** slow：機車（不上國道、高架的快速道路） */
+  chooseNext(lane, rand, avoidRight = false, big = false, slow = false) {
     const node = lane.to;
     const options = [];
     let total = 0;
@@ -586,9 +771,28 @@ export class OsmRoadNetwork {
       if (!bend && lane.count > 1 && turn === 'left' && lane.k > 0) weight *= offLane;
       if (turn === 'straight' && lane.count > 1 && !this._joint(lane, group) && straightTarget(lane, group)?.extra) weight *= offLane; // [車流] 被擠掉的車道
       // [車流] 這個方向的路線都會撞到房子；或整個方向都被路邊停車擋住（開進去會排在停的車後面出不來）
-      const walled = parked || (lane.walled !== undefined && group.every((l) => lane.walled.has(l.index)));
+      // [北台灣] 機車不上國道；公車、貨車不進比較矮的隧道
+      const walled = parked || (slow && first.highway) || (big && first.low) || (lane.walled !== undefined && group.every((l) => lane.walled.has(l.index)));
       options.push({ group, turn, weight, walled, angle });
       total += weight;
+    }
+    // [車流] 正前方有好幾條一樣大的路（快車道、慢車道分開的大馬路）：開進對得最準的那一條，不橫越到旁邊那條
+    // （那條有別的車道正對著它：路線會交叉，兩邊互相等。沒有的話偶爾還是會開過去，不然就沒有車會開到那條路）
+    const ahead = options.filter((o) => o.turn === 'straight' && !o.walled);
+    const fit = ahead.length > 1 ? ahead.filter((o) => !this._crossing(lane, o.group)) : [];
+    if (fit.length) {
+      for (const o of ahead) o.side = sideOf(lane, o.group);
+      for (const o of ahead) {
+        let weight = 0;
+        if (fit.includes(o)) {
+          let best = Infinity;
+          for (const p of fit) if (p.group[0].rank >= o.group[0].rank) best = Math.min(best, p.side);
+          if (o.side - best <= FAR_SIDE) continue;
+          if (o.side - this._bestFit(node, o.group) <= FAR_SIDE) weight = o.weight * 0.15;
+        }
+        total += weight - o.weight;
+        o.weight = weight;
+      }
     }
     // [車流] 會撞到房子、被路邊停車擋住的方向：有別的方向可以走就完全不走
     // （以前停車擋住只是 ×0.02，可是旁邊的路都是小巷子時，權重差不多，還是有一成的車開進去）
@@ -613,18 +817,7 @@ export class OsmRoadNetwork {
     }
     pick ??= options[options.length - 1];
     const { group, turn, angle } = pick;
-    let k;
-    // [車流] 兩條以上的車道斜斜地匯入另一條路（不是 90 度的轉彎）：外側車道接外側、內側接內側，
-    // 不要全部擠進同一條（基隆路二段 × 無名路：兩條車道的車並排匯入，擠進同一條車道擦撞）
-    const merge = lane.count > 1 && Math.abs(angle) < MERGE_ANGLE;
-    if (turn === 'right') k = group.length - 1 - (merge ? lane.count - 1 - lane.k : 0);
-    else if (turn === 'left') k = merge ? lane.k : 0;
-    else {
-      // [車流] 好幾條路一起直走進來：照左右順序接（見 jointStraight）
-      k = this._joint(lane, group)?.get(lane);
-      k ??= (lane.count > 1 ? straightTarget(lane, group)?.k : null) ?? (lane.count > 1 ? Math.round((lane.k * (group.length - 1)) / (lane.count - 1)) : Math.floor(rand.next() * group.length)); // [車流] 出口車道比較少：見 straightTarget
-    }
-    k = clamp(k, 0, group.length - 1);
+    let k = this._exitIndex(lane, group, turn, angle) ?? Math.floor(rand.next() * group.length);
     // 這條車道被路邊停車擋住：換到最近的另一條
     // [車流] 開過去會撞到房子的出口車道（lane.walled）也一樣換掉；兩種都避不開時，先避開房子
     const walled = (l) => lane.walled?.has(l.index) ?? false;
@@ -645,6 +838,39 @@ export class OsmRoadNetwork {
     // [車流] 順著路轉彎的車照直走算路權（車道已經照轉彎的方向接好了）。試過回傳 left／right：對向左轉的車也是 left，
     // 有紅綠燈的路口「左轉讓對向直行、右轉」對它不成立，兩台一起開進路口，擦撞、卡在路口裡（莊敬路 × 莊敬路325巷塞死 4 分鐘）
     return { turn: group === along ? 'straight' : turn, lane: group[k] };
+  }
+
+  /** 從 lane 往 group 那個方向開，會接到第幾條車道；哪一條都可以：回傳 null */
+  _exitIndex(lane, group, turn, angle) {
+    const last = group.length - 1;
+    let k;
+    // [車流] 兩條以上的車道斜斜地匯入另一條路（不是 90 度的轉彎）：外側車道接外側、內側接內側，
+    // 不要全部擠進同一條（基隆路二段 × 無名路：兩條車道的車並排匯入，擠進同一條車道擦撞）
+    const merge = lane.count > 1 && Math.abs(angle) < MERGE_ANGLE;
+    if (turn === 'right') k = last - (merge ? lane.count - 1 - lane.k : 0);
+    else if (turn === 'left') k = merge ? lane.k : 0;
+    else {
+      // [車流] 好幾條路一起直走進來：照左右順序接（見 jointStraight）
+      k = this._joint(lane, group)?.get(lane);
+      if (k === undefined && lane.count <= 1) return null;
+      k ??= straightTarget(lane, group)?.k ?? Math.round((lane.k * last) / (lane.count - 1)); // [車流] 出口車道比較少：見 straightTarget
+    }
+    return clamp(k, 0, last);
+  }
+
+  /** [車流] 從 lane 往 group 那個方向開，NPC 可能開進去的車道（給 TurnTracks 用） */
+  exitLanes(lane, group) {
+    if (group[0].edge === lane.edge) return [];
+    const angle = turnAngle(lane.tx1, lane.tz1, group[0].tx0, group[0].tz0);
+    if (Math.abs(angle) > UTURN) return [];
+    const k = this._exitIndex(lane, group, Math.abs(angle) < STRAIGHT ? 'straight' : angle > 0 ? 'right' : 'left', angle);
+    const shut = (l) => l.blocked || lane.walled?.has(l.index);
+    return k === null || shut(group[k]) ? group.filter((l) => !shut(l)) : [group[k]]; // 本來那條不能走：會換到旁邊的
+  }
+
+  /** [車流] 車子穿過路口會開過的地方：路燈、樹、紅綠燈桿不可以站在上面 */
+  get tracks() {
+    return (this._tracks ??= new TurnTracks(this));
   }
 
   /**
@@ -677,21 +903,79 @@ export class OsmRoadNetwork {
     }
 
     const next = choice.lane;
+    const { angle, back, fwd, from, to, tight } = this._turnEnds(lane, next, entryS, minRadius);
+    appendLine(path, line, entryS, lane.length - back);
+    // 停止線還是在原本車道的盡頭；窄的雙向巷子再往後退一點，留空間給轉進來的車（車身會甩到對向車道）
+    const narrow = !lane.edge.oneway && lane.count === 1 && lane.width <= NARROW_LANE;
+    const stopS = Math.max(0, path.length + back - 0.3 - (narrow ? NARROW_SETBACK : 0));
+    const turnStartS = path.length;
+    const chord = Math.hypot(to.x - from.x, to.z - from.z);
+    let radius = Infinity;
+    if (chord > 0.3) radius = this._turnCurve(path, from, to, angle, chord, minRadius, lane.edge.raised || next.edge.raised);
+    const turnEndS = path.length;
+    appendLine(path, next.line, fwd);
+
+    let turnSpeed = Infinity;
+    if (Math.abs(angle) >= STRAIGHT) turnSpeed = clamp(Math.sqrt(2.4 * radius), 3.2, 11);
+    else if (tight) turnSpeed = clamp(Math.sqrt((0.6 * chord * chord) / tight), 4, 11); // S 形的彎：半徑大約是 弦長² ÷ (4 × 往旁邊移多少)
+    return { stopS, turnStartS, turnEndS, turnSpeed, conn: { entryX: to.x, entryZ: to.z } };
+  }
+
+  /** [車流] 直走開進 group 這個方向的路裡，對得最準的那一條要往旁邊移幾公尺 */
+  _bestFit(node, group) {
+    const cache = (node.fit ??= new Map());
+    let fit = cache.get(group);
+    if (fit === undefined) {
+      const first = group[0];
+      fit = Infinity;
+      for (const l of node.approaches) {
+        if (!l.ai || l.edge === first.edge || l.rank < first.rank || Math.abs(turnAngle(l.tx1, l.tz1, first.tx0, first.tz0)) >= STRAIGHT) continue;
+        fit = Math.min(fit, sideOf(l, group));
+      }
+      cache.set(group, fit);
+    }
+    return fit;
+  }
+
+  /**
+   * 從 lane 開到 next：在哪裡離開 lane（from）、在哪裡接上 next（to）。entryS：車子現在在 lane 上的哪裡。
+   * back、fwd：比停止線早幾公尺離開、比 next 的起點晚幾公尺接上；tight：直走要在路口裡往旁邊切這麼多公尺（要開慢一點）
+   */
+  _turnEnds(lane, next, entryS, minRadius) {
     const angle = turnAngle(lane.tx1, lane.tz1, next.tx0, next.tz0);
     // 直走但下一條車道往旁邊錯開很多（路口兩邊的車道沒對齊）：提早開始換線、晚一點接上，
     // 不要在路口裡急轉成 S 形（機車、車子跟不上就會歪掉）
     let back = 0;
     let fwd = 0;
+    let tight = 0;
     if (Math.abs(angle) < STRAIGHT) {
       const dx = next.x0 - lane.x1;
       const dz = next.z0 - lane.z1;
       const side = Math.abs(-dx * lane.tz1 + dz * lane.tx1);
       const ahead = Math.max(0, dx * lane.tx1 + dz * lane.tz1);
       const want = side * SHIFT_RATIO;
-      if (side > 0.8 && ahead < want) {
-        const extra = want - ahead;
+      if (side > SMALL_SHIFT && ahead < want) {
+        let extra = want - ahead;
+        if (side > FAR_SIDE) {
+          // [車流] 接到另一條路上：大部分在路口裡面切過去（u：S 形的彎切到 SIDE_ROOM 公尺的時候走了幾成）
+          const u = 0.5 - Math.sin(Math.asin(1 - (2 * SIDE_ROOM) / side) / 3);
+          const most = Math.max((2 * u * ahead) / (1 - 2 * u), side * 1.2 - ahead);
+          if (most < extra) {
+            extra = most;
+            tight = side;
+          }
+        }
         back = clamp(extra / 2, 0, Math.max(0, lane.length - entryS - 0.5));
         fwd = clamp(extra - back, 0, next.length * 0.5);
+        // [車流] 兩條車道中間有分隔島（仁愛路的快車道、慢車道）：在路口裡面切過去，不要一路開在分隔島上撞樹
+        while (back + fwd > 0 && this._overWalk(lane, next, back, fwd)) {
+          tight = side;
+          if (back + fwd < 2) back = fwd = 0;
+          else {
+            back /= 2;
+            fwd /= 2;
+          }
+        }
       }
     } else if (minRadius > 0 && Math.abs(angle) < UTURN) {
       // [車流] 轉彎半徑至少 minRadius（車子的最小迴轉半徑）：路口太小（窄巷）就提早一點開始轉、晚一點接上。
@@ -709,22 +993,39 @@ export class OsmRoadNetwork {
         }
       }
     }
-    appendLine(path, line, entryS, lane.length - back);
-    // 停止線還是在原本車道的盡頭；窄的雙向巷子再往後退一點，留空間給轉進來的車（車身會甩到對向車道）
-    const narrow = !lane.edge.oneway && lane.count === 1 && lane.width <= NARROW_LANE;
-    const stopS = Math.max(0, path.length + back - 0.3 - (narrow ? NARROW_SETBACK : 0));
-    const turnStartS = path.length;
-    const from = back > 0 ? line.at(lane.length - back) : { x: lane.x1, z: lane.z1, tx: lane.tx1, tz: lane.tz1 };
-    const to = fwd > 0 ? next.line.at(fwd) : { x: next.x0, z: next.z0, tx: next.tx0, tz: next.tz0 };
-    const chord = Math.hypot(to.x - from.x, to.z - from.z);
-    let radius = Infinity;
-    if (chord > 0.3) radius = this._turnCurve(path, from, to, angle, chord, minRadius);
-    const turnEndS = path.length;
-    appendLine(path, next.line, fwd);
+    return { angle, back, fwd, from: before(lane, back), to: after(next, fwd), tight };
+  }
 
-    let turnSpeed = Infinity;
-    if (Math.abs(angle) >= STRAIGHT) turnSpeed = clamp(Math.sqrt(2.4 * radius), 3.2, 11);
-    return { stopS, turnStartS, turnEndS, turnSpeed, conn: { entryX: to.x, entryZ: to.z } };
+  /** 直走慢慢往旁邊切（比停止線早 back 公尺、比 next 的起點晚 fwd 公尺）：路口外面那兩段會不會開到分隔島、人行道上 */
+  _overWalk(lane, next, back, fwd) {
+    if (lane.edge.raised || next.edge.raised) return false;
+    const from = before(lane, back);
+    const to = after(next, fwd);
+    const chord = Math.hypot(to.x - from.x, to.z - from.z);
+    const path = (this._shiftPath ??= new SamplePath());
+    path.clear();
+    straightCurve(path, from, to, chord);
+    for (let k = 0; k < path.count - 1; k++) {
+      const x = path.x[k];
+      const z = path.z[k];
+      if ((x - lane.x1) * lane.tx1 + (z - lane.z1) * lane.tz1 > 0 && (x - next.x0) * next.tx0 + (z - next.z0) * next.tz0 < 0) continue; // 路口裡面
+      const dx = path.x[k + 1] - x;
+      const dz = path.z[k + 1] - z;
+      const d = Math.hypot(dx, dz) || 1;
+      for (const w of [-ISLAND_CLEAR, 0, ISLAND_CLEAR]) if (this.isWalk(x - (dz / d) * w, z + (dx / d) * w)) return true;
+    }
+    return false;
+  }
+
+  /** [車流] 只要路口裡的那一段路線（buildPath 的中間那段；給 TurnTracks 用） */
+  turnPath(lane, next, minRadius) {
+    const path = (this._turnPath ??= new SamplePath());
+    path.clear();
+    const { angle, from, to } = this._turnEnds(lane, next, 0, minRadius);
+    path.push(from.x, from.z);
+    const chord = Math.hypot(to.x - from.x, to.z - from.z);
+    if (chord > 0.3) this._turnCurve(path, from, to, angle, chord, minRadius);
+    return path;
   }
 
   /**
@@ -732,7 +1033,7 @@ export class OsmRoadNetwork {
    * 轉彎時先沿原方向開到兩條車道延長線的交點附近才開始轉；曲線（加上半個車寬）碰到人行道或分隔島，
    * 就把彎收小一點，不會切過轉角的人行道。
    */
-  _turnCurve(path, from, to, angle, chord, minRadius = 0) {
+  _turnCurve(path, from, to, angle, chord, minRadius = 0, raised = false) {
     const ax = from.x;
     const az = from.z;
     const atx = from.tx;
@@ -782,7 +1083,7 @@ export class OsmRoadNetwork {
             const len = Math.hypot(tx, tz) || 1;
             tx /= len;
             tz /= len;
-            if (this.isWalk(x, z) || this.isWalk(x - tz * inside * CURB_CLEAR, z + tx * inside * CURB_CLEAR)) hit = true;
+            if (!raised && (this.isWalk(x, z) || this.isWalk(x - tz * inside * CURB_CLEAR, z + tx * inside * CURB_CLEAR))) hit = true;
           }
           if (!hit || attempt >= 6 || L * 0.72 < Math.max(1.2, minRadius * tanHalf)) {
             // 直線部分也要每 1.5 公尺一個點（前方有沒有人、車是沿著路徑上的點檢查的）
@@ -795,22 +1096,7 @@ export class OsmRoadNetwork {
         }
       }
     }
-    // 直走（或兩條車道幾乎平行）：一般的三次曲線
-    const d = Math.max(1, chord * 0.42);
-    const p1x = ax + atx * d;
-    const p1z = az + atz * d;
-    const p2x = bx - btx * d;
-    const p2z = bz - btz * d;
-    const n = Math.max(4, Math.ceil((chord * 1.2) / STEP));
-    for (let i = 1; i <= n; i++) {
-      const t = i / n;
-      const s = 1 - t;
-      const a = s * s * s;
-      const b = 3 * s * s * t;
-      const c = 3 * s * t * t;
-      const e = t * t * t;
-      path.push(a * ax + b * p1x + c * p2x + e * bx, a * az + b * p1z + c * p2z + e * bz);
-    }
+    straightCurve(path, from, to, chord);
     return chord / (2 * Math.max(0.2, Math.sin(Math.min(theta, Math.PI * 0.95) / 2)));
   }
 
@@ -826,14 +1112,15 @@ export class OsmRoadNetwork {
    */
   _findWalledTurns(buildings) {
     if (buildings.length === 0) return 0;
+    const skip = (e) => e.raised || e.near === false; // [北台灣街道] 橋上、離這一格很遠的不用看
     const footprints = new FootprintIndex(buildings);
     const path = new SamplePath();
     let count = 0;
     for (const lane of this.lanes) {
-      if (!lane.ai) continue;
+      if (!lane.ai || skip(lane.edge)) continue;
       const entry = lane.line.at(Math.max(0, lane.length - 25)); // 從車道中間開過來（轉大彎的車會提早開始轉）
       for (const group of lane.to.exitGroups) {
-        if (group[0].edge === lane.edge) continue; // 同一條路掉頭
+        if (group[0].edge === lane.edge || group[0].edge.raised) continue; // 同一條路掉頭
         for (const exit of group) {
           if (!exit.ai) continue;
           const plan = this.buildPath(path, lane, entry.x, entry.z, { turn: 'check', lane: exit }, WALL_CHECK_RADIUS);
@@ -851,21 +1138,62 @@ export class OsmRoadNetwork {
     return count;
   }
 
-  _markCore() {
+  /**
+   * [北台灣街道] 一次只有一格的路，沒辦法看整個路網：開進去之後「一定還有路可以走」的車道就算 core
+   * （從死巷開始一條條往回拿掉；路離開計算範圍的那一頭 open(junction) 當作走得出去）。
+   */
+  _markOpen(open) {
     const lanes = this.lanes;
-    const n = lanes.length;
-    const succs = lanes.map((lane) => {
-      const out = [];
-      if (!lane.ai) return out;
+    const ways = new Int32Array(lanes.length); // 還有幾條出口可以走
+    const back = lanes.map(() => []);
+    const queue = [];
+    for (const lane of lanes) {
+      lane.core = lane.ai;
+      if (!lane.ai) continue;
+      if (lane.to.junctions.some(open)) {
+        ways[lane.index] = 1e6;
+        continue;
+      }
       for (const group of lane.to.exitGroups) {
         const first = group[0];
         if (first.edge === lane.edge || !first.ai) continue;
+        if (Math.abs(turnAngle(lane.tx1, lane.tz1, first.tx0, first.tz0)) > UTURN) continue;
+        for (const l of group) {
+          if (lane.walled?.has(l.index)) continue;
+          ways[lane.index]++;
+          back[l.index].push(lane.index);
+        }
+      }
+      if (ways[lane.index] === 0) queue.push(lane.index);
+    }
+    while (queue.length) {
+      const k = queue.pop();
+      if (!lanes[k].core) continue;
+      lanes[k].core = false;
+      for (const b of back[k]) if (--ways[b] === 0) queue.push(b);
+    }
+    this.coreLanes = lanes.reduce((n, l) => n + (l.core ? 1 : 0), 0);
+  }
+
+  _markCore() {
+    const lanes = this.lanes;
+    // [北台灣] 開出信義區的路可以從別的地方開回來：外面的整個路網當成一條「車道」（編號 lanes.length）
+    const outside = lanes.length;
+    const n = lanes.length + (this.gates.length ? 1 : 0);
+    const succs = lanes.map((lane) => {
+      const out = [];
+      if (!lane.ai) return out;
+      if (lane.to.gate && !lane.to.closed) out.push(outside);
+      for (const group of lane.to.exitGroups) {
+        const first = group[0];
+        if (first.edge === lane.edge || !first.ai || first.tile) continue;
         if (Math.abs(turnAngle(lane.tx1, lane.tz1, first.tx0, first.tz0)) > UTURN) continue;
         if (group.every((l) => l.blocked)) continue; // [車流] 整個方向都被路邊停車擋住（見 markParked）
         for (const l of group) if (!lane.walled?.has(l.index)) out.push(l.index); // [車流] 會撞到房子的路線不算
       }
       return out;
     });
+    if (n > outside) succs.push(lanes.filter((l) => l.ai && l.from.gate && !l.from.closed).map((l) => l.index));
     const order = new Int32Array(n).fill(-1);
     const low = new Int32Array(n);
     const onStack = new Uint8Array(n);
@@ -874,7 +1202,7 @@ export class OsmRoadNetwork {
     const sizes = [];
     let counter = 0;
     for (let root = 0; root < n; root++) {
-      if (order[root] !== -1 || !lanes[root].ai) continue;
+      if (order[root] !== -1 || (root < outside && !lanes[root].ai)) continue;
       const work = [[root, 0]];
       order[root] = low[root] = counter++;
       stack.push(root);
@@ -934,12 +1262,12 @@ export class OsmRoadNetwork {
     const list = [];
     this.skippedSignals = 0;
     // 從 (bx, bz) 沿著方向 (tx, tz) 往前 forwards、往右 laterals 找一個在人行道上、旁邊還沒有燈桿的位置
-    const search = (bx, bz, tx, tz, laterals, forwards) => {
+    const search = (bx, bz, tx, tz, laterals, forwards, allowed = this.onSidewalk) => {
       for (const f of forwards) {
         for (const extra of laterals) {
           const x = bx - tz * extra + tx * f;
           const z = bz + tx * extra + tz * f;
-          if (!this.onSidewalk(x, z)) continue;
+          if (!allowed(x, z) || this.tracks.hit(x, z, 0.16)) continue;
           if (list.some((q) => Math.hypot(q.x - x, q.z - z) < 2.2)) continue;
           return { x, z, tx, tz };
         }
@@ -977,6 +1305,8 @@ export class OsmRoadNetwork {
         }
         // 3) 對面找不到地方：立在路口這一側（停止線前方的右手邊）
         if (!spot) spot = search(lane.x1 - lane.tz1 * lane.curbGap, lane.z1 + lane.tx1 * lane.curbGap, lane.tx1, lane.tz1, [0.7, 1.3, 2, 2.8], [1, 2.5, 0, 4, -1.5, -3, 5.5, -4.5]); // [路面] 停止線前面的人行道也退了：往回找
+        // [北台灣街道] 路口旁邊沒有人行道：立在路邊
+        if (!spot && this.onShoulder) spot = search(lane.x1 - lane.tz1 * lane.curbGap, lane.z1 + lane.tx1 * lane.curbGap, lane.tx1, lane.tz1, [0.6, 1.1, 1.7], [1, 2.5, 0, -1.5, -3, 4, 6, 8], this.onShoulder);
         if (!spot) {
           this.skippedSignals++;
           continue;

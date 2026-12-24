@@ -979,7 +979,7 @@ export class Shops {
         price,
         action: () => {
           if (!this._pay(price, '買房子')) return 'keep';
-          this.life.buyHome(door.id, price);
+          this.life.buyHome(door.id, price, door);
           this.life.addStat('homes');
           this.audio?.chime('success');
           this.hooks.moveHome?.(door);

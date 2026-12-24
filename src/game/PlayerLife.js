@@ -1,3 +1,4 @@
+import { doorRecord } from './farHomes.js';
 import { clamp } from '../utils/math.js';
 
 const MAX_HEALTH = 100;
@@ -192,9 +193,12 @@ export class PlayerLife {
     return id != null && (id === this.data.home || (this.data.homes ?? []).some((home) => home.id === id));
   }
 
-  addHome(id, paid) {
+  /** door：信義區外面的房子要把門的資料一起記下來（那裡的地圖走近才會載入，見 farHomes.js） */
+  addHome(id, paid, door = null) {
     this.data.homes ??= [];
-    if (!this.data.homes.some((home) => home.id === id)) this.data.homes.push({ id, paid: Math.max(0, Math.round(paid)) });
+    if (!this.data.homes.some((home) => home.id === id)) {
+      this.data.homes.push({ id, paid: Math.max(0, Math.round(paid)), ...(door?.region ? { door: doorRecord(door) } : null) });
+    }
     this.save.markDirty();
   }
 
@@ -204,8 +208,8 @@ export class PlayerLife {
   }
 
   /** 買房子：原本的房子還是你的；記住花了多少錢（之後可以賣掉） */
-  buyHome(id, price) {
-    this.addHome(id, price);
+  buyHome(id, price, door = null) {
+    this.addHome(id, price, door);
     this.data.home = id;
     this.data.homePaid = Math.max(0, Math.round(price));
     this.save.markDirty();

@@ -8,6 +8,10 @@ const CELL = 24;
 const MARGIN = 0.4; // 車道外再留的距離（路緣）
 const THROUGH = 5; // 道路中心線在建築裡超過這麼長（公尺），算「穿過」
 
+/**
+ * [北台灣街道] edge.push：只把牆往外推，不會因為這條路穿過建築就把整棟拿掉（社區裡的小路、車道出入口）；
+ * graph.through：同一條路加起來穿過這麼長（公尺）就拿掉（彎路切得很短，一小段一小段看不出來）；沒有就是一小段超過 THROUGH
+ */
 export function clearBuildingsFromRoads(buildings, graph) {
   const cells = new Map();
   const key = (x, z) => Math.floor(x / CELL) * 100003 + Math.floor(z / CELL);
@@ -22,7 +26,7 @@ export function clearBuildingsFromRoads(buildings, graph) {
       const bz = line.z[i + 1];
       const len = Math.hypot(bx - ax, bz - az);
       if (len < 0.01) continue;
-      const seg = { ax, az, dx: (bx - ax) / len, dz: (bz - az) / len, len, reach };
+      const seg = { ax, az, dx: (bx - ax) / len, dz: (bz - az) / len, len, reach, push: e.push === true, edge: e };
       const x0 = Math.floor((Math.min(ax, bx) - reach) / CELL);
       const x1 = Math.floor((Math.max(ax, bx) + reach) / CELL);
       const z0 = Math.floor((Math.min(az, bz) - reach) / CELL);
@@ -46,7 +50,7 @@ export function clearBuildingsFromRoads(buildings, graph) {
     const n = ring.length / 2;
     if (n < 3) continue;
     // 1) 道路穿過建築：低矮建築整棟拿掉（高樓、建築的一部分不動）
-    if (!b.part && !(b.h >= 60) && crossedByRoad(ring, cells)) {
+    if (!b.part && !(b.h >= 60) && crossedByRoad(ring, cells, graph.through)) {
       b.removed = true;
       removed++;
       continue;
@@ -93,8 +97,8 @@ export function clearBuildingsFromRoads(buildings, graph) {
   return { moved, removed };
 }
 
-/** 有沒有道路中心線在建築裡走了超過 THROUGH 公尺 */
-function crossedByRoad(ring, cells) {
+/** 有沒有道路中心線在建築裡走了超過 THROUGH 公尺；sum：同一條路加起來超過這麼多公尺 */
+function crossedByRoad(ring, cells, sum = 0) {
   let minX = Infinity;
   let minZ = Infinity;
   let maxX = -Infinity;
@@ -107,12 +111,25 @@ function crossedByRoad(ring, cells) {
   }
   if (maxX - minX < 3 || maxZ - minZ < 3) return false;
   const seen = new Set();
+  const total = new Map(); // 路 → 走了幾公尺
   for (let ix = Math.floor(minX / CELL); ix <= Math.floor(maxX / CELL); ix++) {
     for (let iz = Math.floor(minZ / CELL); iz <= Math.floor(maxZ / CELL); iz++) {
       for (const seg of cells.get(ix * 100003 + iz) ?? []) {
-        if (seen.has(seg)) continue;
+        if (seen.has(seg) || seg.push) continue;
         seen.add(seg);
         let inside = 0;
+        if (sum) {
+          const steps = Math.ceil(seg.len);
+          for (let k = 0; k < steps; k++) {
+            const t = ((k + 0.5) / steps) * seg.len;
+            if (insideRing(seg.ax + seg.dx * t, seg.az + seg.dz * t, ring)) inside += seg.len / steps;
+          }
+          if (!inside) continue;
+          inside += total.get(seg.edge) ?? 0;
+          if (inside >= sum) return true;
+          total.set(seg.edge, inside);
+          continue;
+        }
         for (let t = 0; t <= seg.len; t += 1) {
           const x = seg.ax + seg.dx * t;
           const z = seg.az + seg.dz * t;

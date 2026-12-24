@@ -4,6 +4,7 @@ import { createRandom, pickWeighted } from '../utils/random.js';
 import { clamp } from '../utils/math.js';
 import { distanceToObb } from '../physics/obb.js';
 import { ViewCheck } from '../world/ViewCheck.js';
+import { laneHeight } from './RegionLanes.js'; // [北台灣]
 
 const STEP = 1.5; // 路徑取樣間距（公尺）
 const STOP_BACK = 4.6; // 紅燈時車頭停在路口邊緣前幾公尺（停止線前）
@@ -22,6 +23,16 @@ const HW_VISIBLE_SPAWN = 150; // 高速公路上視野開闊：這個距離以�
 const HW_SPAWN_EXTRA = 40; // 高速公路上的車可以出現在比平常遠一點的地方
 const HW_SHARE = 0.3; // 玩家在高速公路附近時，大約幾成的車開在高速公路上
 const HW_THROTTLE = 0.8; // 高速公路上的司機油門踩得比較深
+const FAST_LANE = 1.5; // [北台灣] 速度倍率比這個高的車道（國道、快速道路）：油門踩深一點、遠一點的地方看得到也可以出現新車
+// [北台灣] 信義區外面，每種等級的路平均幾公尺車道放一台車（山路、鄉下的車比市區少很多）；信義區裡面照舊（全部的車）
+const LANE_PER_CAR = { 6: 40, 5: 42, 4: 48, 3: 60, 2: 125, 1: 400 };
+const BLOCK_LENGTH = 110; // 比一個街區長的路（郊區、山路）：超過的部分車比較少
+const roadRoom = (lane, reach) => (Math.min(lane.length, BLOCK_LENGTH) + Math.max(0, Math.min(lane.length, reach) - BLOCK_LENGTH) * 0.2) / (LANE_PER_CAR[lane.rank] ?? 200);
+const MIN_CARS = 3; // 路再少也有這麼多台（真的有路的話）
+const STORE_Y = -60; // 收起來的車放在這個高度（海底下）
+const stored = (car) => car.position.y < STORE_Y + 5;
+const REFILL = 14; // 一次最多拿出幾台收起來的車
+const REFILL_MISSES = 3; // 找不到位置這麼多次就下次再試
 const CONFLICT = 1.8; // 兩條穿過路口的路線靠這麼近就算會撞（真實地圖）
 const CONFLICT_MARGIN = 0.6; // [車流] 除了兩台車的半個車寬，路線之間還要多隔這麼多
 const OPPOSING_LEFT_MARGIN = 1; // [車流] 面對面的兩台左轉車再多隔這麼多（見 clearance）
@@ -39,6 +50,8 @@ const CLEAR_WAIT = 2; // [車流] 綠燈時在停止線等著左轉至少這麼�
 const RUSH_DECEL = 3; // 黃燈時趁機左轉：從很短的出口開過來的車，要用超過這個力道（公尺/秒²）才煞得住，就當成會衝進路口
 const COURTESY_HOLD = 6; // [車流] 有紅綠燈的路口、右轉讓對向左轉進同一條車道時，自己最多停下來讓這麼久（秒）
 const LONG_VEHICLE = 8; // [車流] 比這個長（公尺）的車（公車、卡車）：盡頭是紅綠燈的短出口上，前面的車還沒決定開過那個路口，就當成會停在那裡（見 _exitRoom）
+const STARVED = 45; // [車流] 有紅綠燈的路口：直走的車在停止線停了這麼久（秒，好幾次綠燈都輪不到），路線和它交叉的車讓它先走
+const STARVED_HOLD = 10; // 最多停下來讓這麼久（秒）
 const BOX_PATIENCE = 6; // [車流] 在停止線等路口裡的車等了這麼久（秒）：路口裡停著不動的車，只看它車身附近
 const BOX_REACH = 3; // 只看到它車頭前方幾公尺
 const BOX_STALL = 8; // [車流] 路口裡的車停著不動這麼久（秒，卡在牆角、路緣或前面塞死）：只看它的車身有沒有擋到路
@@ -47,6 +60,13 @@ const BOX_LINGER = 20; // [車流] 開進路口這麼久（秒）還沒開出去
 const BOX_SETTLE = 1.5; // [車流] 開進路口後停著不動這麼久（秒）才算停在路口裡（剛從停止線起步的車不算，見 _mustWait）
 const BACKOFF_TIME = 1.6; // [車流] 兩台車在路口裡面對面互相擋住：路權小的那台倒車幾秒
 const BACKOFF_CHECK = 2.6; // 倒車前車尾後方要空出幾公尺
+const SQUEEZE_WAIT = 8; // [北台灣] 幾台車一個等一個、繞成一圈卡死這麼久（秒），後面也有車不能倒：路權大的那台慢慢擠過去
+const SQUEEZE_TIME = 5; // 擠多久（秒）
+const SQUEEZE_SPEED = 1.3; // 多快（公尺/秒）
+const SQUEEZE_RING = 8; // 最多看幾台車
+const ASIDE_GAP = 0.45; // [車流] 和對面的車錯車時，兩台車身中間至少留多少（探測會多看 0.3 公尺）
+const ASIDE_OVER = 0.3; // 靠邊時車身最多超出車道邊線多少
+const ASIDE_HOLD = 3; // 前面看不到對面的車以後，再靠邊開幾秒（等兩台車真的錯開）
 const TIE_TIME = 0.3; // [車流] 兩台車都沒有路權時，開到停止線的時間差這麼多（秒）以內算一樣快
 const EXIT_LOOK = 70; // [車流] 停在停止線前決定要不要開進路口時，往前看到路口出口多遠（出口塞住就不進去）
 const EXIT_ROOM_LOOK = 35; // [車流] 算路口出口後面還有沒有空位時，看到出口過去多遠的車（見 _exitRoom）
@@ -72,11 +92,24 @@ const REVERSE_SPEED = 1.8; // 卡住倒車時最快多快（公尺/秒）
 const REAR_CHECK = 3.5; // 倒車前檢查車尾後方多遠
 const LOST_SETTLE = 1.5; // 司機放棄後，等車停穩幾秒再試著回到車道
 const LOST_REMOVE = 10; // 沒人開的車：回不了車道又擋在路上幾秒後，等玩家看不到時移走
+const REJOIN_TIME = 7; // 剛接回車道的幾秒：車頭還斜斜的，讓司機慢慢轉正，不要馬上又放棄
+const REJOIN_LIMIT = 4; // 連續接回幾次都開不走：不再試了，等著被移走
+const TURN_GRACE = 2; // 剛轉出路口、換到下一條車道的幾秒也一樣
+const BEND_BACK = 6; // 車頭的方向和路線剛走過的這幾公尺裡任何一段差不多：還在轉彎，不算歪掉
 const READOPT_DISTANCE = 3.5; // 離車道中心這麼近才能接回去
 const READOPT_AHEAD = 15; // 停在路口裡時，前方這麼遠以內的車道起點也可以接
 const STUCK_FORCE = 60; // 卡住（或沒人開擋在路上）這麼久，玩家看得到也移走（但不在玩家身邊）
 const STUCK_FORCE_DISTANCE = 30;
 const READOPT_ALIGN = 0.55; // 車頭方向和車道方向的夾角餘弦至少這麼多（約 57 度以內）
+// [車流] 斜著停在路中間、上面的條件都接不回去的車（玩家在旁邊看著，不能移走）：先放寬條件，還是不行就自己把車喬正
+const LOST_WIDE = 5; // 幾秒後放寬
+const WIDE = { align: 0.1, near: 6, ahead: 22, cone: 0.35 };
+const LOST_TURN = 14; // 幾秒後慢慢轉到車道的方向（車頭朝著反方向、頂著護欄）
+const TURN_REACH = 22; // 找多近的車道（停在大路口裡時，前面的車道要遠一點才有）
+const TURN_NEAR = 6; // 這麼近的車道就直接挪過去；再遠的只把車頭轉向車道的起點
+const TURN_RATE = 0.9; // 每秒轉幾弧度
+const TURN_SLIDE = 1.2; // 每秒往車道挪幾公尺
+const TURN_LIMIT = 9; // 最多轉幾秒
 
 /**
  * 兩條穿過路口的路線（[x0, z0, x1, z1, …]）會不會撞在一起（b 從第 start 個座標開始看）。
@@ -278,6 +311,8 @@ function createDriver() {
     blocked: 0, // 被玩家擋住多久了（之後按喇叭用）
     lateral: 0, // 偏離車道中心往右多少公尺（機車靠右騎）
     lateralBase: 0, // 平常靠右多少（真實地圖轉彎時回到車道中央，才不會擦到路角）
+    aside: 0, // [車流] 為了和對面的車錯開，靠右（正）或靠左（負）多少，見 _stepAside
+    asideTime: 0, // 還要靠邊開幾秒
     avoidRight: false, // 公車太長，路口盡量不右轉（會壓到人行道）
     // 真實地圖的路口規則
     connPts: [], // 這次穿過路口的路線（取樣點）
@@ -287,6 +322,9 @@ function createDriver() {
     yielding: false, // 正在讓別的車
     yieldTime: 0,
     blockedBy: null, // 前面擋住自己的車
+    squeeze: 0, // [北台灣] 正在從 squeezeBy 旁邊慢慢擠過去，還剩幾秒（見 _ringFirst）
+    squeezeBy: null,
+    rejoin: 0, // 剛接回車道、剛轉出路口：還有幾秒不檢查車頭歪不歪
     boxTime: 0, // [車流] 開進路口多久了
     full: false, // [車流] 出口後面沒有空位、在停止線等
     mergeStop: false, // [車流] 要在短出口盡頭的停止線停下來，讓那裡等著併線的車先走（見 _mergeAhead）
@@ -332,7 +370,8 @@ export class TrafficSystem {
     this.cars = vehicles.cars.filter((car) => car.pool === 'traffic');
     // 高速公路的四條環狀車道（外側兩條、內側兩條）
     this.highwayLanes = highway ? highway.trafficLanes(STEP).map(prepareHighwayLane) : [];
-    this._candidates = { grid: [], highway: [], x: Infinity, z: Infinity, min: -1, max: -1 };
+    this._candidates = { grid: [], highway: [], x: Infinity, z: Infinity, min: -1, max: -1, version: 0, room: Infinity };
+    this._version = 0; // [北台灣] 上次看到的 network.region.version
 
     this.view = new ViewCheck(collision);
     this.speedFactor = 1; // 下雨時 AI 司機開慢一點（天氣系統會調整）
@@ -342,7 +381,8 @@ export class TrafficSystem {
     this._nearMargins = []; // [車流] 每個行人要多留多少距離
     this._proj = { s: 0, index: 0, distance: 0, x: 0, z: 0, tx: 0, tz: 0 };
     this._frontProj = { s: 0, index: 0, distance: 0, x: 0, z: 0, tx: 0, tz: 0 };
-    this._obstacle = { gap: Infinity, speed: 0, s: 0, car: null, pedestrian: null };
+    this._asideProj = { s: 0, index: 0, distance: 0, x: 0, z: 0, tx: 0, tz: 0 };
+    this._obstacle = { gap: Infinity, speed: 0, s: 0, index: 0, car: null, pedestrian: null };
     this._spawnPoint = { x: 0, z: 0, tx: 1, tz: 0 };
   }
 
@@ -375,9 +415,11 @@ export class TrafficSystem {
     this._recycleTimer -= dt;
     if (this._recycleTimer <= 0) {
       this._recycleTimer = RECYCLE_INTERVAL;
+      this._joinRegion();
       this._recycle(ctx);
     }
     for (const car of this.cars) {
+      if (car.turning && !car.ai) this._turn(car, dt, ctx);
       if (!car.ai || car === ctx.playerCar) continue;
       if (car.ai.mode === 'highway') this._driveHighway(car, car.ai, dt, ctx);
       else this._drive(car, car.ai, dt, ctx);
@@ -403,6 +445,8 @@ export class TrafficSystem {
     ai.index = proj.index;
     ai.s = proj.s;
     if (ai.s >= ai.turnEndS) {
+      car.rejoins = 0;
+      ai.rejoin = Math.max(ai.rejoin, TURN_GRACE);
       this._plan(ai, ai.next, ai.conn.entryX, ai.conn.entryZ, ai.turnSpeed);
       proj = path.project(car.position.x, car.position.z, 0, this._proj);
       ai.index = proj.index;
@@ -412,9 +456,13 @@ export class TrafficSystem {
     if (ai.boxNode && ai.boxNode !== ai.node && ai.s > car.halfLength + 0.5) ai.boxNode = null;
     if (ai.boxNode) ai.boxTime += dt; // [車流] 開進路口多久了
     // 被撞得偏離車道太多或車頭歪掉：不開了（之後玩家看不到時會被移走）
-    if (ai.pause <= 0 && (proj.distance > 4.5 || car.fx * proj.tx + car.fz * proj.tz < 0.35)) {
-      this.release(car, true);
-      return;
+    if (ai.rejoin > 0 && ai.pause <= 0) ai.rejoin -= dt;
+    if (ai.pause <= 0) {
+      const ahead = car.fx * proj.tx + car.fz * proj.tz;
+      if (proj.distance > (ai.rejoin > 0 ? 7 : 4.5) || (ahead < (ai.rejoin > 0 ? -0.2 : 0.35) && !this._inBend(car, path, proj))) {
+        this.release(car, true);
+        return;
+      }
     }
     // 卡住了（撞到行道樹、燈桿或路緣）：慢慢倒車一小段，再重新開。後面有車或有人就馬上停
     if (ai.unstick > 0) {
@@ -441,13 +489,18 @@ export class TrafficSystem {
       return;
     }
 
-    // 真實地圖：機車轉彎前慢慢回到車道中央（路角有行道樹、燈桿）
-    if (this.osm && ai.lateralBase !== 0) {
+    const v = car.forwardSpeed;
+    // 真實地圖：機車轉彎前慢慢回到車道中央（路角有行道樹、燈桿）；和對面的車錯車時靠邊（車子要在動才靠得過去）
+    if (this.osm && (ai.lateralBase !== 0 || ai.lateral !== 0 || ai.aside !== 0)) {
       const turning = ai.turn !== 'straight' && ai.s > ai.turnStartS - 8 && ai.s < ai.turnEndS + 4;
-      ai.lateral += clamp((turning ? 0 : ai.lateralBase) - ai.lateral, -dt * 0.9, dt * 0.9);
+      if (ai.asideTime > 0) ai.asideTime -= dt;
+      else ai.aside = 0;
+      const base = turning ? 0 : ai.lateralBase;
+      const want = turning || ai.aside === 0 ? base : ai.aside > 0 ? Math.max(base, ai.aside) : ai.aside;
+      const rate = dt * (ai.aside !== 0 ? clamp(v * 0.35, 0, 0.9) : 0.9);
+      ai.lateral += clamp(want - ai.lateral, -rate, rate);
     }
 
-    const v = car.forwardSpeed;
     const front = ai.s + car.halfLength;
     let target = ai.cruise * ai.speedScale * this.speedFactor;
 
@@ -488,10 +541,13 @@ export class TrafficSystem {
 
     // 前方的車與行人
     const obstacle = this._probe(car, ai, v, ctx);
+    const facing = this.osm && this._stepAside(car, ai, obstacle.car, obstacle.index);
     ai.full = false;
     // 前面的路口塞住了：停在停止線等，不要卡在路口中間擋到別人
     if (!ai.committed && beforeLine > -0.8) {
       let full = obstacle.gap < Infinity && obstacle.speed < 2 && obstacle.s < ai.turnEndS + car.spec.length + MIN_GAP;
+      // 綠燈亮了好幾秒，擋在車頭前面的還是同一群行人：不是出口塞住，慢慢往前開（見下面「被路上的行人擋住太久」）
+      if (full && this.osm && obstacle.pedestrian?.plan !== undefined && ai.blocked > 5 && ai.lineWait > 4) full = false;
       // [車流] 真實地圖：前車還在慢慢開、等一下就要停（前面紅燈、讓車、排隊）也算：出口後面停不下這台車就不進去。
       // 以前只看前車現在停了沒有，前車慢慢開時就跟進去，結果停在路口裡擋住橫向的車
       // （信義路四段 × 光復南路473巷11弄：出口只有 8 公尺就到信義路 × 基隆路的停止線，11弄的車等了 2 分多鐘）。
@@ -561,9 +617,13 @@ export class TrafficSystem {
     }
 
     if (stopAt < Infinity) target = Math.min(target, Math.sqrt(2 * COMFORT_DECEL * Math.max(0, stopAt - 0.3)));
+    if (ai.squeeze > 0) {
+      ai.squeeze -= dt;
+      target = Math.min(target, SQUEEZE_SPEED);
+    }
     if (ai.pause > 0) target = 0;
 
-    this._applySpeed(car, v, target);
+    this._applySpeed(car, v, target, ai.speedScale > FAST_LANE ? HW_THROTTLE : undefined);
     this._applySteer(car, ai, v);
 
     // 卡住偵測：等紅燈、讓車、排隊等前面的車都不算（但兩台車互相擋住要算）
@@ -573,20 +633,25 @@ export class TrafficSystem {
     ai.stuck = v < 0.5 && !queued ? ai.stuck + dt : 0;
     ai.still = v < 0.3 ? (ai.still ?? 0) + dt : 0; // [車流] 停著不動多久（不管原因；塞死的車陣用）
     // [車流] 兩台車都開進路口、在路口裡面對面互相擋住（誰都不能往前）：路權小的那台倒車一小段，讓對方先過。
-    // 後面沒空間倒車就換對方倒。以前兩台一直停著，玩家在旁邊時（卡住的車不會被移走）永遠卡著（松智路 × 松智路31巷）
+    // 後面沒空間倒車就換對方倒。以前兩台一直停著，玩家在旁邊時（卡住的車不會被移走）永遠卡著（松智路 × 松智路31巷）。
+    // 在路上面對面（來回兩條車道畫得太近）、太近了靠邊也錯不開：一樣一台先倒車，再靠邊開過去
     if (
       this.osm &&
-      ai.boxNode !== null &&
       leader !== null &&
       leader.ai?.mode === 'grid' &&
       leader.ai.blockedBy === car &&
-      leader.ai.boxNode !== null &&
+      (facing || (ai.boxNode !== null && leader.ai.boxNode !== null)) &&
       ai.still > DEADLOCK_TIME &&
       (leader.ai.still ?? 0) > DEADLOCK_TIME &&
       this._clearBehind(car, BACKOFF_CHECK, ctx) &&
       (this._givesWay(car, ai, leader) || !this._clearBehind(leader, BACKOFF_CHECK, ctx))
     ) {
       ai.unstick = BACKOFF_TIME;
+      ai.still = 0;
+    } else if (this.osm && leader !== null && ai.squeeze <= 0 && ai.still > SQUEEZE_WAIT && this._ringFirst(car, ai)) {
+      // [北台灣] 匝道和平面道路併在一起的地方：兩台公車並排、車頭互相擋住，後面又都有車貼著不能倒
+      ai.squeeze = SQUEEZE_TIME;
+      ai.squeezeBy = leader;
       ai.still = 0;
     }
     // 「想往前開（目標速度夠快、在踩油門）卻開不動」才算被卡住；等紅燈、讓車、等前面的路口淨空都不算
@@ -687,8 +752,9 @@ export class TrafficSystem {
     const near = this._near;
     near.length = 0;
     const py = car.position.y;
+    const passing = ai.squeeze > 0 ? ai.squeezeBy : null;
     for (const other of this.vehicles.cars) {
-      if (other === car) continue;
+      if (other === car || other === passing) continue;
       const dx = other.position.x - px;
       const dz = other.position.z - pz;
       if (dx * dx + dz * dz > reach * reach) continue;
@@ -711,7 +777,9 @@ export class TrafficSystem {
       // （0.35：路徑點每 1.5 公尺一個，夾在兩點中間的人也量得到）。
       // 不然玩家站在路口轉角，靠邊右轉的車會一直停著等，後面整排車跟著卡住
       const onWalk = person.plan === undefined && this.osm && this.network.isWalk(person.position.x, person.position.z);
-      margins.push(onWalk ? 0.35 : 0.8);
+      // [北台灣] 沿著巷子路邊走的人：不用停下來跟在後面，從旁邊開過去
+      const along = person.strip?.lane && person.plan !== 'cross' && person.mode !== 'down';
+      margins.push(along ? -0.25 : onWalk ? 0.35 : 0.8);
     }
     if (near.length === 0 && pedestrians.length === 0) return result;
 
@@ -739,7 +807,8 @@ export class TrafficSystem {
         x -= (tz / length) * lateral;
         z += (tx / length) * lateral;
       }
-      const halfWidth = tight && sv >= wideFrom && sv <= wideTo ? baseWidth + TIGHT_TURN_MARGIN : baseWidth;
+      const turning = sv >= wideFrom && sv <= wideTo;
+      const halfWidth = tight && turning ? baseWidth + TIGHT_TURN_MARGIN : baseWidth;
       for (const other of near) {
         if (distanceToObb(other, x, z) < halfWidth) {
           result.gap = Math.max(0, sv - front - STEP * 0.5);
@@ -749,13 +818,16 @@ export class TrafficSystem {
           const tl = Math.hypot(tx, tz) || 1;
           result.speed = Math.max(0, (other.vx * tx + other.vz * tz) / tl);
           result.s = sv;
+          result.index = i;
           result.car = other;
           return result;
         }
       }
       for (let j = 0; j < pedestrians.length; j++) {
         const person = pedestrians[j];
-        const r = halfWidth + person.radius + margins[j];
+        // [北台灣] 巷子路邊的人：直直開過去沒關係，轉彎時車身會掃到路邊，要等人走過去
+        const margin = margins[j] < 0 && turning ? (person.mode === 'wait' ? 0.1 : 0.6) : margins[j];
+        const r = halfWidth + person.radius + margin;
         const dx = person.position.x - x;
         const dz = person.position.z - z;
         if (dx * dx + dz * dz < r * r) {
@@ -767,6 +839,25 @@ export class TrafficSystem {
       }
     }
     return result;
+  }
+
+  /**
+   * [車流] 來回兩條車道畫得太近的地方（兩條單行道中間沒有分隔島、窄路上的大車）：和對面的車面對面時，
+   * 兩台都往旁邊靠到錯得開為止。以前兩台一直面對面停著，後面的車跟著塞住（(280, -1866) 等了一分多鐘）。
+   * 回傳：前面擋住自己的是不是對面來的車（路口裡的不算：那裡是倒車讓路）
+   */
+  _stepAside(car, ai, other, index) {
+    if (other === null || other.ai?.mode !== 'grid' || other.fx * car.fx + other.fz * car.fz > -0.85) return false;
+    const p = ai.path.project(other.position.x, other.position.z, index, this._asideProj);
+    if (p.s > ai.turnStartS && p.s < ai.turnEndS) return false;
+    const right = (other.position.z - p.z) * p.tx - (other.position.x - p.x) * p.tz; // 對面的車在自己車道中心右邊多少
+    const need = car.halfWidth + other.halfWidth + ASIDE_GAP - Math.abs(right);
+    if (need > 0) {
+      const room = Math.max(0.3, (ai.lane?.width ?? 3.2) / 2 - car.halfWidth + ASIDE_OVER);
+      ai.aside = Math.min(need, room) * (right > 0.3 ? -1 : 1);
+    }
+    ai.asideTime = ASIDE_HOLD;
+    return true;
   }
 
   /**
@@ -828,20 +919,37 @@ export class TrafficSystem {
     return false;
   }
 
+  /** 路線剛剛轉過急彎，車頭還朝著彎道裡的方向 */
+  _inBend(car, path, proj) {
+    for (let i = proj.index; i >= 0; i--) {
+      const dx = path.x[i + 1] - path.x[i];
+      const dz = path.z[i + 1] - path.z[i];
+      const len = Math.hypot(dx, dz);
+      if (len > 0.05 && car.fx * dx + car.fz * dz > 0.35 * len) return true;
+      if (path.s[i] < proj.s - BEND_BACK) break;
+    }
+    return false;
+  }
+
   /**
    * 被撞歪、偏離路線而停在路上的車（司機放棄了）：找最近、方向差不多的車道，換一位司機從這裡繼續開。
-   * 找不到就回傳 false（之後等玩家看不到時移走）。只用在真實地圖。
+   * 找不到就回傳 false（之後等玩家看不到時移走）。只用在真實地圖。wide：放寬條件（斜著停的、離車道遠一點的）
    */
-  _readopt(car) {
-    if (!this.osm) return false;
+  _readopt(car, wide = false) {
+    if (!this.osm || car.rejoins >= REJOIN_LIMIT) return false;
+    const minAlign = wide ? WIDE.align : READOPT_ALIGN;
+    const nearBy = wide ? WIDE.near : READOPT_DISTANCE;
+    const reach = wide ? WIDE.ahead : READOPT_AHEAD;
+    const cone = wide ? WIDE.cone : 0.8;
     const px = car.position.x;
     const pz = car.position.z;
     let best = null;
     let bestScore = Infinity;
-    for (const lane of this.network.lanes) {
-      if (!lane.core) continue;
-      if (px < lane.minX - READOPT_AHEAD || px > lane.maxX + READOPT_AHEAD || pz < lane.minZ - READOPT_AHEAD || pz > lane.maxZ + READOPT_AHEAD) continue;
-      if (lane.line && (car.spec.kind === 'truck' || car.spec.kind === 'bus') && (lane.rank <= 1 || lane.width < 3 || (lane.rank === 2 && lane.count === 1))) continue;
+    const ground = this.vehicles.heightAt(px, pz, -Infinity);
+    for (const lane of this.network.lanesNear(px, pz, reach)) {
+      if (!lane.core || (lane.highway && car.spec.kind === 'scooter')) continue;
+      if (px < lane.minX - reach || px > lane.maxX + reach || pz < lane.minZ - reach || pz > lane.maxZ + reach) continue;
+      if (lane.line && (car.spec.kind === 'truck' || car.spec.kind === 'bus') && (lane.low || lane.rank <= 1 || lane.width < 3 || (lane.rank === 2 && lane.count === 1))) continue;
       const line = lane.line;
       for (let i = 0; i < line.count - 1; i++) {
         const ax = line.x[i];
@@ -852,19 +960,20 @@ export class TrafficSystem {
         if (len2 < 1e-6) continue;
         const len = Math.sqrt(len2);
         const align = (car.fx * dx + car.fz * dz) / len;
-        if (align < READOPT_ALIGN) continue;
+        if (align < minAlign) continue;
         const t = clamp(((px - ax) * dx + (pz - az) * dz) / len2, 0, 1);
         const d = Math.hypot(ax + dx * t - px, az + dz * t - pz);
-        if (d > READOPT_AHEAD) continue;
+        if (d > reach) continue;
         const remaining = lane.length - (line.s[i] + len * t);
         if (remaining < 2) continue; // 已經在車道盡頭（路口裡）：接不回去
+        if (Math.abs((laneHeight(lane, line.s[i] + len * t) ?? ground) - car.position.y) > 2.5) continue; // [北台灣] 橋上的車不接到橋下的路
         let score = d + (1 - align) * 4;
-        if (d > READOPT_DISTANCE) {
+        if (d > nearBy) {
           // 停在路口裡：前方不遠處有一條方向差不多的車道起點，直直開過去接上
-          if (i !== 0 || t > 0 || d > READOPT_AHEAD) continue;
+          if (i !== 0 || t > 0) continue;
           const toX = (ax - px) / d;
           const toZ = (az - pz) / d;
-          if (car.fx * toX + car.fz * toZ < 0.8) continue;
+          if (car.fx * toX + car.fz * toZ < cone) continue;
           score = 2 + d * 0.5 + (1 - align) * 4;
         }
         if (score < bestScore) {
@@ -886,8 +995,69 @@ export class TrafficSystem {
     ai.stuck = 0;
     ai.blocked = 0;
     ai.lateral = 0; // 先回到車道中央（機車之後慢慢靠右）
+    ai.rejoin = REJOIN_TIME;
+    car.rejoins = (car.rejoins ?? 0) + 1;
     this._plan(ai, best, px, pz, 2);
     return true;
+  }
+
+  /** 接不回車道的車：找最近的車道，慢慢把車頭轉過去、挪到車道上（之後換一位司機繼續開） */
+  _startTurn(car) {
+    if (!this.osm) return;
+    const px = car.position.x;
+    const pz = car.position.z;
+    const ground = this.vehicles.heightAt(px, pz, -Infinity);
+    let best = null;
+    let bestScore = Infinity;
+    for (const lane of this.network.lanesNear(px, pz, TURN_REACH)) {
+      if (!lane.core || (lane.highway && car.spec.kind === 'scooter')) continue;
+      if ((car.spec.kind === 'truck' || car.spec.kind === 'bus') && (lane.low || lane.rank <= 1 || lane.width < 3 || (lane.rank === 2 && lane.count === 1))) continue;
+      if (px < lane.minX - TURN_REACH || px > lane.maxX + TURN_REACH || pz < lane.minZ - TURN_REACH || pz > lane.maxZ + TURN_REACH) continue;
+      const { line } = lane;
+      for (let i = 0; i < line.count - 1; i++) {
+        const dx = line.x[i + 1] - line.x[i];
+        const dz = line.z[i + 1] - line.z[i];
+        const len = Math.hypot(dx, dz);
+        if (len < 0.01) continue;
+        const t = clamp(((px - line.x[i]) * dx + (pz - line.z[i]) * dz) / (len * len), 0, 1);
+        const x = line.x[i] + dx * t;
+        const z = line.z[i] + dz * t;
+        const d = Math.hypot(x - px, z - pz);
+        if (d > TURN_REACH || lane.length - (line.s[i] + len * t) < 2) continue;
+        const far = d > TURN_NEAR;
+        if (far && (i > 0 || t > 0 || (x - px) * dx + (z - pz) * dz < 0.6 * d * len)) continue; // 遠的只看前方車道的起點
+        if (Math.abs((laneHeight(lane, line.s[i] + len * t) ?? ground) - car.position.y) > 2.5) continue; // 橋上的車不接到橋下的路
+        const score = d + (1 - (car.fx * dx + car.fz * dz) / len) * 4;
+        if (score >= bestScore) continue;
+        bestScore = score;
+        best = far ? { x: px, z: pz, yaw: Math.atan2(px - x, pz - z), time: 0 } : { x, z, yaw: Math.atan2(-dx, -dz), time: 0 };
+      }
+    }
+    car.turning = best;
+  }
+
+  _turn(car, dt, ctx) {
+    const to = car.turning;
+    to.time += dt;
+    if (!car.lost || car.driven || car === ctx.playerCar || to.time > TURN_LIMIT) {
+      car.turning = null;
+      return;
+    }
+    const left = Math.atan2(Math.sin(to.yaw - car.yaw), Math.cos(to.yaw - car.yaw));
+    const dx = to.x - car.position.x;
+    const dz = to.z - car.position.z;
+    const d = Math.hypot(dx, dz);
+    const step = Math.min(1, (TURN_SLIDE * dt) / (d || 1));
+    car.wake();
+    car.yaw += Math.sign(left) * Math.min(Math.abs(left), TURN_RATE * dt);
+    car.updateAxes();
+    car.position.x += dx * step;
+    car.position.z += dz * step;
+    car.vx = car.vz = car.yawRate = 0;
+    if (Math.abs(left) > 0.2 || d > 1) return;
+    car.turning = null;
+    car.rejoins = 0;
+    this._readopt(car, true);
   }
 
   /** 前方路線上的彎道：最快能用多快開到這裡（彎越急越慢；看得到彎道就開始慢慢減速） */
@@ -1096,6 +1266,20 @@ export class TrafficSystem {
     return car.id > other.id;
   }
 
+  /** [北台灣] 從 car 開始一個等一個，最後又等到 car（互相卡死）：這一圈裡路權最大的那台先擠過去，輪到自己就回傳 true */
+  _ringFirst(car, ai) {
+    let first = car;
+    let other = ai.blockedBy;
+    for (let n = 0; n < SQUEEZE_RING; n++) {
+      if (other === car) return first === car;
+      const oa = other?.ai;
+      if (oa?.mode !== 'grid' || (oa.still ?? 0) < SQUEEZE_WAIT * 0.7) return false;
+      if (this._givesWay(first, first.ai, other)) first = other;
+      other = oa.blockedBy;
+    }
+    return false;
+  }
+
   /** 要不要在停止線等：路口裡有會撞到的車，或有該先走的車快到了 */
   _mustWait(car, ai) {
     const node = ai.node;
@@ -1188,7 +1372,11 @@ export class TrafficSystem {
       const distance = oa.stopS - (oa.s + other.halfLength);
       // [車流] 開得很快的車（幹道上 50 公里）離停止線超過 45 公尺也要看：4 秒內會開到就算
       if (distance > Math.max(45, other.forwardSpeed * YIELD_HORIZON) || distance / Math.max(other.forwardSpeed, 2) > YIELD_HORIZON) continue;
-      if (impatient) {
+      // [車流] 大馬路的快車道、慢車道分開，在路口裡要換到隔壁那條路的車：每次綠燈都等不到空檔（仁愛路 × 建國南路等了 3 分鐘）
+      const starved =
+        node.signalized && ai.turn === 'straight' && oa.turn === 'straight' && oa.yielding && !oa.full && distance < 3 &&
+        (oa.still ?? 0) > STARVED && (ai.still ?? 0) < oa.still && ai.yieldTime < STARVED_HOLD;
+      if (impatient && !starved) {
         // [車流] 從小路匯入幹道：幹道上開過來的車等再久也要讓（路口很長時，匯入的車還沒開完、幹道的車就追上來了）
         const major = !node.signalized && oa.lane.rank > ai.lane.rank;
         // [車流] 對方也停在停止線等（想開、被路口裡的車擋住；不是出口塞住）：還是要讓。
@@ -1258,9 +1446,9 @@ export class TrafficSystem {
         (!oa.full || !node.signalized || turnMerge) &&
         waited > (node.signalized ? FEEDER_COURTESY : COURTESY_TIME) && open < COURTESY_LIMIT &&
         car.forwardSpeed < 3 && oa.lane.rank <= ai.lane.rank;
-      if (!priority && !courtesy) continue;
+      if (!priority && !courtesy && !starved) continue;
       if (pathsConflict(ai.connPts, oa.connPts, 0, clearance(car, other, oa.lane))) {
-        if (courtesy) {
+        if (courtesy || starved) {
           ai.courtesy = other;
           oa.heldBy = car;
         }
@@ -1324,7 +1512,7 @@ export class TrafficSystem {
    */
   _plan(ai, lane, entryX, entryZ, rampSpeed = Infinity) {
     ai.rampSpeed = rampSpeed;
-    const choice = this.network.chooseNext(lane, this.rand, ai.avoidRight, ai.big);
+    const choice = this.network.chooseNext(lane, this.rand, ai.avoidRight, ai.big, ai.slow);
     ai.unsticks = 0;
     if (this.network.buildPath) {
       // 真實道路：道路網自己排路徑（車道 → 路口曲線 → 下一條車道）
@@ -1395,9 +1583,21 @@ export class TrafficSystem {
     const view = this.view;
     view.read(ctx.camera);
     if (this.osm) this.network.recheckParked?.(this.vehicles.cars); // [車流] 路邊停的車開走了：那條車道重新開放
+    let room = this._room(ctx.focus); // [北台灣] 還可以放幾台車
+    let refill = REFILL;
+    let misses = 0;
     for (const car of this.cars) {
       if (car === ctx.playerCar) {
         car.lost = false; // 玩家開過的車就是玩家的，不會再有 NPC 來開
+        continue;
+      }
+      if (stored(car)) {
+        // [北台灣] 收起來的車：附近的路放得下才拿出來（一次幾台）
+        if (room <= 0 || refill <= 0 || misses >= REFILL_MISSES) continue;
+        if (this._spawn(car, focus.pick ? focus.pick(this.rand) : focus, cfg.spawnMin, cfg.spawnMax, true)) {
+          room--;
+          refill--;
+        } else misses++;
         continue;
       }
       const p = car.position;
@@ -1406,7 +1606,9 @@ export class TrafficSystem {
       if (!car.ai && car.lost) {
         car.lostTime += RECYCLE_INTERVAL;
         const speed = Math.hypot(car.vx, car.vz);
-        if (car.lostTime >= LOST_SETTLE && speed < 1 && this._readopt(car)) continue;
+        if (car.turning) continue; // 正在把車喬正
+        if (car.lostTime >= LOST_SETTLE && speed < 1 && this._readopt(car, car.lostTime >= LOST_WIDE)) continue;
+        if (car.lostTime >= LOST_TURN && speed < 1 && distance <= STUCK_FORCE_DISTANCE) this._startTurn(car);
         const force = car.lostTime >= STUCK_FORCE && distance > STUCK_FORCE_DISTANCE;
         if (car.lostTime >= LOST_REMOVE && (force || !view.visible(p.x, p.y + 1, p.z))) {
           this._spawn(car, focus, cfg.spawnMin, cfg.spawnMax, true);
@@ -1423,7 +1625,49 @@ export class TrafficSystem {
       // [車流] 一直停著不動（互相讓、排在塞死的路口後面）：玩家看不到就移走；停太久看得到也移走
       else if (car.ai && car.ai.still > STILL_FORCE && distance > STUCK_FORCE_DISTANCE) move = true;
       else if (car.ai && car.ai.still > STILL_HIDDEN && distance > 40) move = !view.visible(p.x, p.y + 1, p.z);
-      if (move) this._spawn(car, focus.pick ? focus.pick(this.rand) : focus, cfg.spawnMin, cfg.spawnMax, true);
+      if (!move) continue;
+      if (room < 0) {
+        this._store(car);
+        room++;
+      } else if (!this._spawn(car, focus.pick ? focus.pick(this.rand) : focus, cfg.spawnMin, cfg.spawnMax, true) && distance > cfg.despawnFar && this.network.region) this._store(car);
+    }
+  }
+
+  /**
+   * [北台灣] 附近的路還放得下幾台車（負的：太多了，走遠的收起來）。信義區裡面、方格地圖：不限制。
+   * 好幾個玩家一起時照帶頭的人附近算
+   */
+  _room(focus) {
+    if (!this.network.region) return Infinity;
+    const { spawnMin, spawnMax } = this.config;
+    const limit = this._spawnCandidates(focus, spawnMin, spawnMax).room;
+    if (limit === Infinity) return Infinity;
+    let active = 0;
+    for (const car of this.cars) if (!stored(car) && !car.ghost) active++;
+    return Math.round(limit) - active;
+  }
+
+  /** [北台灣] 收起來：放到地圖角落的海底下，不會被看到、也不用算 */
+  _store(car) {
+    this.release(car);
+    const b = this.vehicles.bounds;
+    car.place(b.maxX - 20 - this.cars.indexOf(car) * 9, STORE_Y, b.minZ + 20, 0);
+    car.setHome();
+    car.sleeping = true;
+    this.vehicles.refresh(car);
+  }
+
+  /** [北台灣] 附近的街道剛載入：開到車道盡頭停下來的車（那時候後面的路還沒載入）重新找路 */
+  _joinRegion() {
+    const region = this.network.region;
+    if (!region || region.version === this._version) return;
+    this._version = region.version;
+    const nodes = new Set(region.changed);
+    region.changed.length = 0;
+    if (!nodes.size) return;
+    for (const car of this.cars) {
+      const ai = car.ai;
+      if (ai?.mode === 'grid' && ai.turn === 'stop' && nodes.has(ai.node)) this._plan(ai, ai.lane, car.position.x, car.position.z);
     }
   }
 
@@ -1447,14 +1691,16 @@ export class TrafficSystem {
     if (grid.length === 0) return false;
     for (let attempt = 0; attempt < 40; attempt++) {
       const lane = grid[Math.floor(this.rand.next() * grid.length)];
-      if (lane.line && (car.spec.kind === 'truck' || car.spec.kind === 'bus') && (lane.rank <= 1 || lane.width < 3 || (lane.rank === 2 && lane.count === 1))) continue; // 大車不放在窄巷
+      if (lane.line && (car.spec.kind === 'truck' || car.spec.kind === 'bus') && (lane.low || lane.rank <= 1 || lane.width < 3 || (lane.rank === 2 && lane.count === 1))) continue; // 大車不放在窄巷、比較矮的隧道
+      if (lane.highway && !allowedOnHighway(car)) continue; // [北台灣] 國道
+      const fast = lane.speed > FAST_LANE;
       const along = this.rand.range(3, lane.length - 10);
       const p = this._lanePoint(lane, along);
       const distance = Math.hypot(p.x - focus.x, p.z - focus.z);
-      if (distance < minDistance || distance > maxDistance) continue;
-      const y = this.vehicles.heightAt(p.x, p.z, -Infinity); // 地面高度（真實地圖有地形起伏）
-      if (!this._isClear(car, p.x, y, p.z, 14)) continue;
-      if (hidden && this.view.visible(p.x, y + 1, p.z)) continue;
+      if (distance < minDistance || distance > maxDistance + (fast ? HW_SPAWN_EXTRA : 0)) continue;
+      const y = (lane.ys ? laneHeight(lane, along) : null) ?? this.vehicles.heightAt(p.x, p.z, -Infinity); // 地面高度（真實地圖有地形起伏）；[北台灣] 橋上的車道用橋面高度
+      if (!this._isClear(car, p.x, y, p.z, fast ? 24 : 14)) continue;
+      if (hidden && !(fast && distance > HW_VISIBLE_SPAWN) && this.view.visible(p.x, y + 1, p.z)) continue;
       this._place(car, lane, p, y);
       return true;
     }
@@ -1479,11 +1725,15 @@ export class TrafficSystem {
    */
   _spawnCandidates(focus, minDistance, maxDistance) {
     const cache = this._candidates;
-    if (cache.min === minDistance && cache.max === maxDistance && Math.hypot(focus.x - cache.x, focus.z - cache.z) < 8) return cache;
+    const region = this.network.region;
+    const version = region?.version ?? 0;
+    if (cache.min === minDistance && cache.max === maxDistance && cache.version === version && Math.hypot(focus.x - cache.x, focus.z - cache.z) < 8) return cache;
+    cache.version = version;
     const list = cache.grid;
     list.length = 0;
     cache.highway.length = 0;
-    for (const lane of this.network.lanes) {
+    let room = 0; // [北台灣] 這些路大概放得下幾台車
+    for (const lane of this.network.lanesNear?.(focus.x, focus.z, maxDistance) ?? this.network.lanes) {
       if (lane.line && (lane.length < 16 || lane.deadEnd || lane.blocked || lane.core === false)) continue; // 真實道路：太短的路段、死巷、被路邊停車擋住的車道不放車
       const nearX = clamp(focus.x, lane.minX ?? Math.min(lane.x0, lane.x1), lane.maxX ?? Math.max(lane.x0, lane.x1));
       const nearZ = clamp(focus.z, lane.minZ ?? Math.min(lane.z0, lane.z1), lane.maxZ ?? Math.max(lane.z0, lane.z1));
@@ -1491,7 +1741,9 @@ export class TrafficSystem {
       const far = Math.max(Math.hypot(lane.x0 - focus.x, lane.z0 - focus.z), Math.hypot(lane.x1 - focus.x, lane.z1 - focus.z));
       if (far < minDistance) continue;
       list.push(lane);
+      if (region) room += roadRoom(lane, maxDistance);
     }
+    cache.room = region && !region.inCore(focus.x, focus.z) ? (list.length ? Math.max(MIN_CARS, room) : 0) : Infinity;
     for (const loop of this.highwayLanes) {
       for (let k0 = 0; k0 < loop.count; k0 += HW_CHUNK) {
         const k = Math.min(loop.count - 1, k0 + HW_CHUNK / 2);
@@ -1543,6 +1795,7 @@ export class TrafficSystem {
     car.wake();
     car.driven = true;
     car.lost = false;
+    car.rejoins = 0;
     return this._initDriver(car);
   }
 
@@ -1558,11 +1811,14 @@ export class TrafficSystem {
     ai.lateralBase = ai.lateral;
     ai.avoidRight = kind === 'bus';
     ai.big = kind === 'bus' || kind === 'truck'; // 大車不進窄巷
+    ai.slow = kind === 'scooter'; // [北台灣] 機車不上國道
     ai.turnRadius = turnRadius(car.spec, this.vehicleConfig); // [車流] 路口轉彎的路線至少這麼寬（轉得過去）
     ai.unstick = 0;
     ai.unsticks = 0;
     ai.jammed = 0;
     ai.still = 0;
+    ai.aside = 0;
+    ai.asideTime = 0;
     ai.boxNode = null;
     ai.boxTime = 0;
     ai.mergeStop = false;
@@ -1573,6 +1829,9 @@ export class TrafficSystem {
     ai.yielding = false;
     ai.yieldTime = 0;
     ai.blockedBy = null;
+    ai.squeeze = 0;
+    ai.squeezeBy = null;
+    ai.rejoin = 0;
     return ai;
   }
 

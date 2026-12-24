@@ -1,5 +1,6 @@
 import { planRoute, routeLength } from '../ui/Minimap.js';
 import { clamp, wrapAngle } from '../utils/math.js';
+import { RegionRouter } from '../world/region/RegionRouter.js';
 import '../ui/bigmap.css';
 
 /**
@@ -7,6 +8,7 @@ import '../ui/bigmap.css';
  * 小地圖上方顯示「120 公尺後右轉」。
  *
  * - 真實地圖（信義區）：在 OpenStreetMap 道路網上找最短路線；開車時照單行道的方向、優先走車頭的方向，走路時不用管。
+ * - 北台灣（信義區外面）：起點或終點在信義區外面時改用整個北台灣的路網（RegionRouter.js），會走國道、快速道路、隧道。
  * - 棋盤城市：沿著棋盤式道路（和任務的 GPS 一樣，最多轉兩次彎）。
  * - 走過的路會被剪掉；偏離路線太遠會自動重新規劃；上下車也會重新規劃（單行道規則不同）。
  * - 到了目的地附近會顯示「已抵達」並結束導航。
@@ -54,6 +56,10 @@ export class Navigation {
     this._sinceReplan = 0;
     const graph = game.world.graph;
     this._router = graph ? new GraphRouter(graph) : new GridRouter(game.world.layout);
+    this.wide = game.world.region ? new RegionRouter(game.world.region) : null; // [北台灣] 整個北台灣的路網（用到才下載）
+    const doors = game.world.region?.doors;
+    if (doors) doors.roadAt = (x, z) => (this.wide.ready ? this.wide.roadName(x, z) : undefined); // 外面的店名、地址用的路名
+    this._waiting = false; // [北台灣] 目的地設好了，還在等路網下載
     this._panel = buildPanel();
     this.planner = null; // [自動駕駛] 自動駕駛中：路線改用車子要開的路（Autopilot.js 設定；回傳 null 就照原本的方法規劃）
   }
@@ -75,7 +81,43 @@ export class Navigation {
 
   /** (x, z) 旁邊的路名（真實地圖才有）；沒有就回傳 null */
   roadNameAt(x, z) {
+    if (this.wide && !this.game.world.region.inCore(x, z)) return this.wide.roadName(x, z); // [北台灣]
     return this._router.roadName ? this._router.roadName(x, z) : null;
+  }
+
+  // ---------- [北台灣] 整個北台灣的路網 ----------
+
+  /** 目的地設好了，還在等路網下載 */
+  get waiting() {
+    return this._waiting;
+  }
+
+  /** 從玩家的位置到 (x, z) 要不要用整個北台灣的路網：有一頭在信義區外面，或車子在高架道路上、隧道裡 */
+  _needsWide(p, x, z) {
+    if (!this.wide) return false;
+    const { region } = this.game.world;
+    return !region.inCore(p.x, p.z) || !region.inCore(x, z) || this.level() !== 0;
+  }
+
+  /** 玩家的車在哪一層：1 在高架道路、橋上，-1 在隧道、地下道裡，0 在地面 */
+  level() {
+    const game = this.game;
+    const { region } = game.world;
+    const car = game.mode === 'driving' && !game.interiors?.active ? game.vehicle : null;
+    if (!region?.ready || !car) return 0;
+    const { x, y, z } = car.position;
+    if (region.tunnels.tubeAt(x, y + 0.5, z) !== null) return -1;
+    const above = y - region.terrainAt(x, z);
+    return above > 2.5 ? 1 : above < -2 ? -1 : 0;
+  }
+
+  /** 要到 (x, z)，但是路網還沒下載好：開始下載，回傳 Promise（好了是 true）；已經可以規劃路線就回傳 null */
+  loadFor(x, z) {
+    const p = this.game._worldPosition();
+    const { region } = this.game.world;
+    if (!this.wide || this.wide.ready || (region.inCore(p.x, p.z) && region.inCore(x, z))) return null;
+    this.wide.retry(); // 上次沒有下載成功：再試一次
+    return this.wide.available ? this.wide.load() : null;
   }
 
   /**
@@ -85,6 +127,9 @@ export class Navigation {
    * 找不到路線時回傳 false。
    */
   setTarget(target) {
+    const loading = this.loadFor(target.x, target.z);
+    if (loading) return this._setLater(target, loading); // [北台灣]
+    this._waiting = false;
     const path = this._planFromPlayer(target.x, target.z);
     if (!path) {
       this.game.hud.showToast('找不到可以到那裡的路線', 2200);
@@ -103,10 +148,29 @@ export class Navigation {
     return true;
   }
 
+  /** [北台灣] 路網還在下載：目的地先標出來，下載好了再規劃路線 */
+  _setLater(target, loading) {
+    const p = this.game._worldPosition();
+    const mine = { ...target };
+    this.target = mine;
+    this._waiting = true;
+    this._driving = this.game.mode === 'driving';
+    this._path = [[p.x, p.z], [target.x, target.z]];
+    this._refresh(p);
+    loading.then((ok) => {
+      if (this.target !== mine) return; // 等的時候取消了、換了別的目的地
+      this._waiting = false;
+      if (!ok) this.clear('北台灣的道路資料下載失敗，檢查網路後再試一次');
+      else if (!this.setTarget(mine)) this.clear();
+    });
+    return true;
+  }
+
   /** 結束導航；message 有值就顯示（例如「已抵達」） */
   clear(message = null) {
     if (!this.target) return;
     this.target = null;
+    this._waiting = false;
     this.route = null;
     this._path = null;
     this.instruction = null;
@@ -120,12 +184,12 @@ export class Navigation {
 
   /** [自動駕駛] 照現在的位置重新規劃路線（不顯示提示、不響提示音）：自動駕駛開始、結束、換路線時用 */
   reroute() {
-    if (this.target) this._replan(this.game._worldPosition(), this.game.mode === 'driving');
+    if (this.target && !this._waiting) this._replan(this.game._worldPosition(), this.game.mode === 'driving');
   }
 
   /** 每格畫面呼叫 */
   update(dt) {
-    if (!this.target) return;
+    if (!this.target || this._waiting) return;
     this._sinceReplan += dt;
     this._timer -= dt;
     if (this._timer > 0) return;
@@ -175,7 +239,11 @@ export class Navigation {
     } else {
       this._off = 0;
       // 剪掉走過的部分
-      if (near.index > 0 || near.t > 0) this._path = [[near.x, near.z], ...this._path.slice(near.index + 1)];
+      if (near.index > 0 || near.t > 0) {
+        const { marked } = this._path;
+        this._path = [[near.x, near.z], ...this._path.slice(near.index + 1)];
+        this._path.marked = marked;
+      }
     }
     this._refresh(p);
   }
@@ -191,6 +259,13 @@ export class Navigation {
     const driving = game.mode === 'driving';
     const car = driving && !game.interiors?.active ? game.vehicle : null;
     const forward = car ? { x: car.fx, z: car.fz } : null;
+    if (this._needsWide(p, x, z)) {
+      // [北台灣] 整個北台灣的路網（還沒下載好、兩頭都在信義區裡面的話，先用信義區的）
+      const path = this.planWide(p, x, z, { driving, forward });
+      const { region } = game.world;
+      if (path || !region.inCore(p.x, p.z) || !region.inCore(x, z)) return path;
+      if (!this.wide.ready) this.wide.load();
+    }
     let path = this._router.route(p.x, p.z, x, z, driving, forward);
     if (!path && driving) {
       // 照單行道開不到（例如單行道的死巷）：改用不管單行道的路線，至少知道往哪裡走
@@ -198,6 +273,19 @@ export class Navigation {
       if (path) path.ignoresOneway = true;
     }
     return path && path.length >= 2 ? path : null;
+  }
+
+  /** [北台灣] 用整個北台灣的路網規劃；開車照單行道開不到的話，不管單行道再試一次 */
+  planWide(p, x, z, { driving, forward = null }) {
+    if (!this.wide?.ready) return null;
+    const scooter = driving && this.game.vehicle?.spec?.kind === 'scooter';
+    let path = this.wide.route(p.x, p.z, x, z, { driving, forward, level: this.level(), scooter });
+    if (!path && driving) {
+      path = this.wide.route(p.x, p.z, x, z, { driving: false });
+      if (path) path.ignoresOneway = true;
+    }
+    if (path) path.marked = true; // 轉彎提示已經標在路口的點上
+    return path;
   }
 
   _replan(p, driving) {
@@ -223,11 +311,11 @@ export class Navigation {
     const minimap = this.game.minimap;
     minimap.navRoute = route;
     minimap.navTarget = { x: this.target.x, z: this.target.z };
-    this.instruction = nextInstruction(this._path, this.remaining);
+    this.instruction = this._waiting ? { arrow: '…', text: '正在載入北台灣的道路' } : nextInstruction(this._path, this.remaining); // [北台灣]
     // 開車時路線在車子後面：先迴轉
     const game = this.game;
     const car = game.mode === 'driving' && !game.interiors?.active ? game.vehicle : null;
-    const dir = car ? startDirection(this._path, 15) : null;
+    const dir = car && !this._waiting ? startDirection(this._path, 15) : null;
     if (dir && dir.x * car.fx + dir.z * car.fz < -0.5) this.instruction = { arrow: '↶', text: '請迴轉' };
     const { root, arrow, main, sub } = this._panel;
     root.hidden = false;
@@ -243,10 +331,18 @@ function nextInstruction(path, remaining) {
   const cum = new Float64Array(n);
   for (let i = 1; i < n; i++) cum[i] = cum[i - 1] + Math.hypot(path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1]);
   const total = cum[n - 1];
+  const { marked } = path;
   for (let i = 1; i < n - 1; i++) {
     const s = cum[i];
     if (s < 8) continue; // 已經在轉了，或只是從路邊接到路中間（停在路邊的車）
-    if (s > 3000) break;
+    // [北台灣] 整個北台灣的路線：要轉彎、靠邊的路口已經標好了（彎彎曲曲的山路不會一直說要轉彎）
+    if (marked && total - s >= 30) {
+      const mark = path[i][3];
+      if (!mark) continue;
+      if (s > 3000) return { arrow: '↑', text: `直走 ${formatDistance(s)}` };
+      return { arrow: mark.arrow, text: s < 20 ? `現在${mark.say}` : `${formatDistance(s)}後${mark.say}` };
+    }
+    if (s > 3000 && !marked) break;
     const a = pointAt(path, cum, s - TURN_LOOK);
     const b = pointAt(path, cum, s + TURN_LOOK);
     const v = path[i];

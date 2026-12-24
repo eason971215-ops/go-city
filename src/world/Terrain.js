@@ -107,6 +107,49 @@ export class Terrain {
     return this.mesh;
   }
 
+  /**
+   * [北台灣] 地形範圍（±half）外面、地圖還有東西的地方（松山機場、內湖）：補一片平的地面。
+   * 那裡的 sampleHeight 一直是 0，只是以前沒有畫，草地和建築中間看得到天空的白色。rect：{ minX, maxX, minZ, maxZ }
+   */
+  buildFlat(rect, cell = 25) {
+    const cols = Math.ceil((rect.maxX - rect.minX) / cell);
+    const rows = Math.ceil((rect.maxZ - rect.minZ) / cell);
+    const pos = [];
+    const col = [];
+    const uv = [];
+    const index = [];
+    const color = new Color();
+    for (let j = 0; j <= rows; j++) {
+      for (let i = 0; i <= cols; i++) {
+        const x = Math.min(rect.maxX, rect.minX + i * cell);
+        const z = Math.min(rect.maxZ, rect.minZ + j * cell);
+        pos.push(x, 0, z);
+        uv.push((x + this.half) / this.size, 1 - (z + this.half) / this.size); // 紋理和旁邊的地形接起來
+        const variation = this.detailNoise(x * 0.02, z * 0.02) * 0.5 + 0.5;
+        if (!this.base?.groundColor?.(x, z, 0, 0, variation, color)) color.copy(COLORS.grass);
+        col.push(color.r, color.g, color.b);
+        if (i === cols || j === rows) continue;
+        const a = j * (cols + 1) + i;
+        const b = a + cols + 1;
+        index.push(a, b, a + 1, b, b + 1, a + 1);
+      }
+    }
+    const geometry = new BufferGeometry();
+    geometry.setAttribute('position', new Float32BufferAttribute(pos, 3));
+    geometry.setAttribute('normal', new Float32BufferAttribute(new Float32Array(pos.length).map((_, k) => (k % 3 === 1 ? 1 : 0)), 3));
+    geometry.setAttribute('color', new Float32BufferAttribute(col, 3));
+    geometry.setAttribute('uv', new Float32BufferAttribute(uv, 2));
+    geometry.setIndex(index);
+    // 往後推一點點：從飛機上看，才不會和貼著地面的草地、跑道互相閃爍
+    const material = (this.mesh.isGroup ? this.mesh.children[0].material : this.mesh.material).clone();
+    Object.assign(material, { polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: 8 });
+    const mesh = new Mesh(geometry, material);
+    mesh.name = 'TerrainFlat';
+    mesh.receiveShadow = true;
+    mesh.matrixAutoUpdate = false;
+    return mesh;
+  }
+
   /** 把整片地形切成好幾塊（頂點、法線、顏色直接從整片複製，接縫處完全一致） */
   _split(geometry, material, chunks) {
     const group = new Group();

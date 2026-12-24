@@ -18,6 +18,7 @@ const BAND_MIN = 0.3; // 走路時離路緣至少這麼遠（不會不小心踩�
 const BAND_MAX = 3.65; // 人行道的內側邊界（再進去就是建築）
 const RECYCLE_INTERVAL = 0.5;
 const RECYCLE_BUDGET = 12; // 每次最多搬幾個人（避免一次做太多檢查造成卡頓）
+const GONE = 600; // 找不到新的位置時，離玩家這麼遠的行人先拿掉
 const FAR_LOD = 70; // 超過這個距離的行人，每 3 格畫面才更新一次姿勢
 const BEHIND = 18; // 在鏡頭後面超過這個距離的行人不畫
 const INWARD = [
@@ -188,7 +189,9 @@ export class PedestrianSystem {
     if (ped.plan === 'cross') {
       // 過馬路走快一點；綠燈結束了還沒走完就小跑步；有車子正要開過面前就先停一下
       speed *= this.lights.greenLeft(ped.crossing.node, ped.crossing.group) > 0 ? 1.15 : 1.7;
-      if (this._carComing(pos.x + dirX * 1.8, pos.z + dirZ * 1.8, 1.6)) speed = 0;
+      if (this._carComing(pos.x + dirX * 1.8, pos.z + dirZ * 1.8, 1.6, pos.y)) speed = 0;
+    } else if (ped.strip?.lane && ped.plan === 'side' && this._carComing(pos.x + dirX * 0.7, pos.z + dirZ * 0.7, 1.2, pos.y, 0.5)) {
+      speed = 0; // [北台灣] 巷子路邊：車子貼著開過來，先停一下讓它過
     } else if (ped.plan === 'curb' && ped.wp === ped.routeLength - 1) {
       speed *= clamp(dist / 1.2, 0.35, 1); // 快到路邊時放慢
     }
@@ -357,7 +360,7 @@ export class PedestrianSystem {
         const ahead = 3.5;
         const fx = -Math.sin(ped.faceYaw);
         const fz = -Math.cos(ped.faceYaw);
-        if (this._carComing(pos.x + fx * ahead, pos.z + fz * ahead, 2.2)) {
+        if (this._carComing(pos.x + fx * ahead, pos.z + fz * ahead, 2.2, pos.y)) {
           ped.timer = 0.4;
           return;
         }
@@ -486,10 +489,10 @@ export class PedestrianSystem {
     return goInward === rightIsInward ? 1 : -1;
   }
 
-  /** 接下來 horizon 秒內，有沒有行駛中的車會經過 (x, z) 附近 */
-  _carComing(x, z, horizon) {
+  /** 接下來 horizon 秒內，有沒有行駛中的車會經過 (x, z) 附近（離車身不到 side 公尺）；y：行人站的高度 */
+  _carComing(x, z, horizon, y, side = 1.3) {
     for (const car of this._cars) {
-      if (car.speed < 1.5 || car.position.y > 2) continue; // 高架橋上的車不用管
+      if (car.speed < 1.5 || Math.abs(car.position.y - y) > 2) continue; // 高架橋上的車不用管
       const px = x - car.position.x;
       const pz = z - car.position.z;
       if (px * px + pz * pz > 400) continue;
@@ -497,7 +500,7 @@ export class PedestrianSystem {
       if (t < -0.3 || t > horizon) continue;
       const ox = px - car.vx * t;
       const oz = pz - car.vz * t;
-      const clearance = car.halfWidth + 1.3;
+      const clearance = car.halfWidth + side;
       if (ox * ox + oz * oz < clearance * clearance) return true;
     }
     return false;
@@ -745,6 +748,9 @@ export class PedestrianSystem {
     const peds = this.peds;
     this.view.read(ctx.camera);
     let budget = RECYCLE_BUDGET;
+    // [北台灣] 附近還站得下幾個人（人行道很少的地方不要擠一堆人）
+    let space = this._room(focus);
+    if (space < peds.length) for (const ped of peds) if (ped.active && !ped.act && Math.hypot(ped.position.x - focus.x, ped.position.z - focus.z) < cfg.despawnRadius) space--;
     for (let n = 0; n < peds.length && budget > 0; n++) {
       const ped = peds[(this._recycleStart + n) % peds.length];
       if (ped.act) continue; // [上下車]
@@ -754,10 +760,17 @@ export class PedestrianSystem {
       if (!move && distance > cfg.despawnRadius) move = !this.view.visible(pos.x, pos.y + 1, pos.z);
       if (move) {
         budget--;
-        this._spawn(ped, all.length > 1 ? all[Math.floor(this.rand.next() * all.length)] : focus, cfg.spawnMin, cfg.spawnMax, true);
+        const target = all.length > 1 ? all[Math.floor(this.rand.next() * all.length)] : focus;
+        if (space > 0 && this._spawn(ped, target, cfg.spawnMin, cfg.spawnMax, true)) space--;
+        else if (space <= 0 || ped.strip?.gone || distance > GONE) ped.active = false; // 附近站不下了、腳下的街道已經拆掉
       }
     }
     this._recycleStart = (this._recycleStart + 7) % peds.length;
+  }
+
+  /** 玩家附近最多幾個行人 */
+  _room() {
+    return this.peds.length;
   }
 
   _spawn(ped, focus, minDistance, maxDistance, hidden) {

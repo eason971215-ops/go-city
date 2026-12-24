@@ -10,11 +10,15 @@ const STOP_GAP = 1.2; // 停止線在斑馬線外多遠
 const MIN_TWO_WAY = 6.4; // 雙向道路最窄的寬度（公尺）
 const MIN_ONE_WAY = 3.6; // 單行道最窄的寬度
 
-/** 第一版不做立體交叉：高架快速道路與匝道、地下道先不放 */
+/**
+ * 信義區的地圖不做立體交叉：高架的國道、快速道路與匝道由北台灣的地圖畫（src/world/region，有真正的高度），地下道先不放。
+ * 規則要和 tools/north/build-tiles.mjs 的 elevated 一樣
+ */
 export function skipRoad(road) {
+  if (road.raised) return false; // [北台灣街道] 有真正高度的橋、高架道路
   if (road.layer < 0) return true;
   if (/地下道/.test(road.name)) return true; // 車行地下道：真實世界在地底下（資料常常沒標成隧道）
-  if ((road.kind === 'trunk' || road.kind === 'trunk_link') && (road.bridge || road.layer > 0 || /高架|匝道/.test(road.name))) return true;
+  if (/^(motorway|trunk)(_link)?$/.test(road.kind) && (road.bridge || road.layer > 0 || /高架|匝道/.test(road.name))) return true;
   return false;
 }
 
@@ -168,8 +172,13 @@ function nearCorner(near, edge, x, z, tx, tz, half) {
  *     left/right：道路兩側（以 a→b 方向看）的人行道或分隔島 { kind: 'sidewalk'|'median', width }
  */
 export class RoadGraph {
-  /** widen：太窄的路依兩旁的空間加寬（[路寬]，見 RoadWidening.js） */
-  constructor(map, { widen = false } = {}) {
+  /**
+   * widen：太窄的路依兩旁的空間加寬（[路寬]，見 RoadWidening.js）；push：加寬時兩旁的房子最多可以往後退幾公尺
+   * [北台灣街道] road.raised：橋、高架道路（路面高度在 road.deckOf），只給車子開，沒有人行道、斑馬線、停車格，
+   * 也不影響底下地面道路的形狀；road.minWidth：這條路最窄的寬度。
+   * taken(x, z)：[北台灣] 這裡被別的東西佔住了（高架道路的匝道），不能畫停車格
+   */
+  constructor(map, { widen = false, push, taken = null } = {}) {
     this.map = map;
     this.junctions = [];
     this.edges = [];
@@ -184,6 +193,7 @@ export class RoadGraph {
       uses[road.nodes[0]] += 2;
       uses[road.nodes[road.nodes.length - 1]] += 2;
     }
+    for (const i of map.rampNodes ?? []) uses[i] += 2; // [北台灣] 高架道路的匝道接到這裡（匝道本身由北台灣的格子畫，見 cutRoads.js）
     const byNode = new Map();
     const junction = (i) => {
       let j = byNode.get(i);
@@ -205,7 +215,7 @@ export class RoadGraph {
       }
     }
 
-    this.widening = widen ? widenRoads(this.edges, map.buildings) : null; // [路寬]
+    this.widening = widen ? widenRoads(this.edges, map.buildings, { push }) : null; // [路寬]
     this._shapeJunctions();
     this._findDualCarriageways();
     this._findClusters();
@@ -213,13 +223,14 @@ export class RoadGraph {
     this._assignSides();
     this._placeCrossings();
     this.bays = []; // [路寬] 路邊停車格 { x, z, yaw, edge, s, side }
-    this._placeBays();
+    this._placeBays(taken);
   }
 
   _addEdge(road, ids, a, b) {
     const N = this.map.roadNodes;
     const xs = [];
     const zs = [];
+    const ys = road.deckOf ? [] : null; // [北台灣街道] 橋面高度
     const marks = [];
     for (let k = 0; k < ids.length; k++) {
       const x = N[ids[k] * 3];
@@ -227,6 +238,7 @@ export class RoadGraph {
       if (xs.length > 0 && Math.hypot(x - xs[xs.length - 1], z - zs[zs.length - 1]) < 0.3) continue;
       xs.push(x);
       zs.push(z);
+      ys?.push(road.deckOf.get(ids[k]));
       const flags = N[ids[k] * 3 + 2];
       if (flags && k > 0 && k < ids.length - 1) marks.push({ index: xs.length - 1, flags });
     }
@@ -240,7 +252,9 @@ export class RoadGraph {
       b,
       line,
       length: line.length,
-      half: Math.max(road.width, road.oneway ? MIN_ONE_WAY : MIN_TWO_WAY) / 2, // 太窄的路加寬，大車才過得去
+      half: Math.max(road.width, road.minWidth ?? (road.oneway ? MIN_ONE_WAY : MIN_TWO_WAY)) / 2, // 太窄的路加寬，大車才過得去
+      raised: road.raised === true, // [北台灣街道] 橋、高架道路
+      ys,
       lanes: road.lanes,
       oneway: road.oneway !== 0,
       rank: road.rank,
@@ -301,7 +315,7 @@ export class RoadGraph {
     const CELL = 30;
     const grid = new Map();
     const key = (ix, iz) => ix * 100000 + iz;
-    const oneways = this.edges.filter((e) => e.oneway && e.rank >= 3);
+    const oneways = this.edges.filter((e) => e.oneway && e.rank >= 3 && !e.raised);
     for (const e of oneways) {
       const { x, z, count } = e.line;
       for (let i = 0; i < count - 1; i++) {
@@ -321,6 +335,7 @@ export class RoadGraph {
     // 所有路段（任何等級、任何方向）：分隔島不能蓋到夾在兩側之間的其他道路（例如基隆路中間的慢車道）
     const all = new Map();
     for (const e of this.edges) {
+      if (e.raised) continue;
       const { x, z, count } = e.line;
       for (let i = 0; i < count - 1; i++) {
         const ix = Math.floor((x[i] + x[i + 1]) / 2 / CELL);
@@ -481,7 +496,7 @@ export class RoadGraph {
   /** 道路兩側：人行道（主要道路）、分隔島（雙向分隔道路的內側） */
   _assignSides() {
     for (const e of this.edges) {
-      if (e.internal || e.rank <= 1) continue;
+      if (e.internal || e.rank <= 1 || e.raised) continue;
       const walkWidth = e.walkWidth ?? (e.rank >= 4 ? 4 : 3); // [路寬] 空間不夠的路段人行道會窄一點
       const tag = e.road.sidewalk;
       if (e.rank >= 3) {
@@ -537,7 +552,10 @@ export class RoadGraph {
           outer = clear + 1.5;
         }
         // 停止線：只畫在開進路口的那半邊
-        if (cross !== null || j.signal) {
+        // [北台灣] 兩個路口靠得很近、中間只有一小段路：線會落在另一個路口裡面，不畫
+        const far = end.atStart ? e.endEnd : e.startEnd;
+        const inside = e.length - outer < (far.junction.degree >= 3 ? far.clear : 0) + 0.3;
+        if ((cross !== null || j.signal) && !inside) {
           const incomingRight = !end.atStart; // 在終點：順著 a→b 開進路口，靠右（中線右邊）
           const { mid } = travelSpan(e);
           if (!e.oneway) e.stopLines.push({ s: fromEnd(outer), from: incomingRight ? mid : -e.half, to: incomingRight ? e.half : mid });
@@ -565,7 +583,7 @@ export class RoadGraph {
    * 避開路口（轉角、停止線、旁邊接進來的路 BAY_CORNER 公尺內）、彎道、斑馬線和公車站牌。
    * 每一邊連續的一排放在 e.bayRuns：{ side, sign, from, to, count, bays }
    */
-  _placeBays() {
+  _placeBays(taken) {
     const stops = this.map.points?.busStops ?? [];
     const near = this._segmentGrid();
     const a = { x: 0, z: 0, tx: 1, tz: 0 };
@@ -601,7 +619,7 @@ export class RoadGraph {
             const tz = (b.z - a.z) / length;
             const x = (a.x + b.x) / 2 - tz * off;
             const z = (a.z + b.z) / 2 + tx * off;
-            if (!nearCorner(near, e, x, z, tx, tz, half)) bay = { x, z, yaw: Math.atan2(-tx * dir, -tz * dir), edge: e, s: at + half, side, tx, tz };
+            if (!nearCorner(near, e, x, z, tx, tz, half) && !taken?.(x, z)) bay = { x, z, yaw: Math.atan2(-tx * dir, -tz * dir), edge: e, s: at + half, side, tx, tz };
           }
           if (!bay) {
             run = null;
@@ -636,6 +654,7 @@ export class RoadGraph {
     const SIZE = 40;
     const cells = new Map();
     for (const e of this.edges) {
+      if (e.raised) continue;
       const { x, z, count } = e.line;
       const reach = e.half + BAY_CORNER + BAY_LENGTH;
       for (let i = 0; i < count - 1; i++) {
@@ -656,6 +675,8 @@ export class RoadGraph {
 
   /** [路寬] (x, z) 附近 range 公尺內的停車格，近的在前面（自己的車找車位用） */
   baysNear(x, z, range) {
+    const far = this.elsewhere?.(x, z, range); // [北台灣] 信義區外面（region/farCurb.js）
+    if (far) return far;
     const list = [];
     for (const bay of this.bays) {
       if (Math.abs(bay.x - x) > range || Math.abs(bay.z - z) > range) continue;

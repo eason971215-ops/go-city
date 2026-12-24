@@ -184,6 +184,31 @@ export class RegionMap {
       if (near.length) this._drawMajor(ctx, view, pixelsPerMeter, near);
     }
     ctx.restore();
+    if (detailed) this._drawTunnels(ctx, view, pixelsPerMeter);
+  }
+
+  /** 信義區裡面的隧道、地下道：信義區自己的地圖上沒有，畫成半透明的路（在地面下） */
+  _drawTunnels(ctx, view, pixelsPerMeter) {
+    const c = this.region.core;
+    if (view.minX > c.maxX || view.maxX < c.minX || view.minZ > c.maxZ || view.maxZ < c.minZ) return;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(c.minX, c.minZ, c.maxX - c.minX, c.maxZ - c.minZ);
+    ctx.clip();
+    ctx.lineCap = 'butt';
+    ctx.lineJoin = 'round';
+    for (const rec of this.region.tunnels?.tiles.values() ?? []) {
+      const path = (rec.mapPath ??= rec.index.trace(new Path2D(), c));
+      ctx.strokeStyle = 'rgba(40, 38, 34, 0.38)';
+      ctx.lineWidth = Math.max(9, 3 / pixelsPerMeter);
+      ctx.stroke(path);
+      ctx.strokeStyle = 'rgba(242, 205, 120, 0.6)';
+      ctx.lineWidth = Math.max(6, 1.8 / pixelsPerMeter);
+      ctx.setLineDash([7, 3]);
+      ctx.stroke(path);
+      ctx.setLineDash([]);
+    }
+    ctx.restore();
   }
 
   /**
@@ -244,6 +269,21 @@ export class RegionMap {
       if (++drawn >= 220) break;
     }
     ctx.restore();
+  }
+
+  /** (x, z) 是哪裡（點地圖上的一點時用）：車站、山就在旁邊時用它，不然用最近的地名；都很遠就回傳 null */
+  placeNear(x, z) {
+    let best = null;
+    let bestScore = Infinity;
+    for (const [kind, name, px, pz] of this.labels ?? []) {
+      const d = Math.hypot(px - x, pz - z);
+      if (d > (kind === 'place' ? 5000 : 400)) continue;
+      const score = kind === 'place' ? d + 400 : d;
+      if (score >= bestScore) continue;
+      bestScore = score;
+      best = kind === 'station' && !/[站場]$/.test(name) ? `${name}站` : name;
+    }
+    return best;
   }
 
   /** 主要道路（整個北台灣）；skipTiles：這些格子裡已經畫了詳細的道路，主要道路就不重複畫 */

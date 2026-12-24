@@ -1,5 +1,8 @@
 import { clamp } from '../utils/math.js';
 import { distanceToObb } from '../physics/obb.js';
+import { laneHeight } from '../traffic/RegionLanes.js';
+import { pickAhead, planAlong } from './farPlan.js';
+import { RouteLine } from './RouteLine.js';
 import '../ui/autopilot.css';
 
 /**
@@ -23,7 +26,9 @@ import '../ui/autopilot.css';
  * - 打工的目的地（計程車接送客、公車站）：停好等下一站，打工換了目的地就自己開過去（打工自己判斷有沒有到）。
  * - 選單開著（例如 J 打工選單）時照遊戲原本的規則煞停；按 F 下車時先停車。
  * - 超跑沒發動會先幫忙發動，並換成自動換檔（自動駕駛不會用撥片）。
- * - 只有信義區（真實地圖）有：棋盤城市的道路網是另一套。
+ * - [北台灣] 信義區外面也可以（跨縣市、國道、隧道）：全程的主線用整個北台灣的路網算（RegionRouter），外面的車道只有附近的有載入，
+ *   所以沿著主線一段一段排（farPlan.js）；開到哪裡、附近的街道載入了，就再往前排一段。前面的街道還沒載入好就先停下來等。
+ * - 只有真實地圖有：棋盤城市的道路網是另一套。
  *
  * 不改 TrafficSystem 本身：用 Object.create(traffic) 做一個「分身」，它的道路網的 chooseNext 換成照路線選，
  * 其他（開車、跟車、紅綠燈、路口規則）都直接用 NPC 的程式。開車的時候玩家的車帶著 car.ai，
@@ -101,6 +106,11 @@ const RESCUE_BACK_MAX = 3.6;
 const RESCUE_RESET = 90; // 這麼久（秒）沒再出事，就從頭算「救了幾次」
 const RESCUE_BOX = 75; // 在很大的路口中間：路口另一邊、車頭前方的車道這麼遠以內也接（公尺）
 const RESCUE_FAR = 45; // 附近找不到車道時，往外找到這麼遠（公尺）
+// 同一個地方救了很多次還是出不來（例如大路口塞車時被擠上人行道，卡在路樹後面、旁邊的車道又一直有車）：拖回附近空著的車道上
+const TOW_AFTER = 5; // 在同一個地方救了幾次
+const TOW_NEAR = 45; // 離第一次救的地方多近算同一個地方（公尺）
+const TOW_FAR = 90; // 拖到多遠以內的車道（公尺）
+const TOW_ROOM = 9; // 那裡前後要空出多少（公尺，再加上車長的一半）
 const BOLD_AFTER = 3; // 救了這麼多次還過不去：大膽一點（路口裡停著不動、不在自己路線上的車就不等，路口讓車等太久就慢慢開過去）
 const BOLD_TIME = 45; // 大膽多久（秒）
 const YIELD_STUCK = 15; // 在路口讓車讓了這麼久（秒）還在讓：大膽一點
@@ -109,6 +119,13 @@ const BYPASS_SPEED = 3; // 繞過停著的車時開多快（公尺/秒）
 const BYPASS_MARGIN = 0.7; // 繞過去時和停著的車保持多遠（公尺）
 const BYPASS_TIMEOUT = 25; // 繞這麼久還沒繞過去就重新找路（秒）
 const BYPASS_LOOK = 70; // 對向來車：這麼近以內、會開到繞行路線上的就先等（公尺）
+// [北台灣] 信義區外面
+const EXTEND_LEFT = 350; // 排好的路剩不到這麼多（公尺）就再往前排
+const EXTEND_EVERY = 0.7; // 最快幾秒排一次
+const OFF_LINE = 45; // 離主線這麼遠（公尺）：從現在的地方重新算主線
+const LINE_TRIES = 5; // 主線走不通：最多換幾條
+const LINE_UTURN = 600; // 主線一開始就要迴轉：多算幾秒（NPC 司機不會在路中間迴轉，繞一圈比較好）
+const ROAD_WAIT = 5; // 開到底、前面的街道也載入了，還是沒有路可以接：等這麼久（秒）就換條路
 const HANDS_OFF_TIME = 0.9; // 開始自動駕駛後，手花幾秒從方向盤移到腿上
 const HANDS_ON_TIME = 0.3; // 換回自己開時，手花幾秒握回方向盤
 /** 玩家自己操作：按住這些鍵（觸控的搖桿、踏板也是這些鍵）就換回自己開 */
@@ -117,7 +134,7 @@ const MANUAL_KEYS = ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowDown', 'Ar
 export class Autopilot {
   constructor(game) {
     this.game = game;
-    this.available = Boolean(game.roads?.buildPath && game.traffic); // 真實地圖（信義區）才有
+    this.available = Boolean(game.roads?.buildPath && game.traffic); // 真實地圖才有
     this.state = 'off'; // off｜start 等超跑發動｜merge 併進車道｜drive NPC 司機在開
     this.car = null; // 正在自動駕駛的車
     this.goal = null; // { x, z, name } 目的地
@@ -143,7 +160,17 @@ export class Autopilot {
     this._blockTime = 0; // 被不會動的車擋住多久了
     this._blocker = null; // 擋路的是哪一台車
     this._tries = 0; // 試過幾次繞過它
-    this._avoid = new Map(); // 被擋住的路（車道組的編號 → 到什麼時候以前先不走）
+    this._avoid = new Map(); // 被擋住的路（車道組 → 到什麼時候以前先不走）
+    // [北台灣] 信義區外面
+    this._line = null; // 全程的主線（RouteLine）；在信義區裡面開就是 null
+    this._at = 0; // 車子在主線的第幾公尺
+    this._reach = 0; // 已經排到主線的第幾公尺
+    this._partial = false; // 只排好一段（前面還沒載入）
+    this._cut = false; // 還可以再往前排
+    this._planVersion = -1; // 排的時候，外面的車道是第幾版（載入、拆掉都會變）
+    this._extendTimer = 0;
+    this._roadWait = 0; // 開到排好的路的盡頭，等了多久
+    this._badEdges = new Map(); // 走不通的路段（主線避開）→ 到什麼時候以前
     this._forceLane = null; // 下一個路口一定要轉進這條車道（另一條被擋住了）
     this._still = 0; // 停著不動多久了（等紅燈不算）
     this._wedged = 0; // 併車道時踩油門卻開不動多久了
@@ -163,6 +190,7 @@ export class Autopilot {
     this._badgeText = '';
     this._rescues = 0; // 最近救了幾次（倒車重新找路）
     this._rescueClock = -Infinity;
+    this._stuckAt = null; // 一直在救的地方 { x, z, n }
     this._boldUntil = -Infinity; // 這個時間以前大膽一點
     this._heldKeys = new Set(); // 開始自動駕駛時已經按著的鍵：放開之前不算接手（例如從地圖回來時按鍵卡住）
     this.stats = { rescues: 0, bypasses: 0, detours: 0, why: {} }; // 測試用：這次自動駕駛自己解決了幾次
@@ -206,7 +234,7 @@ export class Autopilot {
     const hud = game.hud;
     if (this.active) return true;
     if (!this.available) {
-      hud.showToast('自動駕駛只有信義區（真實地圖）才有', 2400);
+      hud.showToast('自動駕駛只有真實地圖才有', 2400);
       return false;
     }
     const car = game.mode === 'driving' && !game.interiors?.active ? game.vehicle : null;
@@ -235,6 +263,15 @@ export class Autopilot {
     this.goal = { x: target.x, z: target.z, name: target.name };
     this._job = Boolean(target.job);
     this._ends = null;
+    this._line = null;
+    this._badEdges.clear();
+    if (this._needsWide(pick.lane) && !game.navigation.wide?.ready) {
+      this.car = null;
+      this.goal = null;
+      game.navigation.wide?.load();
+      hud.showToast('正在載入北台灣的道路，等一下再按一次', 2600); // [北台灣]
+      return false;
+    }
     if (!this._planFrom(pick.lane, pick.s)) {
       this.car = null;
       this.goal = null;
@@ -253,6 +290,7 @@ export class Autopilot {
     this._clearBlock();
     this._rescues = 0;
     this._rescueClock = -Infinity;
+    this._stuckAt = null;
     this._boldUntil = -Infinity;
     this._note = '';
     this.stats = { rescues: 0, bypasses: 0, detours: 0, why: {} };
@@ -283,6 +321,8 @@ export class Autopilot {
     }
     this.car = null;
     this.route = null;
+    this._line = null;
+    this._partial = false;
     this._lane = null;
     this._stop = null;
     this._stopLane = undefined;
@@ -350,7 +390,7 @@ export class Autopilot {
   _makePilot() {
     const traffic = this.game.traffic;
     const network = Object.create(traffic.network);
-    network.chooseNext = (lane, rand, avoidRight, big) => this._choose(lane, rand, avoidRight, big);
+    network.chooseNext = (lane, rand, avoidRight, big, slow) => this._choose(lane, rand, avoidRight, big, slow);
     const pilot = Object.create(traffic);
     pilot.network = network;
     // NPC 司機放棄時會把車變成「沒人開」：玩家還坐在車上，車子要保持可以開
@@ -388,26 +428,29 @@ export class Autopilot {
   }
 
   /** 到了路口要轉去哪一條車道：照路線走；不在路線上（被撞到別條車道）就從這裡重新找路 */
-  _choose(lane, rand, avoidRight, big) {
+  _choose(lane, rand, avoidRight, big, slow = false) {
     const base = this.game.roads;
-    if (this.state === 'off' || !this.route) return base.chooseNext(lane, rand, avoidRight, big);
+    if (this.state === 'off' || !this.route) return base.chooseNext(lane, rand, avoidRight, big, slow);
     let i = this.route.indexOf(lane.siblings, this._step);
-    if (i < 0) {
-      if (!this._planFrom(lane, 0)) return base.chooseNext(lane, rand, avoidRight, big);
-      i = 0;
-      this._reroute = true;
+    if (i < 0 || (this._partial && i === this.route.length - 1)) {
+      // [北台灣] 只排好一段的話，開到最後一條車道以前再往前排
+      if (this._planFrom(lane, 0)) {
+        i = 0;
+        this._reroute = true;
+      } else if (i < 0) return this._line ? { turn: 'stop', lane } : base.chooseNext(lane, rand, avoidRight, big, slow);
     }
     this._step = i;
     const route = this.route;
     if (i === route.length - 1) return { turn: 'stop', lane }; // 最後一段：開到目的地旁邊停下來
     const next = route[i + 1];
     // 從這條車道轉過去都會撞到房子（只有隔壁的車道轉得過去）：這個路口照 NPC 的選法走，下一段再重新找路
-    if (lane.walled && next.every((exit) => lane.walled.has(exit.index))) return base.chooseNext(lane, rand, avoidRight, big);
+    if (lane.walled && next.every((exit) => lane.walled.has(exit.index))) return base.chooseNext(lane, rand, avoidRight, big, slow);
     const turn = turnOf(lane, next[0]);
     const force = this._forceLane;
     this._forceLane = null;
     if (force && force.siblings === next && !lane.walled?.has(force.index)) return { turn, lane: force }; // 原本要轉進的車道被擋住了
     const after = i + 2 < route.length ? turnOf(next[0], route[i + 2][0]) : null;
+    if (this._line && turn === 'straight' && (after === null || after === 'straight')) return { turn, lane: pickAhead(lane, route, i) }; // [北台灣] 交流道、匝道前先換車道
     return { turn, lane: pickLane(lane, next, turn, after) };
   }
 
@@ -670,6 +713,7 @@ export class Autopilot {
     c.steer = this._backSteer;
     if (!this._pilot._clearBehind(car, 2.5, this.game._trafficContext)) {
       this._backing = 0; // 後面有車或有人：不倒了
+      this._askBack(car);
       c.brake = 0;
       c.autoBrake = true;
       return;
@@ -679,6 +723,22 @@ export class Autopilot {
     if (this._backing <= 0) {
       c.brake = 0;
       c.autoBrake = true;
+    }
+  }
+
+  /** 後面停著的 NPC 車太近，倒不了車：請它也往後退一點（它後面也有車，就請更後面的先退） */
+  _askBack(car, depth = 0) {
+    const p = car.position;
+    for (const other of this.game.vehicles.cars) {
+      const oa = other.ai;
+      if (other === car || oa?.mode !== 'grid' || oa.unstick > 0 || other.speed > 0.5 || Math.abs(other.position.y - p.y) > 2.5) continue;
+      if (other.fx * car.fx + other.fz * car.fz < 0.5) continue; // 橫著的車幫不上忙
+      const dx = other.position.x - p.x;
+      const dz = other.position.z - p.z;
+      const behind = -(dx * car.fx + dz * car.fz) - car.halfLength - other.halfLength;
+      if (behind < -1 || behind > 4 || Math.abs(dx * car.rx + dz * car.rz) > car.halfWidth + other.halfWidth + 0.5) continue;
+      if (this._pilot._clearBehind(other, 2.5, this.game._trafficContext)) oa.unstick = MUTUAL_BACK;
+      else if (depth < 6) this._askBack(other, depth + 1);
     }
   }
 
@@ -712,6 +772,7 @@ export class Autopilot {
       this._recover(dt);
       return;
     }
+    if (this._line && this._followLine(ai, dt)) return; // [北台灣] 往前排路、等前面的街道載入
     if (ai.lane !== this._stopLane || ai.next !== this._stopNext) this._findStop(ai);
     let limit = Infinity;
     const stop = this._stop;
@@ -759,17 +820,20 @@ export class Autopilot {
    */
   _rescue(why) {
     const car = this.car;
-    if (this._clock - this._rescueClock > RESCUE_RESET) this._rescues = 0;
+    if (this._clock - this._rescueClock > RESCUE_RESET) {
+      this._rescues = 0;
+      this._stuckAt = null;
+    }
     this._rescueClock = this._clock;
     this._rescues++;
+    const stuck = this._stuckAt;
+    if (stuck && Math.hypot(car.position.x - stuck.x, car.position.z - stuck.z) < TOW_NEAR) stuck.n++;
+    else this._stuckAt = { x: car.position.x, z: car.position.z, n: 1 };
     this.stats.rescues++;
     this.stats.why[why] = (this.stats.why[why] ?? 0) + 1;
     const ai = car.ai;
     const groups = [ai?.next?.siblings, this._rescues > 1 ? (ai?.lane ?? this._lane)?.siblings : null];
-    for (const group of groups) {
-      const id = group && this._graph?.index.get(group);
-      if (id !== undefined && id !== null) this._avoid.set(id, this._clock + AVOID_TIME);
-    }
+    for (const group of groups) if (group) this._avoid.set(group, this._clock + AVOID_TIME);
     if (car.ai) car.ai = null;
     car.driven = true;
     car.lost = false;
@@ -784,7 +848,59 @@ export class Autopilot {
     // 第二次以後倒車時方向盤打一點（換個角度再接回車道）
     this._backSteer = this._rescues % 2 === 0 ? (this._rescues % 4 === 0 ? -0.5 : 0.5) : 0;
     if (this._rescues >= BOLD_AFTER) this._boldUntil = this._clock + BOLD_TIME;
+    if (this._stuckAt.n >= TOW_AFTER && this._tow()) return;
     this._say(`${why}：倒車、重新找路`, 5);
+  }
+
+  /** 同一個地方救了很多次還是出不來：把車拖到附近空著、又開得到目的地的車道上。成功回傳 true */
+  _tow() {
+    const { game, car } = this;
+    const { roads, vehicles } = game;
+    const p = car.position;
+    const level = roads.region ? game.navigation.level() : 0;
+    const spots = [];
+    for (const lane of roads.region ? roads.lanesNear(p.x, p.z, TOW_FAR) : roads.lanes) {
+      if (!lane.ai || lane.blocked || lane.deadEnd || lane.length < 20) continue;
+      if (p.x < lane.minX - TOW_FAR || p.x > lane.maxX + TOW_FAR || p.z < lane.minZ - TOW_FAR || p.z > lane.maxZ + TOW_FAR) continue;
+      const near = projectLine(lane.line, p.x, p.z).s;
+      for (const off of [0, -12, 12, -25, 25, -45, 45, -70, 70]) {
+        const s = near + off;
+        if (s < 5 || s > lane.length - 12) continue; // 不要停在路口、停止線
+        const { x, z, tx, tz } = lane.line.at(s);
+        const d = Math.hypot(x - p.x, z - p.z);
+        if (d > TOW_FAR || (lane.ys ? Math.abs(laneHeight(lane, s) - p.y) > 4 : level !== 0)) continue;
+        spots.push({ lane, s, x, z, yaw: Math.atan2(-tx, -tz), d: d + (this._avoided(lane) ? 40 : 0) });
+      }
+    }
+    spots.sort((a, b) => a.d - b.d);
+    const people = game._trafficContext?.pedestrians ?? [];
+    let tries = 0;
+    for (const { lane, s, x, z, yaw } of spots) {
+      const y = lane.ys ? laneHeight(lane, s) : roads.region ? game.world.groundHeightAt(x, z, p.y + 2) : 0;
+      if (vehicles.cars.some((q) => q !== car && Math.abs(q.position.y - y) < 3 && Math.hypot(q.position.x - x, q.position.z - z) < TOW_ROOM + car.halfLength)) continue;
+      if (people.some((q) => Math.hypot(q.position.x - x, q.position.z - z) < car.halfLength + 1.5)) continue;
+      if (!this._planFrom(lane, s)) {
+        if (++tries >= 6) break;
+        continue;
+      }
+      car.place(x, y, z, yaw);
+      car.followGround(vehicles.heightAt, 0, true);
+      car.wake();
+      vehicles.refresh(car);
+      if (game.vehicle === car) game.vehicleRig.reset(car);
+      this.stats.tows = (this.stats.tows ?? 0) + 1;
+      this._rescues = 0;
+      this._stuckAt = null;
+      this._backing = 0;
+      this._lane = lane;
+      this._timer = 0;
+      this._resetMerge();
+      this.state = 'merge';
+      this._reroute = true;
+      this._say('卡住出不來：請拖吊車把車拖回馬路上', 6);
+      return true;
+    }
+    return false;
   }
 
   _rescueStep(dt) {
@@ -830,8 +946,7 @@ export class Autopilot {
 
   /** 這條車道所在的路，是不是剛剛過不去、先不走的 */
   _avoided(lane) {
-    const id = lane.siblings && this._graph?.index.get(lane.siblings);
-    return id !== undefined && id !== null && (this._avoid.get(id) ?? -1) > this._clock;
+    return (this._avoid.get(lane.siblings) ?? -1) > this._clock;
   }
 
   /** 從 p 到 (x, z) 中間有沒有房子、牆（高過車身一半的東西） */
@@ -1210,19 +1325,19 @@ export class Autopilot {
       this._replanHere(ai);
       return ai.next === best;
     }
-    const id = this._graph?.index.get(group);
-    if (id === undefined) return false;
     const car = this.car;
     const hit = projectLine(ai.lane.line, car.position.x, car.position.z);
     const route = this.route;
     const step = this._step;
     // 原本的路要開多久（塞車時用來比較：繞太遠就不繞了）
     const base = maxExtra < Infinity && this._planFrom(ai.lane, hit.s) ? this._routeCost : Infinity;
-    this._avoid.set(id, this._clock + AVOID_TIME);
+    this._avoid.set(group, this._clock + AVOID_TIME);
+    const line = [this._line, this._reach, this._partial, this._cut];
     const restore = () => {
-      this._avoid.delete(id);
+      this._avoid.delete(group);
       this.route = route;
       this._step = step;
+      [this._line, this._reach, this._partial, this._cut] = line;
       this._stopLane = undefined;
       return false;
     };
@@ -1361,7 +1476,7 @@ export class Autopilot {
     this._stopNext = ai.next;
     this._stop = null;
     const route = this.route;
-    if (!route) return;
+    if (!route || this._partial) return; // [北台灣] 還沒排到目的地
     const last = route.length - 1;
     const here = route[this._step] === ai.lane.siblings ? this._step : this._step - 1; // 開進路口時路線可能已經從下一條車道算起
     let lane = null;
@@ -1385,7 +1500,8 @@ export class Autopilot {
 
   /** 這條車道上離目的地最近、可以停車的位置（不停在路口裡）：沿線距離 */
   _goalS(lane) {
-    const hit = projectLine(lane.line, this.goal.x, this.goal.z);
+    const goal = this._line?.end ?? this.goal; // [北台灣] 目的地離路很遠的話（山上、海邊）：停在路上最近的地方
+    const hit = projectLine(lane.line, goal.x, goal.z);
     return clamp(hit.s, Math.min(6, lane.length * 0.3), lane.length - 2);
   }
 
@@ -1426,9 +1542,12 @@ export class Autopilot {
       return true;
     }
     if (Math.hypot(target.x - this.goal.x, target.z - this.goal.z) < GOAL_MOVE) return true;
+    if (this.game.navigation.waiting) return true; // [北台灣] 新的目的地還在載入路網：先照原本的開
     this.goal = { x: target.x, z: target.z, name: target.name };
     this._job = Boolean(target.job);
     this._ends = null;
+    this._line = null;
+    this._badEdges.clear();
     this._navDone = false;
     if (this.state === 'wait') return this._resume(); // 打工換了下一站：開過去
     if (this.state === 'drive' && !car.ai) return true; // 正在接回車道：接回去時會照新的目的地找路
@@ -1472,15 +1591,18 @@ export class Autopilot {
     const p = car.position;
     const far = range > ADOPT_RANGE; // [自動駕駛] 往外找遠一點（附近接不上的時候）：方向也放寬一點
     const ahead = Math.max(range, ADOPT_AHEAD);
+    const { roads } = this.game;
+    const level = roads.region ? this.game.navigation.level() : 0; // [北台灣] 高架道路、隧道、底下的路疊在一起：只接車子在的那一層
     let best = null;
     let bestScore = Infinity;
-    for (const lane of this.game.roads.lanes) {
+    for (const lane of roads.region ? roads.lanesNear(p.x, p.z, ahead) : roads.lanes) {
       if (p.x < lane.minX - ahead || p.x > lane.maxX + ahead || p.z < lane.minZ - ahead || p.z > lane.maxZ + ahead) continue;
       if (!lane.ai && (lane.edge?.road?.noCars || lane.edge?.throughBuilding)) continue; // 不能開車、會撞牆的路
       const hit = projectLine(lane.line, p.x, p.z);
       // 太遠，或已經開過車道盡頭（在路口裡）；停在停止線（等紅燈）的車道還可以接。
       // 車子在大路口中間（例如公車轉彎轉到一半）：前面路口另一邊的車道遠一點也可以接
       if (hit.d > (hit.s <= 0.01 ? ahead : range) || lane.length - hit.s < 1.5) continue;
+      if (lane.ys ? Math.abs(laneHeight(lane, hit.s) - p.y) > 2 + hit.d * 0.1 : level !== 0) continue; // [北台灣]
       const align = car.fx * hit.tx + car.fz * hit.tz;
       if (align < (anyDir ? -1.01 : far ? 0.1 : ADOPT_ALIGN)) continue; // anyDir：車頭方向不對也可以（併車道時會倒車、迴轉過去）
       if (skipAvoided && this._avoided(lane)) continue; // 剛剛過不去的路不要再接
@@ -1509,6 +1631,10 @@ export class Autopilot {
    * 只走 NPC 會開的路；轉彎、紅綠燈、死巷、被路邊停車擋住的路多算一點時間。找到就更新 this.route。
    */
   _planFrom(lane, s) {
+    if (this._needsWide(lane)) return this._planWide(lane, s); // [北台灣]
+    if (this._line) this._ends = null; // 回到信義區的路網了
+    this._line = null;
+    this._partial = false;
     const graph = this._graph ?? (this._graph = buildGraph(this.game.roads));
     const start = graph.index.get(lane.siblings);
     if (start === undefined) return false;
@@ -1540,9 +1666,9 @@ export class Autopilot {
         const turnCost = big && link.turn === 'sharp' ? BIG_SHARP_COST : TURN_COST[link.turn];
         let enter = c + JUNCTION_COST + turnCost + (link.signal ? SIGNAL_COST : 0);
         if (graph.blocked[h]) enter += BLOCKED_COST;
-        if (big && graph.narrow[h]) enter += NARROW_COST;
+        if (big && (graph.narrow[h] || graph.groups[h][0].low)) enter += NARROW_COST; // low：[北台灣] 上面的匝道太低
         if (big && graph.minor[h]) enter += BIG_MINOR_COST;
-        if (avoid.size > 0 && (avoid.get(h) ?? -1) > this._clock) enter += AVOID_COST; // 剛剛被擋住的路
+        if (avoid.size > 0 && (avoid.get(graph.groups[h]) ?? -1) > this._clock) enter += AVOID_COST; // 剛剛被擋住的路
         const end = ends.get(h);
         if (end) {
           // 停在這一段：目的地在死巷裡也沒關係（不用從那裡再開出去），不多算死巷的時間
@@ -1567,6 +1693,208 @@ export class Autopilot {
     this._step = 0;
     this._stopLane = undefined;
     return true;
+  }
+
+  // ---------- [北台灣] 信義區外面 ----------
+
+  /** 從 lane 開到目的地要不要用整個北台灣的路網：目的地在外面，或現在不在信義區自己的路上 */
+  _needsWide(lane) {
+    const { region } = this.game.world;
+    if (!region || !this.goal || !this.game.navigation.wide) return false;
+    if (!region.inCore(this.goal.x, this.goal.z)) return true;
+    this._graph ??= buildGraph(this.game.roads);
+    return !this._graph.index.has(lane.siblings);
+  }
+
+  /** (x, z) 附近的街道載入了嗎。信義區自己的路一直都在，可是裡面的高架道路、匝道、隧道也是一格一格載入的 */
+  _streetsReady(x, z) {
+    const { region } = this.game.world;
+    const { size } = region;
+    const key = (Math.floor(x / size) + 500) * 1000 + (Math.floor(z / size) + 500);
+    return this.game.roads.region.tiles.has(key) || (region.inCore(x, z) && !region.available.has(key));
+  }
+
+  /**
+   * 主線第 s 公尺再過去的路，街道都載入了嗎。一段路的車道歸在它中間點的那一格，可能是還沒載入的隔壁那一格，
+   * 所以要看整段路經過的地方
+   */
+  _lineReady(line, s) {
+    const { wide } = this.game.navigation;
+    const ready = (x, z) => this._streetsReady(x, z);
+    const far = Math.min(700, this.game.world.region.streets.radius - 40); // 街道只載入到這麼遠（低畫質比較近）
+    const seen = new Set();
+    for (const d of [5, 20, 45]) {
+      const p = line.at(Math.min(line.road, s + d));
+      if (!ready(p.x, p.z)) return false;
+      if (p.edge < 0 || seen.has(p.edge)) continue;
+      seen.add(p.edge);
+      if (!wide.every(p.edge, p.x, p.z, far, ready)) return false;
+    }
+    return true;
+  }
+
+  /** 從 lane 的盡頭到目的地的主線 */
+  _makeLine(lane) {
+    const { game } = this;
+    const { region } = game.world;
+    const y = lane.ys ? lane.ys[lane.ys.length - 1] - region.terrainAt(lane.x1, lane.z1) : 0;
+    // 從這個方向所有車道的正中間出發（單行道就是路的中心），不會接到旁邊平行的路
+    const n = lane.siblings.length;
+    const x = lane.siblings.reduce((v, l) => v + l.x1 / n, 0);
+    const z = lane.siblings.reduce((v, l) => v + l.z1 / n, 0);
+    const path = game.navigation.wide.route(x, z, this.goal.x, this.goal.z, {
+      snap: true,
+      forward: { x: lane.tx1, z: lane.tz1 },
+      level: y > 2.5 ? 1 : y < -2 ? -1 : 0,
+      scooter: this.car.spec.kind === 'scooter',
+      uturn: LINE_UTURN,
+      avoid: this._badEdges,
+      auto: true,
+    });
+    return path ? new RouteLine(path) : null;
+  }
+
+  /**
+   * 信義區外面：沿著主線，在載入的車道裡從 lane 的第 s 公尺往前排一段（目的地附近的街道載入了就排到目的地）。
+   * 離開主線了（被撞到別條路、繞路）、主線走不通，就重新算主線
+   */
+  _planWide(lane, s) {
+    const { game, car } = this;
+    const lanes = game.roads.region;
+    if (!lanes || !game.navigation.wide?.ready) return false;
+    for (const [group, until] of this._avoid) if (until < this._clock) this._avoid.delete(group);
+    for (const [edge, until] of this._badEdges) if (until < this._clock) this._badEdges.delete(edge);
+    const { kind } = car.spec;
+    const p = car.position;
+    if (this._line) {
+      const here = this._line.near(p.x, p.z, this._at - 80, this._at + 160);
+      if (here.d < OFF_LINE) this._at = here.s;
+    }
+    let plan = null;
+    for (let tries = 0; tries < LINE_TRIES; tries++) {
+      let at = 0;
+      let line = this._line;
+      if (line) {
+        const rest = Math.max(0, lane.length - s);
+        const end = line.near(lane.x1, lane.z1, this._at - 60, this._at + rest * 1.4 + 160);
+        const way = line.at(end.s);
+        at = end.s;
+        if (end.d > OFF_LINE || way.tx * lane.tx1 + way.tz * lane.tz1 < -0.5) line = null; // 離開主線了、方向相反
+      }
+      if (!line) {
+        line = this._makeLine(lane);
+        if (!line) return false;
+        this._line = line;
+        this._at = 0;
+        this._ends = null;
+        at = 0;
+      }
+      if (lanes.version !== this._planVersion) this._ends = null;
+      this._planVersion = lanes.version;
+      plan = planAlong({
+        lane,
+        s,
+        line,
+        at,
+        ends: this._streetsReady(line.end.x, line.end.z) ? this._wideEnds(line) : NO_ENDS,
+        cruise: this._cruise,
+        big: kind === 'bus' || kind === 'truck',
+        scooter: kind === 'scooter',
+        avoid: this._avoid,
+        clock: this._clock,
+      });
+      if (!plan) return false;
+      if (plan.final || (plan.cut && plan.groups.length > 1) || plan.reach > line.road - 60) break;
+      // 排到的地方再過去還沒載入（或試了好幾條主線都一樣）：先開到那裡
+      if (tries === LINE_TRIES - 1 || !this._lineReady(line, plan.reach)) break;
+      // 街道都載入了卻接不過去（地圖上有路、遊戲裡沒有車道，或轉不過去）：這幾段不走，重新算主線。
+      // 剛剛有路被擋住（塞車、停著的車）：可能只是因為這樣才接不過去，過一陣子就可以再走
+      const until = this._avoid.size ? this._clock + AVOID_TIME : Infinity;
+      for (const d of [22, 40, 60]) {
+        const { edge } = line.at(Math.min(line.road, plan.reach + d));
+        if (edge >= 0) this._badEdges.set(edge, until);
+      }
+      this._line = null;
+    }
+    this.route = plan.groups;
+    this._reach = plan.reach;
+    // 目的地就在旁邊了，可是剛好那一條路開不進去（社區裡面、單行道）：停在最近的地方
+    const { end, road } = this._line;
+    this._partial = !plan.final && !(plan.reach > road - 60 && this._streetsReady(end.x, end.z));
+    this._cut = plan.cut;
+    this._routeCost = plan.cost;
+    this._step = 0;
+    this._stopLane = undefined;
+    if (plan.final || plan.groups.length > 1) this._roadWait = 0; // 還是只有腳下這一段：繼續算等了多久（等太久就換條路，見 _followLine）
+    return true;
+  }
+
+  /** 目的地附近可以停的車道組（地面上的；真的沒有才停在高架道路、國道上） */
+  _wideEnds(line) {
+    if (this._ends) return this._ends;
+    const { x, z } = line.end;
+    const hits = [];
+    for (const lane of this.game.roads.lanesNear(x, z, GOAL_MAX)) {
+      if (!lane.ai || lane.length < 10) continue;
+      const hit = projectLine(lane.line, x, z);
+      if (hit.d <= GOAL_MAX) hits.push({ lane, s: hit.s, d: hit.d });
+    }
+    const calm = hits.filter(({ lane }) => !lane.highway && !lane.ys);
+    const list = calm.length ? calm : hits;
+    const nearest = list.reduce((m, h) => Math.min(m, h.d), Infinity);
+    const ends = new Map();
+    for (const { lane, s, d } of list) {
+      if (d > nearest + (this._job ? JOB_SLACK : GOAL_SLACK)) continue;
+      const old = ends.get(lane.siblings);
+      if (old && old.d <= d) continue;
+      ends.set(lane.siblings, { s: clamp(s, Math.min(6, lane.length * 0.3), lane.length - 2), d });
+    }
+    this._ends = ends;
+    return ends;
+  }
+
+  /** 照主線開的時候每一格：往前排路；開到盡頭、前面的街道還沒載入就停著等。這一格不用再開車了回傳 true */
+  _followLine(ai, dt) {
+    const lanes = this.game.roads.region;
+    const p = this.car.position;
+    const here = this._line.near(p.x, p.z, this._at - 30, this._at + 60);
+    if (here.d < OFF_LINE) this._at = here.s;
+    this._extendTimer -= dt;
+    if (this._partial && this._extendTimer <= 0) {
+      const fresh = lanes.version !== this._planVersion;
+      if (fresh || (this._cut && this._routeLeft(ai) < EXTEND_LEFT)) {
+        this._extendTimer = EXTEND_EVERY;
+        if (ai.turn === 'stop') ai.committed = false; // 停在盡頭等的時候稍微超過停止線也一樣可以重排
+        const from = this._anchor();
+        if (from && this._planFrom(from.lane, from.s)) {
+          this._replanTurn();
+          this._reroute = true;
+        }
+      }
+    }
+    if (!this._partial || ai.turn !== 'stop') {
+      this._roadWait = 0;
+      return false;
+    }
+    // 排好的路開完了：停在盡頭等
+    if (Math.abs(this.car.forwardSpeed) > 0.5 || ai.stopS - ai.s - this.car.halfLength > 3) return false;
+    this._roadWait += dt;
+    this._say('等前面的街道載入', 2);
+    if (this._roadWait > ROAD_WAIT && this._lineReady(this._line, this._reach)) {
+      this._roadWait = 0;
+      this._rescue('前面沒有路可以接'); // 倒車、重新找路
+      return true;
+    }
+    this._hold();
+    return true;
+  }
+
+  /** 排好的路還剩幾公尺 */
+  _routeLeft(ai) {
+    let left = ai.lane.length - projectLine(ai.lane.line, this.car.position.x, this.car.position.z).s;
+    const { route } = this;
+    for (let i = route.indexOf(ai.lane.siblings) + 1; i < route.length; i++) left += route[i][0].length;
+    return left;
   }
 
   /** 目的地附近可以停的車道組：Map(組的編號 → { s 停在哪裡, d 離目的地多遠 }) */
@@ -1627,8 +1955,9 @@ export class Autopilot {
     for (; i < route.length; i++) {
       const group = route[i];
       const lane = group[Math.min(group.length - 1, Math.floor(group.length / 2))];
-      add(lane, 0, i === route.length - 1 ? this._goalS(lane) : lane.length);
+      add(lane, 0, i === route.length - 1 && !this._partial ? this._goalS(lane) : lane.length);
     }
+    if (this._line && this._partial) pts.push(...this._line.from(this._reach)); // [北台灣] 後面還沒排的：照主線畫
     pts.push([this.goal.x, this.goal.z]);
     // 去掉重複的點
     const clean = [pts[0]];
@@ -1636,7 +1965,31 @@ export class Autopilot {
       const last = clean[clean.length - 1];
       if (Math.abs(pts[k][0] - last[0]) + Math.abs(pts[k][1] - last[1]) > 0.3) clean.push(pts[k]);
     }
+    if (this._line) this._markTurns(clean);
     return clean.length >= 2 ? clean : null;
+  }
+
+  /** [北台灣] 主線上的轉彎提示，標到畫出來的路線上（後面沒排的那一段本來就有） */
+  _markTurns(points) {
+    points.marked = true;
+    const { path, s } = this._line;
+    let from = 1;
+    for (let k = this._line.index(this._at); k < path.length && s[k] < this._reach; k++) {
+      const mark = path[k][3];
+      if (!mark) continue;
+      let best = -1;
+      let bestD = 35 * 35;
+      for (let i = from; i < points.length - 1; i++) {
+        const d = (points[i][0] - path[k][0]) ** 2 + (points[i][1] - path[k][1]) ** 2;
+        if (d < bestD) {
+          bestD = d;
+          best = i;
+        } else if (best >= 0 && d > 250 * 250) break;
+      }
+      if (best < 0) continue;
+      points[best][3] = mark;
+      from = best + 1;
+    }
   }
 
   // ---------- 畫面 ----------
@@ -1752,6 +2105,8 @@ export class Autopilot {
 }
 
 // ---------------------------------------------------------------------------
+
+const NO_ENDS = new Map(); // [北台灣] 目的地附近還沒載入
 
 /** 0～1 的平滑曲線（繞過停著的車時慢慢偏出去、再慢慢偏回來） */
 function smooth(t) {

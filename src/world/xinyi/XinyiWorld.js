@@ -1,7 +1,8 @@
-import { Color } from 'three';
+import { BufferAttribute, Color } from 'three';
 import { DetailCuller } from '../DetailCuller.js'; // [大地圖]
 import { Terrain } from '../Terrain.js';
 import { loadMapData } from './MapData.js';
+import { cutRoadsAtBounds } from './cutRoads.js'; // [北台灣]
 import { RoadGraph } from './RoadGraph.js';
 import { RoadArea } from './RoadWidening.js';
 import { addCarDealers, addWeaponShops } from '../../game/Places.js'; // [武器] addWeaponShops
@@ -15,6 +16,8 @@ import { buildMemorialHall, findLandmark } from './Landmarks.js'; // [地標] �
 import { buildDoors } from './Doors.js';
 import { Streetscape } from './Streetscape.js';
 import { createStreetTextures } from './StreetTextures.js';
+import { ON_GROUND, WALK_CLEAR } from '../region/lowDecks.js';
+import { cutMesh, Holes } from '../region/tunnelShape.js'; // [北台灣隧道]
 import { buildTrees } from '../props/Trees.js';
 import { buildStreetLights } from '../props/StreetLights.js';
 import { createRandom } from '../../utils/random.js';
@@ -52,6 +55,7 @@ export async function buildXinyiWorld(world, report) {
     onProgress: (done, total) => report(0.04 + (0.08 * done) / total, `讀取台北信義區地圖資料（OpenStreetMap）… ${done}/${total} 塊`),
   });
   world.map = map;
+  if (world.useRegion) cutRoadsAtBounds(map, world.tunnelCuts ?? {}); // [北台灣] 範圍外的路、隧道的引道由北台灣的格子畫
 
   await report(0.12, '建造真實地形（象山、四獸山）…');
   world.terrain = new Terrain({
@@ -62,10 +66,15 @@ export async function buildXinyiWorld(world, report) {
     base: { heightAt: (x, z) => map.terrainHeight(x, z), outside: (x, z) => map.outsideTerrain(x, z), groundColor },
   });
   world.root.add(world.terrain.build(world.textures.terrainDetail, { chunks: 8 }));
+  if (map.bounds.minZ < -world.terrain.half) world.root.add(world.terrain.buildFlat({ ...map.bounds, maxZ: -world.terrain.half })); // [北台灣] 松山機場那一帶在地形範圍外面
   const heightAt = (x, z) => world.terrain.sampleHeight(x, z);
+  const dug = digHoles(world.tunnelCuts?.quads); // [北台灣隧道] 隧道的引道：地面挖開
+  if (dug) world.root.traverse((o) => /^Terrain/.test(o.name) && dug.cut(o));
 
   await report(0.26, '整理道路網與路口…');
-  const graph = new RoadGraph(map, { widen: true }); // [路寬] 太窄的路依兩旁空間加寬
+  const ramps = world.lowDecks; // [北台灣] 高架道路的匝道經過的地方：不畫停車格
+  const taken = ramps && ((x, z) => ramps.covers(x, z, WALK_CLEAR, 1.2, ON_GROUND));
+  const graph = new RoadGraph(map, { widen: true, taken }); // [路寬] 太窄的路依兩旁空間加寬
   world.graph = graph;
   const groundedParts = groundFloatingParts(map.buildings); // [建築] 先補到地面，下一步才會一起避開馬路
   // 建築不能蓋到馬路上：和車道重疊的牆往後推，被道路穿過的低矮建築拿掉
@@ -80,7 +89,8 @@ export async function buildXinyiWorld(world, report) {
   const kilometers = graph.edges.reduce((sum, e) => sum + e.length, 0) / 1000;
 
   await report(0.32, `鋪設 ${kilometers.toFixed(0)} 公里道路、人行道、斑馬線…`);
-  const roads = buildOsmRoads(graph, map, { textures: world.textures, heightAt, footprints, seed: seed + 11 });
+  const roads = buildOsmRoads(graph, map, { textures: world.textures, heightAt, footprints, seed: seed + 11, low: world.lowDecks });
+  if (dug) roads.group.traverse((o) => dug.cut(o));
   world.root.add(roads.group);
   world.wetSurfaces = roads.wetSurfaces;
   world.sidewalks = roads.surface;
@@ -128,6 +138,9 @@ export async function buildXinyiWorld(world, report) {
   world.roadArea = roadArea; // [路面] 紅綠燈桿也用它確認不在車道上
   // [路寬] 路變寬以後，站在別條路上的路燈不要（裝在牆上的除外）
   roads.lamps = roads.lamps.filter((lamp) => lamp.wall || roadArea.depth(lamp.x, lamp.z).depth < -0.15);
+  // [北台灣] 高架道路的匝道從這裡經過：路燈、樹不要從橋面穿出來
+  const low = world.lowDecks;
+  if (low) roads.lamps = roads.lamps.filter((lamp) => !low.covers(lamp.x, lamp.z, 6.9, 0.3, ON_GROUND));
   let treesMoved = 0;
   let treesDropped = 0;
   for (const t of roads.streetTrees) {
@@ -148,6 +161,7 @@ export async function buildXinyiWorld(world, report) {
       treesDropped++;
       continue;
     }
+    if (low?.covers(t.x, t.z, 9, 0.6, ON_GROUND)) continue;
     trees.push({
       x: t.x,
       y: groundAt(t.x, t.z),
@@ -160,7 +174,7 @@ export async function buildXinyiWorld(world, report) {
   for (const [key, list] of world._splitByRegion(trees, 400)) {
     world.root.add(buildTrees(list, { rand, collision: world.collision, castShadow: true, name: `StreetTrees ${key}` }));
   }
-  const forest = scatterHillForest(map, graph, footprints, heightAt, rand);
+  const forest = scatterHillForest(map, graph, footprints, heightAt, rand).filter((t) => !dug?.holes.has(t.x, t.z, 1.5)); // 隧道的引道裡不種樹
   for (const [key, list] of world._splitByRegion(forest, 600)) {
     world.root.add(buildTrees(list, { rand, collision: null, castShadow: false, name: `HillForest ${key}` }));
   }
@@ -187,6 +201,7 @@ export async function buildXinyiWorld(world, report) {
   world.windowMaterials.push(doorSet.signMaterial);
   world.doors = doorSet.doors;
   world.doorIndex = doorSet.index;
+  world.doorSigns = { material: doorSet.signMaterial, cells: doorSet.signCells }; // [北台灣] 外面的店用同一張招牌貼圖
 
   const spawn = findSpawn(map, graph, footprints, tower);
   const { bounds } = map;
@@ -220,6 +235,25 @@ export async function buildXinyiWorld(world, report) {
   };
   world.detailCuller = new DetailCuller(world.root); // [大地圖] 遠的地方不畫小東西
   await report(1, '信義區建造完成');
+}
+
+/** [北台灣隧道] quads：引道經過的地面（一塊一塊四邊形）。回傳 { holes, cut(mesh) }：把那裡的網格挖掉（形狀由北台灣的格子畫） */
+function digHoles(quads) {
+  if (!quads?.length) return null;
+  const holes = new Holes();
+  for (const q of quads) holes.addQuad(q);
+  return {
+    holes,
+    cut(mesh) {
+      if (!mesh.isMesh) return;
+      const g = mesh.geometry;
+      const attributes = Object.fromEntries(Object.entries(g.attributes).map(([name, a]) => [name, { array: a.array, size: a.itemSize }]));
+      const result = cutMesh(attributes, g.index.array, holes);
+      if (!result) return;
+      for (const [name, a] of Object.entries(result.attributes)) g.setAttribute(name, new BufferAttribute(a.array, a.size));
+      g.setIndex(new BufferAttribute(result.index, 1));
+    },
+  };
 }
 
 /** 山坡上的樹林：每 15 公尺左右一棵，避開道路、建築與步道 */

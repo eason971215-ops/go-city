@@ -28,6 +28,7 @@ import '../ui/teleport.css';
  *   cast   腳下展開發光的陣法、光柱升起、光點往上繞，角色浮起來旋轉，最後拉長變成一道光
  *   warp   整個畫面變成往前飛的星光隧道；畫面全部蓋住的時候才搬移玩家
  *   arrive 目的地的陣法亮起來，角色從光柱裡慢慢出現，光圈往外擴散
+ * [北台灣] 目的地還沒載入（信義區外面很遠的地方）：先搬過去，星光隧道多飛一下，等那裡的地形、建築、街道都放好了才找空地站。
  * 開車、坐車時：陣法畫在車子下面，人傳走，車子留在原地。
  * 被通緝、坐牢時也可以用：陣法還在展開（cast）時被警察抓到就失敗；從牢房傳走算逃獄（Jail.escape）。
  * 動畫中 Game._busy = true：角色不能動、按鍵不觸發、不會被車撞。
@@ -43,6 +44,9 @@ const RADIUS = 2.1; // 走路時陣法的半徑（公尺）
 const PARTICLES = 170;
 const SEARCH = 90; // 點在建築裡面時，往外找多遠的空地
 const ROAD_SEARCH = 14; // 這麼近有路外的空地就不站在車道上
+const WIDE_SEARCH = 900; // [北台灣] 點在河、湖、很大的廠房裡面：往外找多遠
+const LOAD_WAIT = 25; // [北台灣] 目的地最多等幾秒載入
+const LOAD_NOTE = 4; // 等這麼久就告訴玩家還在載入
 
 const FLOAT_POSE = pose({ hipL: 0.12, hipR: -0.05, kneeL: -0.3, kneeR: -0.15, armL: 0.1, armR: 0.1, outL: 0.75, outR: 0.75, elbowL: 0.25, elbowR: 0.25, y: 0.92 });
 
@@ -78,8 +82,8 @@ export class Teleporter {
     return game._teleportBlocked('傳送', { outlaw: true });
   }
 
-  /** 開始傳送到 (x, z) 附近可以站的地方。回傳有沒有開始 */
-  start({ x, z, name = '' }) {
+  /** 開始傳送到 (x, z) 附近可以站的地方。gap：至少離多遠（傳到別的玩家旁邊時，不要疊在對方身上）。回傳有沒有開始 */
+  start({ x, z, name = '', gap = 0 }) {
     const { game } = this;
     const no = (text) => {
       game.hud.showToast(text, 2600);
@@ -88,14 +92,19 @@ export class Teleporter {
     const why = this.blocked();
     if (why) return no(why);
     if (game._busy) return false;
-    const spot = this.findSpot(x, z);
+    const { region } = game.world;
+    const far = Boolean(region?.ready) && !region.settledAt(x, z);
+    if (far && region.isSea(x, z)) return no('那裡是海，換個位置試試');
+    const spot = far ? { x, y: game.world.groundHeightAt(x, z), z } : this.findSpot(x, z, { gap });
     if (!spot) return no('那附近沒有可以站的地方，換個位置試試');
 
-    this.target = { ...spot, name };
+    this.target = { ...spot, name, far, gap };
     this.phase = 'cast';
     this.timer = 0;
     this._view = null;
     this._swapped = false;
+    this._landed = false;
+    this._wait = 0;
     this._escaped = false;
     this._scale = game.character.root.scale.clone();
     this._yaw = game.player.yaw;
@@ -144,9 +153,10 @@ export class Teleporter {
     }
     if (this.phase === 'warp') {
       if (!this._swapped && this.timer >= SWAP) this._swap();
-      if (this.timer >= WARP) {
+      else if (this._swapped && !this._landed) this._hold(dt);
+      if (this.timer >= WARP && this._landed) {
         this.phase = 'arrive';
-        this.timer -= WARP;
+        this.timer = 0;
         game.audio?.teleport?.('arrive');
         const { name } = this.target;
         if (this._escaped) game.hud.showToast('你逃獄了！警察正在追捕你，被抓回去要關更久', 4600); // [逃獄]
@@ -189,8 +199,8 @@ export class Teleporter {
     if (rig && lift > 0.06) applyPose(rig, FLOAT_POSE);
   }
 
-  /** 離 (x, z) 最近、站得下人的地方：先找不在車道上的，附近都是馬路才站在路上 */
-  findSpot(x, z) {
+  /** 離 (x, z) 最近、站得下人的地方：先找不在車道上的，附近都是馬路才站在路上。search：往外找多遠、gap：至少離多遠（公尺） */
+  findSpot(x, z, { search = SEARCH, gap = 0 } = {}) {
     const { motor, player, world } = this.game;
     const motorBounds = this.game._outdoor?.bounds ?? motor.bounds;
     const b = motorBounds ?? world.layout.bounds;
@@ -199,23 +209,27 @@ export class Teleporter {
     // 在室內時 motor 用的是房間的碰撞：先借外面的來找，找完換回去
     const keep = { collision: motor.collision, bounds: motor.bounds, obstacles: motor.obstacles };
     const o = this.game._outdoor;
+    const { region } = world;
+    const onLane = region && !region.inCore(x, z) ? laneTest(this.game.roads, x, z) : null; // [北台灣] 信義區外面的馬路
     if (o) Object.assign(motor, { collision: o.collision, bounds: o.bounds, obstacles: o.obstacles });
     try {
       let onRoad = null;
       let tight = null; // 站得下，但是旁邊有柱子、牆
-      for (let r = 0; r <= SEARCH; r += r < 20 ? 1 : 2) {
+      for (let r = gap; r <= search; r += r < 20 ? 1 : r < SEARCH ? 2 : 10) {
         if ((onRoad || tight) && r > ROAD_SEARCH) break;
-        const n = r === 0 ? 1 : Math.max(8, Math.ceil((r * Math.PI * 2) / 2.2));
+        const n = r === 0 ? 1 : Math.max(8, Math.ceil((r * Math.PI * 2) / (r <= SEARCH ? 2.2 : 10)));
         for (let i = 0; i < n; i++) {
           const a = (i / n) * Math.PI * 2;
           const px = x + Math.cos(a) * r;
           const pz = z + Math.sin(a) * r;
+          if (region?.wetAt(px, pz)) continue; // [北台灣] 海、河、湖
           const ground = world.groundHeightAt(px, pz);
           const y = world.collision.topAt(px, pz, ground + 0.6, ground);
           if (world.collision.solidAt(px, pz, y + 0.65, y + 1.5)) continue; // 在建築裡面：四面都是牆，傳進去就出不來
+          if (world.region?.tunnels?.openAt(px, pz)) continue; // [北台灣隧道] 地下道的引道（車道）
           if (!motor.fits(px, y, pz, player.radius + 0.15, player.height)) continue;
           const spot = { x: px, y, z: pz };
-          if (world.roadArea && world.roadArea.depth(px, pz).depth > -0.4) {
+          if (onLane ? onLane(px, pz) : world.roadArea && world.roadArea.depth(px, pz).depth > -0.4) {
             onRoad ??= spot;
             continue;
           }
@@ -258,11 +272,35 @@ export class Teleporter {
     }
     game._leaveInterior();
     this._thirdPerson();
+    if (target.far) this._hold(0);
+    else this._land();
+    this._escaped = game.police?.jail.escape() ?? false; // [逃獄]
+    game.save.markDirty();
+  }
+
+  /** [北台灣] 目的地還在載入：玩家先停在那裡的地面上（畫面全部蓋住了），放好了再找站的地方 */
+  _hold(dt) {
+    const { game, target } = this;
+    const { region } = game.world;
+    const before = this._wait;
+    this._wait += dt;
+    if (dt > 0 && (region.settledAt(target.x, target.z) || this._wait > LOAD_WAIT)) {
+      const { gap } = target;
+      const spot = this.findSpot(target.x, target.z, { gap }) ?? this.findSpot(target.x, target.z, { gap, search: WIDE_SEARCH });
+      Object.assign(target, spot ?? { y: game.world.groundHeightAt(target.x, target.z) });
+      return this._land();
+    }
+    if (before < LOAD_NOTE && this._wait >= LOAD_NOTE) game.hud.showToast('那裡的地圖還在載入，再等一下…', 4000);
+    game._placePlayer({ x: target.x, y: game.world.groundHeightAt(target.x, target.z), z: target.z, yaw: this._yaw });
+  }
+
+  /** 在目的地站好 */
+  _land() {
+    const { game, target } = this;
+    this._landed = true;
     this._yaw = this._clearYaw(target, this._yaw);
     game._placePlayer({ x: target.x, y: target.y, z: target.z, yaw: this._yaw });
     this._place();
-    this._escaped = game.police?.jail.escape() ?? false; // [逃獄]
-    game.save.markDirty();
   }
 
   /** 抵達時鏡頭要看得到角色：從原本的方向開始，找背後沒有牆、柱子擋住的方向 */
@@ -385,6 +423,26 @@ export class Teleporter {
     if (this.phase === 'warp') return 0.35 + 0.65 * smoothstep(0, SWAP - 0.08, t);
     return 1 - smoothstep(0, 0.45, t);
   }
+}
+
+/** [北台灣] 信義區外面：回傳「(px, pz) 在不在車道上」（街道載入以後才有車道） */
+function laneTest(roads, x, z, reach = SEARCH + 10) {
+  const segs = [];
+  for (const lane of roads?.lanesNear?.(x, z, reach) ?? []) {
+    if (lane.ys || x < lane.minX - reach || x > lane.maxX + reach || z < lane.minZ - reach || z > lane.maxZ + reach) continue; // ys：高架的，不是地面的路
+    const { x: X, z: Z, count } = lane.line;
+    const half = lane.width / 2 + 0.4;
+    for (let k = 0; k + 1 < count; k++) segs.push(X[k], Z[k], X[k + 1] - X[k], Z[k + 1] - Z[k], half);
+  }
+  return (px, pz) => {
+    for (let k = 0; k < segs.length; k += 5) {
+      const dx = segs[k + 2];
+      const dz = segs[k + 3];
+      const t = clamp(((px - segs[k]) * dx + (pz - segs[k + 1]) * dz) / (dx * dx + dz * dz || 1), 0, 1);
+      if (Math.hypot(px - segs[k] - dx * t, pz - segs[k + 1] - dz * t) < segs[k + 4]) return true;
+    }
+    return false;
+  };
 }
 
 // ---------- 3D 特效 ----------

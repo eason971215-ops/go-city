@@ -46,7 +46,8 @@ const squeezed = (w) => Math.min(w, WALK_MIN);
 
 /** 這條路可不可以有路邊停車格：橋上、沒名字的出入口、快速道路、隧道裡不要 */
 function canPark(e) {
-  return e.length >= PARK_MIN_LENGTH && e.rank >= 1 && e.rank <= 4 && Boolean(e.name) && !e.road.bridge && !(e.road.layer > 0);
+  if (e.raised) return false; // [北台灣街道] 橋上
+  return e.length >= PARK_MIN_LENGTH && e.rank >= 1 && e.rank <= 4 && (e.road.park ?? Boolean(e.name)) && !e.road.bridge && !(e.road.layer > 0);
 }
 
 /**
@@ -109,7 +110,7 @@ class SegmentGrid {
  * edges：RoadGraph 剛切好的路段（還沒算路口形狀）；buildings：地圖上的建築。
  * 直接改 edge.half、edge.lanes（以及兩端的 half）。人行道寬度放在 e.walkWidth，停車格在 e.parkLeft、e.parkRight。回傳統計 { edges, upgraded, parking, area, ms }。
  */
-export function widenRoads(edges, buildings) {
+export function widenRoads(edges, buildings, { push = PUSH } = {}) {
   const start = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const footprints = new FootprintIndex(buildings);
   const walls = new SegmentGrid();
@@ -123,6 +124,7 @@ export function widenRoads(edges, buildings) {
   }
   const roads = new SegmentGrid();
   for (const e of edges) {
+    if (e.raised) continue; // [北台灣街道] 高架道路不佔地面的空間
     const { x, z, count } = e.line;
     for (let i = 0; i < count - 1; i++) {
       const dx = x[i + 1] - x[i];
@@ -147,6 +149,10 @@ export function widenRoads(edges, buildings) {
   const room = new Map(); // edge → { half 最寬的半寬, walk 人行道外緣最遠（離中線） }
   for (const e of edges) {
     const h0 = e.half;
+    if (e.raised) {
+      room.set(e, { half: h0, wall: h0 });
+      continue;
+    }
     const [walkLeft, walkRight] = walks.get(e);
     const s0 = Math.min(END_SKIP, e.length / 2);
     const s1 = Math.max(s0, e.length - END_SKIP);
@@ -188,7 +194,7 @@ export function widenRoads(edges, buildings) {
     roadSamples.sort((u, v) => u - v);
     if (roadSamples.length) byRoad = at(roadSamples, 0.05);
     const tight = at(byWall, 0.05);
-    const wall = Math.max(tight, Math.min(at(byWall, 0.35), tight + PUSH));
+    const wall = Math.max(tight, Math.min(at(byWall, 0.35), tight + push));
     room.set(e, { half: Math.max(h0, Math.min(wall, byRoad)), wall: tight });
   }
 

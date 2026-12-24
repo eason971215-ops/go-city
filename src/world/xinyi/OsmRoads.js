@@ -5,6 +5,7 @@ import { CROSSWALK_WIDTH, Polyline, lanesPerDirection, travelSpan, BAY_LENGTH } 
 import { PARK, RoadArea } from './RoadWidening.js';
 import { staticMesh } from '../../utils/meshes.js';
 import { createRandom } from '../../utils/random.js';
+import { WALK_CLEAR } from '../region/lowDecks.js';
 
 const REGION = 480; // 分區大小（公尺）：看不到的那一區整塊不畫
 export const CURB = 0.15; // 人行道高出路面多少
@@ -42,13 +43,14 @@ function hashString(text) {
 
 /** 依位置把幾何分到不同區塊（每區一個網格，看不到的區塊整塊略過） */
 class Regions {
-  constructor(factory) {
+  constructor(factory, size = REGION) {
     this.factory = factory;
+    this.size = size;
     this.map = new Map();
   }
 
   at(x, z) {
-    const key = `${Math.floor(x / REGION)},${Math.floor(z / REGION)}`;
+    const key = `${Math.floor(x / this.size)},${Math.floor(z / this.size)}`;
     let builder = this.map.get(key);
     if (!builder) {
       builder = this.factory();
@@ -146,21 +148,71 @@ function subtractIntervals(from, to, gaps) {
  *
  * 回傳：group（3D 物件）、surface（人行道平台）、lamps（路燈位置）、streetTrees（行道樹位置）、wetSurfaces
  */
-export function buildOsmRoads(graph, map, { textures, heightAt, footprints, seed }) {
-  const rand = createRandom(seed);
+export function buildOsmRoads(graph, map, { textures, heightAt, footprints, seed, low = null }) {
   const group = new Group();
   group.name = 'Roads';
-  const asphalt = new Regions(() => new DrapeBuilder(heightAt, { uvScale: 8 }));
-  const marks = new Regions(() => new DrapeBuilder(heightAt, { uvScale: 4, colors: true }));
-  const walks = new Regions(() => new DrapeBuilder(heightAt, { uvScale: 6, colors: true }));
-  const paths = new Regions(() => new DrapeBuilder(heightAt, { uvScale: 6, colors: true })); // [路寬] 步道：比馬路低一點，跨過馬路的地方被路面蓋住
-  const lawns = new Regions(() => new DrapeBuilder(heightAt, { uvScale: 5, colors: true }));
-  const paved = new Regions(() => new DrapeBuilder(heightAt, { uvScale: 8, colors: true }));
-  const plain = new Regions(() => new DrapeBuilder(heightAt, { uvScale: 6, colors: true }));
-  const waters = new Regions(() => new DrapeBuilder(heightAt, { uvScale: 12 }));
+  const { builders, surface, lamps, streetTrees, trimmed, sidewalkRuns } = layoutOsmRoads(graph, map, { heightAt, footprints, seed, low });
+  const material = createRoadMaterials(textures);
+  for (const [layer, name] of ROAD_LAYERS) builders[layer].addTo(group, material[layer], name);
+  // 下雨時這些地面會變暗、變亮滑（反射天空）
+  const wetSurfaces = [
+    { material: material.asphalt, wetRoughness: 0.28, wetShade: 0.6 },
+    { material: material.walks, wetRoughness: 0.42, wetShade: 0.72 },
+    { material: material.paths, wetRoughness: 0.42, wetShade: 0.72 },
+    { material: material.paved, wetRoughness: 0.3, wetShade: 0.62 },
+    { material: material.marks, wetRoughness: 0.35, wetShade: 0.8 },
+  ];
+  return { group, surface, lamps, streetTrees, wetSurfaces, nightMaterials: [material.marks], trimmed, sidewalkRuns };
+}
+
+/** 每一層的名字（畫的順序） */
+const ROAD_LAYERS = [['asphalt', 'Asphalt'], ['marks', 'Markings'], ['walks', 'Sidewalks'], ['paths', 'Paths'], ['lawns', 'Lawns'], ['paved', 'Parking'], ['plain', 'Dirt'], ['waters', 'Water']];
+
+/** 路面、標線、人行道…的材質（信義區和北台灣的街道共用同一種） */
+export function createRoadMaterials(textures) {
+  const marks = layerMaterial(6, { color: '#ffffff', roughness: 0.75, vertexColors: true, emissive: '#404040', emissiveIntensity: 0 });
+  // [夜間道路] 晚上標線有反光漆的感覺（日夜系統調 emissiveIntensity）：自發光乘上標線本身的顏色，白線白、黃線黃、紅線紅
+  marks.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n\ttotalEmissiveRadiance *= vColor.rgb;');
+  };
+  return {
+    asphalt: layerMaterial(4, { map: textures.asphalt, roughness: 0.93 }),
+    marks,
+    walks: layerMaterial(5, { map: textures.sidewalk, roughness: 0.88, vertexColors: true }),
+    paths: layerMaterial(3, { map: textures.sidewalk, roughness: 0.88, vertexColors: true }),
+    lawns: layerMaterial(2, { map: textures.grass, roughness: 0.95, vertexColors: true }),
+    paved: layerMaterial(1, { map: textures.asphalt, roughness: 0.9, vertexColors: true }),
+    plain: layerMaterial(1, { map: textures.terrainDetail, roughness: 0.95, vertexColors: true }),
+    waters: layerMaterial(3, { color: '#3e6f7e', roughness: 0.06, metalness: 0.15 }),
+  };
+}
+
+/**
+ * 算出道路、人行道、標線…的形狀（只有幾何，沒有材質和場景物件，背景執行緒也能用）。
+ * [北台灣街道] 一次算一格（1 公里）時：
+ *   own.edge(e)、own.junction(j)：這一段路、這個路口歸不歸這一格（不歸這一格的只登記人行道平台，給車道和行人路線判斷用）
+ *   own.bare(x, z)：這裡只畫路面，不鋪人行道、分隔島（北台灣的匝道伸進信義區的部分，兩旁是信義區自己的路）
+ *   low：離地不高的橋面（LowDecks），人行道不鋪進去；
+ *   regionSize：幾何多大分一區；uvWalk：人行道貼圖幾公尺重複一次；createBuilder：換成別種 DrapeBuilder
+ */
+export function layoutOsmRoads(graph, map, { heightAt, footprints, seed, own = null, low = null, regionSize = REGION, uvWalk = 6, createBuilder = (options) => new DrapeBuilder(heightAt, options) }) {
+  const rand = createRandom(seed);
+  const regions = (options) => new Regions(() => createBuilder(options), regionSize);
+  const asphalt = regions({ uvScale: 8 });
+  const marks = regions({ uvScale: 4, colors: true });
+  const walks = regions({ uvScale: uvWalk, colors: true });
+  const paths = regions({ uvScale: uvWalk, colors: true }); // [路寬] 步道：比馬路低一點，跨過馬路的地方被路面蓋住
+  const lawns = regions({ uvScale: 5, colors: true });
+  const paved = regions({ uvScale: 8, colors: true });
+  const plain = regions({ uvScale: uvWalk, colors: true });
+  const waters = regions({ uvScale: 12 });
   const layers = { lawn: lawns, paved, plain, water: waters };
   const surface = new SurfaceGrid(heightAt);
-  const roadArea = new RoadArea(graph.edges); // [路面] 查一個點有沒有在某條路的車道上
+  const ownEdge = own ? own.edge : () => true;
+  const ownJunction = own ? own.junction : () => true;
+  const ownQuads = own ? [] : null; // [北台灣街道] 這一格自己的人行道平台 { points, top }
+  const spare = own ? regions({ dry: true }) : null; // 不歸這一格的：只登記平台，不做幾何
+  const roadArea = new RoadArea(own ? graph.edges.filter((e) => !e.raised) : graph.edges); // [路面] 查一個點有沒有在某條路的車道上
   const trimmed = { corners: 0, cornersKept: 0, meters: 0, at: [] }; // [路面] 因為壓到別條路而沒做的轉角、人行道長度
   const sidewalkRuns = new Map(); // [路面] 每條路每一側真的做出來的人行道段 [[s0, s1], …]（key：edge.id * 2 + 右側 1）
   const lamps = [];
@@ -177,10 +229,12 @@ export function buildOsmRoads(graph, map, { textures, heightAt, footprints, seed
 
   // 2) 柏油路面：每一段路一條帶子；路口用凸包鋪滿（重疊的地方花紋完全對齊，看不出來）
   for (const e of graph.edges) {
+    if (e.raised || !ownEdge(e)) continue;
     const mid = e.line.at(e.length / 2, p);
     asphalt.at(mid.x, mid.z).ribbon(e.line, -e.half, e.half, Y.road);
   }
   for (const cluster of graph.clusters) {
+    if (own && (!ownJunction(cluster.lead) || cluster.junctions.some((j) => j.raised))) continue;
     const points = [];
     let maxHalf = 0;
     for (const j of cluster.junctions) for (const end of j.ends) maxHalf = Math.max(maxHalf, end.half);
@@ -241,8 +295,14 @@ export function buildOsmRoads(graph, map, { textures, heightAt, footprints, seed
   }
 
   // 3) 人行道、分隔島（高出路面，可以站上去）
-  const sink = (top) => (quad) => surface.add(quad, top);
+  const sink = (top, mine) => (quad) => {
+    surface.add(quad, top);
+    if (mine) ownQuads?.push({ points: quad, top });
+  };
   for (const e of graph.edges) {
+    if (e.raised) continue;
+    const mine = ownEdge(e);
+    if (!mine && !own.near(e)) continue;
     const tint = SIDEWALK_TINTS[hashString(e.name || `#${e.id}`) % SIDEWALK_TINTS.length];
     for (const side of ['left', 'right']) {
       const info = e[side];
@@ -261,8 +321,12 @@ export function buildOsmRoads(graph, map, { textures, heightAt, footprints, seed
         const line = e.line.slice(r0, r1);
         line.at(line.length / 2, p);
         if (info.kind === 'sidewalk') {
+          if (!mine) {
+            spare.at(p.x, p.z).ribbon(line, inner, outer, CURB, tint, sink(CURB, false));
+            continue;
+          }
           const b = walks.at(p.x, p.z);
-          b.ribbon(line, inner, outer, CURB, tint, sink(CURB));
+          b.ribbon(line, inner, outer, CURB, tint, sink(CURB, true));
           b.curb(line, inner, -0.05, CURB, -sign, tint);
           b.curb(line, outer, -0.05, CURB, sign, tint);
           endCap(b, line, 0, inner, outer, CURB, -1, tint);
@@ -270,7 +334,11 @@ export function buildOsmRoads(graph, map, { textures, heightAt, footprints, seed
           placeAlongSidewalk(e, side, line, r0, info.width);
         } else {
           const grassy = e.median >= 2.6;
-          (grassy ? lawns : walks).at(p.x, p.z).ribbon(line, inner, outer, MEDIAN_CURB, grassy ? [0.9, 0.95, 0.85] : [0.85, 0.85, 0.85], sink(MEDIAN_CURB));
+          if (!mine) {
+            spare.at(p.x, p.z).ribbon(line, inner, outer, MEDIAN_CURB, tint, sink(MEDIAN_CURB, false));
+            continue;
+          }
+          (grassy ? lawns : walks).at(p.x, p.z).ribbon(line, inner, outer, MEDIAN_CURB, grassy ? [0.9, 0.95, 0.85] : [0.85, 0.85, 0.85], sink(MEDIAN_CURB, true));
           const b = walks.at(p.x, p.z);
           b.curb(line, inner, -0.05, MEDIAN_CURB, -sign, [0.9, 0.88, 0.8]);
           endCap(b, line, 0, inner, outer, MEDIAN_CURB, -1, [0.9, 0.88, 0.8]);
@@ -304,7 +372,7 @@ export function buildOsmRoads(graph, map, { textures, heightAt, footprints, seed
       for (const f of [0.1, 0.5, 0.9]) {
         const off = (e.half + width * f) * sign;
         const hit = roadArea.depthFlat(p.x - p.tz * off, p.z + p.tx * off);
-        if (hit.depth > 0.15 && hit.e !== e) {
+        if ((hit.depth > 0.15 && hit.e !== e) || low?.covers(p.x - p.tz * off, p.z + p.tx * off, WALK_CLEAR) || own?.bare(p.x - p.tz * off, p.z + p.tx * off)) {
           blocked = true;
           break;
         }
@@ -329,7 +397,7 @@ export function buildOsmRoads(graph, map, { textures, heightAt, footprints, seed
       cx += x / poly.length;
       cz += z / poly.length;
     }
-    if (roadArea.depthFlat(cx, cz).depth > 0.15) return true;
+    if (roadArea.depthFlat(cx, cz).depth > 0.15 || low?.covers(cx, cz, WALK_CLEAR) || own?.bare(cx, cz)) return true;
     return poly.some(([x, z]) => roadArea.depthFlat(cx + (x - cx) * 0.8, cz + (z - cz) * 0.8).depth > 0.15);
   }
 
@@ -377,10 +445,15 @@ export function buildOsmRoads(graph, map, { textures, heightAt, footprints, seed
   // 路口轉角：兩條路的人行道之間補一塊（靠馬路那邊是圓弧路緣）
   for (const { j, e, poly, outerSide, arc, O } of corners) {
     trimmed.cornersKept++;
+    if (!ownJunction(j)) {
+      surface.add(poly, CURB);
+      continue;
+    }
     const tint = SIDEWALK_TINTS[hashString(e.edge.name || `#${e.edge.id}`) % SIDEWALK_TINTS.length];
     const b = walks.at(j.x, j.z);
     b.convexFan(poly, CURB, tint);
     surface.add(poly, CURB);
+    ownQuads?.push({ points: poly, top: CURB });
     // 外側的邊：朝外（離開路口）的牆面
     for (let i = 0; i < outerSide.length - 1; i++) {
       const a = outerSide[i];
@@ -409,10 +482,10 @@ export function buildOsmRoads(graph, map, { textures, heightAt, footprints, seed
 
   // 4) 標線、斑馬線、停止線
   for (const e of graph.edges) {
-    if (e.internal) continue;
+    if (e.internal || e.raised || !ownEdge(e)) continue;
     const mid = e.line.at(e.length / 2, p);
     const b = marks.at(mid.x, mid.z);
-    drawLaneMarkings(b, e);
+    drawLaneMarkings(b, e, own ? clearLine : null);
     for (const crossing of e.crosswalks) drawCrosswalk(b, e, crossing);
     for (const stop of e.stopLines) {
       const line = e.line.slice(stop.s - 0.22, stop.s + 0.22);
@@ -444,11 +517,13 @@ export function buildOsmRoads(graph, map, { textures, heightAt, footprints, seed
   // [夜間道路] 以前只有大條巷子有路燈，晚上小巷子一片黑；現在有名字的小巷子、單行道也裝，間隔密一點，
   // 路邊緊貼著牆就裝在牆上（只有燈頭）
   for (const e of graph.edges) {
-    if (e.internal || e.left || e.right || e.length < 16 || e.half < 1.75) continue;
+    if (e.internal || e.left || e.right || e.length < 16 || e.half < 1.75 || e.raised || !ownEdge(e)) continue;
     if (e.rank < 2 && !(e.rank === 1 && e.name)) continue;
+    const rural = e.road.town === false; // [北台灣街道] 鄉下、山上：大一點的路才有路燈，隔得比較遠
+    if (rural && e.rank < 3) continue;
     const s0 = graph.trim(e, true, 'right') + 5;
     const s1 = e.length - graph.trim(e, false, 'right') - 5;
-    const spacing = e.rank >= 3 ? 38 : 30;
+    const spacing = rural ? 75 : e.rank >= 3 ? 38 : 30;
     for (let s = s0 + rand.range(0, 10); s < s1; s += spacing) {
       if (!addLamp(e, s, e.half + 0.35, true) && !addLamp(e, s, -(e.half + 0.35), true)) addLamp(e, s, e.half + 0.05, true, true);
     }
@@ -458,38 +533,30 @@ export function buildOsmRoads(graph, map, { textures, heightAt, footprints, seed
   const trees = map.points.trees;
   for (let i = 0; i < trees.length; i += 2) streetTrees.push({ x: trees[i], z: trees[i + 1], mapped: true });
 
-  // ---------- 材質與網格 ----------
-  const asphaltMaterial = layerMaterial(4, { map: textures.asphalt, roughness: 0.93 });
-  const markMaterial = layerMaterial(6, { color: '#ffffff', roughness: 0.75, vertexColors: true, emissive: '#404040', emissiveIntensity: 0 });
-  // [夜間道路] 晚上標線有反光漆的感覺（日夜系統調 emissiveIntensity）：自發光乘上標線本身的顏色，白線白、黃線黃、紅線紅
-  markMaterial.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n\ttotalEmissiveRadiance *= vColor.rgb;');
-  };
-  const walkMaterial = layerMaterial(5, { map: textures.sidewalk, roughness: 0.88, vertexColors: true });
-  const pathMaterial = layerMaterial(3, { map: textures.sidewalk, roughness: 0.88, vertexColors: true });
-  const lawnMaterial = layerMaterial(2, { map: textures.grass, roughness: 0.95, vertexColors: true });
-  const pavedMaterial = layerMaterial(1, { map: textures.asphalt, roughness: 0.9, vertexColors: true });
-  const plainMaterial = layerMaterial(1, { map: textures.terrainDetail, roughness: 0.95, vertexColors: true });
-  const waterMaterial = layerMaterial(3, { color: '#3e6f7e', roughness: 0.06, metalness: 0.15 });
-  asphalt.addTo(group, asphaltMaterial, 'Asphalt');
-  marks.addTo(group, markMaterial, 'Markings');
-  walks.addTo(group, walkMaterial, 'Sidewalks');
-  paths.addTo(group, pathMaterial, 'Paths');
-  lawns.addTo(group, lawnMaterial, 'Lawns');
-  paved.addTo(group, pavedMaterial, 'Parking');
-  plain.addTo(group, plainMaterial, 'Dirt');
-  waters.addTo(group, waterMaterial, 'Water');
-  // 下雨時這些地面會變暗、變亮滑（反射天空）
-  const wetSurfaces = [
-    { material: asphaltMaterial, wetRoughness: 0.28, wetShade: 0.6 },
-    { material: walkMaterial, wetRoughness: 0.42, wetShade: 0.72 },
-    { material: pathMaterial, wetRoughness: 0.42, wetShade: 0.72 },
-    { material: pavedMaterial, wetRoughness: 0.3, wetShade: 0.62 },
-    { material: markMaterial, wetRoughness: 0.35, wetShade: 0.8 },
-  ];
-  return { group, surface, lamps, streetTrees, wetSurfaces, nightMaterials: [markMaterial], trimmed, sidewalkRuns };
+  return { builders: { asphalt, marks, walks, paths, lawns, paved, plain, waters }, surface, ownQuads, lamps, streetTrees, trimmed, sidewalkRuns, roadArea };
 
   // ---------- 小工具（用到外層的變數） ----------
+
+  /** [北台灣街道] 離中線 offset 的邊線、紅線畫到別條路的車道上的那幾段不畫（公車專用道和大馬路疊在一起時） */
+  function clearLine(e, offset, pieces) {
+    const out = [];
+    for (const [a, c] of pieces) {
+      let start = null;
+      for (let s = a; ; s += 1) {
+        const at = Math.min(s, c);
+        e.line.at(at, p);
+        const hit = roadArea.depthFlat(p.x - p.tz * offset, p.z + p.tx * offset);
+        const covered = hit.depth > 0.35 && hit.e !== e;
+        if (!covered && start === null) start = at;
+        if ((covered || at >= c) && start !== null) {
+          if (at - start > 1) out.push([start, at]);
+          start = null;
+        }
+        if (at >= c) break;
+      }
+    }
+    return out;
+  }
 
   /** 人行道上的路燈與行道樹 */
   function placeAlongSidewalk(e, side, line, s0, width) {
@@ -553,7 +620,7 @@ function endCap(builder, line, s, inner, outer, top, dir, color) {
 }
 
 /** 一段路的標線：中線（雙黃線／黃虛線）、車道線（白虛線）、路面邊線、紅線 */
-function drawLaneMarkings(b, e) {
+function drawLaneMarkings(b, e, clip = null) {
   const gaps = e.crosswalks.filter((c) => c.mid).map((c) => [c.s - CROSSWALK_WIDTH / 2 - 1.2, c.s + CROSSWALK_WIDTH / 2 + 1.2]);
   const pieces = subtractIntervals(e.markFrom, e.markTo, gaps);
   if (pieces.length === 0) return;
@@ -594,8 +661,8 @@ function drawLaneMarkings(b, e) {
   if ((e.rank >= 2 || (e.rank === 1 && e.name)) && e.half >= 2.8) {
     // [夜間道路] 有名字的小巷子也畫（晚上看得出路的邊界）
     // 路面邊線；有停車格的那一邊畫在停車格外面
-    if (!e.parkRight) solid(h - 0.5, h - 0.38, WHITE);
-    if (!e.parkLeft) solid(-h + 0.38, -h + 0.5, WHITE);
+    if (!e.parkRight) solid(h - 0.5, h - 0.38, WHITE, clip ? clip(e, h - 0.44, pieces) : pieces);
+    if (!e.parkLeft) solid(-h + 0.38, -h + 0.5, WHITE, clip ? clip(e, -h + 0.44, pieces) : pieces);
   }
   // [路寬] 路邊停車格：每一格自己畫成直的長方形（靠車道的長線＋前後的短線），不跟著路彎
   for (const run of e.bayRuns ?? []) {
@@ -617,6 +684,7 @@ function drawLaneMarkings(b, e) {
     if (!park && !(e.rank >= 3 && e[side]?.kind === 'sidewalk')) continue;
     let where = pieces;
     for (const run of e.bayRuns ?? []) if (run.side === side) where = where.flatMap(([a, c]) => subtractIntervals(a, c, [[run.from - 0.3, run.to + 0.3]]));
+    if (clip) where = clip(e, (h - 0.1) * (side === 'right' ? 1 : -1), where);
     if (side === 'right') solid(h - 0.16, h - 0.04, RED, where);
     else solid(-h + 0.04, -h + 0.16, RED, where);
   }

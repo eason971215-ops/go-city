@@ -26,6 +26,7 @@ const FEED_FPS = 15; // 即時鏡頭每秒畫幾張（畫面要多畫一次城�
 const FEED_WIDTH = 360; // 即時鏡頭最多借用畫面多寬（CSS 像素；照手機螢幕上的大小畫，不會糊）
 const ANIM_FPS = 30;
 const MAP_ZOOM = [0.6, 4]; // 手機地圖：每公尺幾個 CSS 像素
+const MAP_ZOOM_FAR = 0.004; // [北台灣] 可以縮小到看得到整個北台灣
 
 const APPS = [
   { id: 'jobs', name: '打工', glyph: '💼', bg: 'linear-gradient(150deg, #ffb347, #ff6a3d)' },
@@ -273,6 +274,7 @@ export class Phone {
       this._map.pick = null;
       this._map.dirty = true;
       this._fillMapBar();
+      this._regionMap()?.loadRoads().then(() => (this._map.dirty = true)); // [北台灣] 主要道路：第一次打開才下載
     }
     if (view === 'phone') this._showCallTab('contacts');
     if (view === 'casino') this.casino.fill(); // [娛樂場]
@@ -933,7 +935,7 @@ export class Phone {
       if (z === undefined) return;
       const m = this._map;
       if (z === '0') m.follow = true;
-      else m.zoom = Math.min(MAP_ZOOM[1], Math.max(MAP_ZOOM[0], m.zoom * (z === '1' ? 1.4 : 1 / 1.4)));
+      else m.zoom = Math.min(MAP_ZOOM[1], Math.max(this._minZoom(), m.zoom * (z === '1' ? 1.4 : 1 / 1.4)));
       m.dirty = true;
     });
     el.addEventListener('click', (event) => {
@@ -979,7 +981,7 @@ export class Phone {
       (event) => {
         event.preventDefault();
         const m = this._map;
-        m.zoom = Math.min(MAP_ZOOM[1], Math.max(MAP_ZOOM[0], m.zoom * (event.deltaY < 0 ? 1.15 : 1 / 1.15)));
+        m.zoom = Math.min(MAP_ZOOM[1], Math.max(this._minZoom(), m.zoom * (event.deltaY < 0 ? 1.15 : 1 / 1.15)));
         m.dirty = true;
       },
       { passive: false },
@@ -987,7 +989,18 @@ export class Phone {
     return el;
   }
 
+  /** [北台灣] 信義區外面的地圖；沒有就是 null */
+  _regionMap() {
+    const { region } = this.game.world;
+    return region?.ready ? region.map : null;
+  }
+
+  _minZoom() {
+    return this._regionMap() ? MAP_ZOOM_FAR : MAP_ZOOM[0];
+  }
+
   _mapBounds() {
+    if (this._regionMap()) return this.game.world.region.bounds;
     const img = this.game.minimap?.mapImage?.();
     return img ? { minX: img.x, minZ: img.z, maxX: img.x + img.width, maxZ: img.z + img.height } : null;
   }
@@ -1003,7 +1016,10 @@ export class Phone {
     const road = this.game.navigation.roadNameAt?.(x, z);
     const p = this.game._worldPosition();
     const d = Math.hypot(x - p.x, z - p.z);
-    this._map.pick = { x, z, name: road ? `${road}附近` : '地圖上選的位置' };
+    const { region } = this.game.world;
+    const place = region?.ready && !region.inCore(x, z) ? region.map.placeNear(x, z) : null; // [北台灣] 地名
+    const name = [place, road ? `${road}附近` : ''].filter(Boolean).join(' ');
+    this._map.pick = { x, z, name: name || '地圖上選的位置' };
     this.mapPick.querySelector('span').textContent = `${this._map.pick.name}・直線 ${formatDistance(d)}`;
     this.mapPick.hidden = false;
     this._map.dirty = true;
@@ -1082,6 +1098,12 @@ export class Phone {
     ctx.fillStyle = '#20242c';
     ctx.fillRect(0, 0, w, h);
     ctx.setTransform(k, 0, 0, k, w / 2 - m.cx * k, h / 2 - m.cz * k);
+    const region = this._regionMap(); // [北台灣] 信義區外面
+    if (region) {
+      const halfW = w / 2 / k;
+      const halfH = h / 2 / k;
+      region.draw(ctx, { minX: m.cx - halfW, minZ: m.cz - halfH, maxX: m.cx + halfW, maxZ: m.cz + halfH }, k);
+    }
     const img = game.minimap.mapImage?.();
     if (img) ctx.drawImage(img.image, img.x, img.z, img.width, img.height);
     const route = game.minimap.navRoute;
@@ -1094,6 +1116,10 @@ export class Phone {
       ctx.moveTo(route[0][0], route[0][1]);
       for (let i = 1; i < route.length; i++) ctx.lineTo(route[i][0], route[i][1]);
       ctx.stroke();
+    }
+    if (region) {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      region.drawLabels(ctx, (x) => w / dpr / 2 + (x - m.cx) * m.zoom, (z) => h / dpr / 2 + (z - m.cz) * m.zoom, m.zoom, w / dpr, h / dpr);
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     const sx = (x) => w / 2 + (x - m.cx) * k;
@@ -1301,7 +1327,7 @@ export class Phone {
       const m = this._map;
       m.timer -= dt;
       if (m.dirty || (m.timer <= 0)) {
-        m.timer = 0.1;
+        m.timer = m.zoom < 0.15 ? 0.6 : 0.1; // 縮得很小時要畫很多路，慢一點重畫
         m.dirty = false;
         this._drawMap();
       }

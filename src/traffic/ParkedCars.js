@@ -35,13 +35,46 @@ export class ParkedCars {
     this.cells = new Map();
     this.cars = []; // { car, bay }
     this._timer = 0;
-    for (const bay of graph.bays) {
-      bay.car ??= null;
-      if (!bayTaken(bay)) continue;
-      const key = `${Math.floor(bay.x / CELL)},${Math.floor(bay.z / CELL)}`;
-      if (!this.cells.has(key)) this.cells.set(key, []);
-      this.cells.get(key).push(bay);
+    this.tiles = new Map(); // [北台灣] 街道的格子 → 那一格的停車格
+    for (const bay of graph.bays) this._addBay(bay);
+  }
+
+  _addBay(bay) {
+    bay.car ??= null;
+    if (!bayTaken(bay)) return false;
+    const key = `${Math.floor(bay.x / CELL)},${Math.floor(bay.z / CELL)}`;
+    if (!this.cells.has(key)) this.cells.set(key, []);
+    this.cells.get(key).push(bay);
+    return true;
+  }
+
+  /** [北台灣] 信義區外面的停車格：跟著附近的街道載入、拆掉（被房子佔到的背景執行緒已經挑掉了） */
+  addTile(t) {
+    const { bays } = t.data;
+    const list = [];
+    for (let k = 0; k < bays.length; k += 3) {
+      const bay = { x: bays[k] + t.ox, z: bays[k + 1] + t.oz, yaw: bays[k + 2], car: null };
+      if (!this._addBay(bay)) continue;
+      list.push(bay);
+      // 上次來的時候停在這裡、還沒搬走的車
+      const item = this.cars.find((q) => q.bay.gone && Math.abs(q.bay.x - bay.x) < 0.1 && Math.abs(q.bay.z - bay.z) < 0.1);
+      if (item) {
+        item.bay = bay;
+        bay.car = item.car;
+      }
     }
+    this.tiles.set(t.key, list);
+  }
+
+  removeTile(t) {
+    for (const bay of this.tiles.get(t.key) ?? []) {
+      bay.gone = true;
+      const key = `${Math.floor(bay.x / CELL)},${Math.floor(bay.z / CELL)}`;
+      const cell = this.cells.get(key)?.filter((q) => q !== bay);
+      if (cell?.length) this.cells.set(key, cell);
+      else this.cells.delete(key);
+    }
+    this.tiles.delete(t.key);
   }
 
   /** 這台車現在停在這一格，由這裡管理 */
@@ -143,7 +176,7 @@ export class ParkedCars {
 /** 把車子停進這一格（換一種車漆，看起來像另一台車） */
 function parkIn(vehicles, car, bay, rand) {
   if (car.type !== 'taxi') vehicles.randomizeLook(car, rand);
-  car.place(bay.x, 0, bay.z, bay.yaw + rand.range(-0.02, 0.02));
+  car.place(bay.x, vehicles.startHeight(bay.x, bay.z), bay.z, bay.yaw + rand.range(-0.02, 0.02));
   car.followGround(vehicles.heightAt, 0, true);
   car.setHome();
   car.driven = false;

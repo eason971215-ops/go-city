@@ -22,8 +22,8 @@ const _color = new Color();
 
 let shared = null;
 
-/** 所有樹共用的模型與材質（只建立一次） */
-function getShared() {
+/** 所有樹共用的模型與材質（只建立一次；北台灣的街道 RegionStreets 也用同一個模型） */
+export function getShared() {
   if (shared) return shared;
 
   const trunk = new CylinderGeometry(0.13, 0.2, 3.0, 6);
@@ -54,7 +54,7 @@ function getShared() {
   return shared;
 }
 
-function foliageColor(kind, rand) {
+export function foliageColor(kind, rand) {
   if (kind === 'conifer') return _color.setHSL(rand.range(0.3, 0.38), rand.range(0.35, 0.5), rand.range(0.18, 0.26), SRGBColorSpace);
   return _color.setHSL(rand.range(0.22, 0.3), rand.range(0.45, 0.6), rand.range(0.26, 0.38), SRGBColorSpace);
 }
@@ -88,7 +88,8 @@ export function buildTrees(trees, { rand, collision = null, castShadow = true, n
 
       if (collision) {
         const r = 0.3 * tree.scale;
-        collision.addBox(tree.x - r, tree.y, tree.z - r, tree.x + r, tree.y + 2.6 * tree.scale, tree.z + r, 'tree');
+        tree.box = collision.addBox(tree.x - r, tree.y, tree.z - r, tree.x + r, tree.y + 2.6 * tree.scale, tree.z + r, 'tree');
+        tree.parts = [[crowns, i], [trunks, trunkIndex - 1]]; // [車流] 擋到車子的話要拿掉（removeProps.js）
       }
     });
 

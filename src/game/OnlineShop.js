@@ -199,6 +199,10 @@ export class OnlineShop {
       shops._pay(total, model.name); // 顯示「錢不夠」
       return 'keep';
     }
+    if (!g._readyAt(home)) {
+      shops._fail('你家在信義區外面，那裡的地圖還沒載入，靠近家的時候再買'); // [北台灣]
+      return 'keep';
+    }
     const spot = g._doorSpot(home);
     const { plan, reason } = garage.prepare(type, spot.x, spot.z);
     if (!plan) {
@@ -220,7 +224,8 @@ export class OnlineShop {
   _houseItems() {
     const g = this.game;
     const p = g._worldPosition();
-    const doors = (g.world.doors ?? []).filter((d) => d.use === 'home' && d.price > 0 && !g.life.ownsHome(d.id));
+    const near = [...(g.world.doors ?? []), ...(g.world.region?.doors?.loaded('home') ?? [])]; // [北台灣] 加上玩家附近、信義區外面的房子
+    const doors = [...new Set(near)].filter((d) => d.use === 'home' && d.price > 0 && !g.life.ownsHome(d.id));
     doors.sort((a, b) => Math.hypot(a.ax - p.x, a.az - p.z) - Math.hypot(b.ax - p.x, b.az - p.z));
     const list = doors.slice(0, HOUSE_LIST);
     if (!list.length) return [{ label: '附近沒有房子在賣', detail: '', note: '', disabled: true }];
@@ -253,7 +258,7 @@ export class OnlineShop {
   _buyHouse(door) {
     const g = this.game;
     if (!g.shops._pay(door.price, '買房子')) return 'keep';
-    g.life.addHome(door.id, door.price);
+    g.life.addHome(door.id, door.price, door);
     g.life.addStat('homes');
     g._refreshHomeMarkers();
     g.save.flush();
@@ -308,6 +313,8 @@ export class OnlineShop {
   /** 照路線開到 to：回傳外送員；找不到路回傳 null（呼叫的人直接處理） */
   _startCourier({ kind, car, from, to, entry = null, box = null, speed }) {
     const g = this.game;
+    const { region } = g.world;
+    if (region?.ready && !(region.inCore(from.x, from.z) && region.inCore(to.x, to.z))) return null; // [北台灣] 外送員的路線只有信義區：外面的家直接送到
     const route = g.navigation._router.route(from.x, from.z, to.x, to.z, true, { x: -Math.sin(from.yaw), z: -Math.cos(from.yaw) });
     if (!route || route.length < 2) return null;
     const path = this._offsetPath(route, CAR_TYPES[car.type]?.kind === 'scooter' ? 1.3 : 1.9);
@@ -631,7 +638,7 @@ export class OnlineShop {
     const g = this.game;
     const x = door.ax + door.nx * 1.0 + (door.tx ?? 0) * 0.9;
     const z = door.az + door.nz * 1.0 + (door.tz ?? 0) * 0.9;
-    const y = g.world.collision.topAt(x, z, door.y + 0.6, g.world.groundHeightAt(x, z));
+    const y = g._readyAt(door) ? g.world.collision.topAt(x, z, door.y + 0.6, g.world.groundHeightAt(x, z)) : door.y; // [北台灣] 那裡的地圖還沒載入：用門口的高度
     return { x, y, z };
   }
 

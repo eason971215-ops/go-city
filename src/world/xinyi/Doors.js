@@ -5,10 +5,9 @@ import { createRandom } from '../../utils/random.js';
 import { distanceToObb } from '../../physics/obb.js';
 import { ARCADE_DEPTH, ARCADE_HEIGHT } from './Streetscape.js';
 import { SIGN_USES, USES, buildingUse, homePrice, placeAddress, placeName } from '../../game/Places.js';
+import { doorWidth, findDoor, ringArea, roadIndex } from './doorSpot.js';
 
 const REGION = 480;
-const STEP_OUT = 0.9; // 站在門前多遠可以按 E 進去
-const BIG = new Set(['mall', 'bank', 'hotel', 'hospital', 'police', 'government', 'post', 'school', 'office', 'fire', 'cinema', 'car_dealer']);
 const HOME_DOORS = ['#6b3a2a', '#7a2f22', '#4a3b2f', '#3d4a3f', '#5b5f63', '#8a6a4a', '#6e2a26'];
 const FRAMES = ['#d8d4cc', '#b9b4aa', '#3b3b3d', '#8e8a82'];
 const SIGN_COLUMNS = 2;
@@ -61,56 +60,6 @@ function createSignAtlas() {
   return { texture, cells };
 }
 
-function polygonArea(ring) {
-  let area = 0;
-  const n = ring.length / 2;
-  for (let i = 0; i < n; i++) {
-    const j = (i + 1) % n;
-    area += ring[i * 2] * ring[j * 2 + 1] - ring[j * 2] * ring[i * 2 + 1];
-  }
-  return Math.abs(area) / 2;
-}
-
-/** 道路名稱的格子索引：找某一點最近的路名（門牌、分店名用） */
-function roadNameIndex(graph) {
-  const CELL = 24;
-  const grid = new Map();
-  for (const e of graph.edges) {
-    if (!e.name || e.internal) continue;
-    const { x, z, count } = e.line;
-    for (let i = 0; i < count - 1; i++) {
-      const length = Math.hypot(x[i + 1] - x[i], z[i + 1] - z[i]);
-      const steps = Math.max(1, Math.ceil(length / 6));
-      for (let k = 0; k <= steps; k++) {
-        const px = x[i] + ((x[i + 1] - x[i]) * k) / steps;
-        const pz = z[i] + ((z[i + 1] - z[i]) * k) / steps;
-        const key = Math.floor(px / CELL) * 100003 + Math.floor(pz / CELL);
-        if (!grid.has(key)) grid.set(key, []);
-        grid.get(key).push({ x: px, z: pz, half: e.half, name: e.name, edge: e });
-      }
-    }
-  }
-  return (px, pz, maxDistance = 40) => {
-    let best = null;
-    let bestD = maxDistance;
-    const r = Math.ceil(maxDistance / CELL);
-    const cx = Math.floor(px / CELL);
-    const cz = Math.floor(pz / CELL);
-    for (let ix = cx - r; ix <= cx + r; ix++) {
-      for (let iz = cz - r; iz <= cz + r; iz++) {
-        for (const p of grid.get(ix * 100003 + iz) ?? []) {
-          const d = Math.hypot(p.x - px, p.z - pz) - p.half;
-          if (d < bestD) {
-            bestD = d;
-            best = p;
-          }
-        }
-      }
-    }
-    return best ? { name: best.name, distance: Math.max(0, bestD), edge: best.edge } : null;
-  };
-}
-
 /** 圓柱（站著的人）會不會撞到碰撞方塊 */
 function blockedAt(collision, x, z, radius, y0, y1, out) {
   collision.query(x - radius, z - radius, x + radius, z + radius, out);
@@ -134,7 +83,7 @@ function blockedAt(collision, x, z, radius, y0, y1, out) {
  */
 export function buildDoors(map, { heightAt, surface, collision, footprints, graph, seed }) {
   const rand = createRandom(seed);
-  const nearestRoad = roadNameIndex(graph);
+  const nearestRoad = roadIndex(graph.edges);
   const atlas = createSignAtlas();
   const regions = new Map();
   const region = (x, z) => {
@@ -157,53 +106,22 @@ export function buildDoors(map, { heightAt, surface, collision, footprints, grap
     if (!use) continue;
     const ring = b.ring;
     const n = ring.length / 2;
-    const area = polygonArea(ring);
+    const area = ringArea(ring);
     if (area < 20 || n < 3) continue;
     const top = b._top;
     const kinds = b._kinds;
-    const wanted = use === 'home' ? 1.3 : BIG.has(use) || area > 900 ? 2.6 : 1.9;
-
-    let best = null;
-    for (let i = 0; i < n; i++) {
-      const j = (i + 1) % n;
-      const ax = ring[i * 2];
-      const az = ring[i * 2 + 1];
-      const dx = ring[j * 2] - ax;
-      const dz = ring[j * 2 + 1] - az;
-      const length = Math.hypot(dx, dz);
-      if (length < 2.2) continue;
-      const tx = dx / length;
-      const tz = dz / length;
-      const nx = -tz; // 外側法線
-      const nz = tx;
-      const kind = kinds?.[i] ?? 0;
-      const arcade = kind === 2;
-      const usable = arcade ? length - 2 * ARCADE_DEPTH : length;
-      const width = Math.min(wanted, usable - 0.6);
-      if (width < 1.1) continue;
-      const inset = arcade ? ARCADE_DEPTH : 0;
-      const px = ax + dx / 2 - nx * inset;
-      const pz = az + dz / 2 - nz * inset;
-      const qx = px + nx * STEP_OUT;
-      const qz = pz + nz * STEP_OUT;
-      // 門前要有空地：不在別棟建築裡（騎樓裡面算自己這棟）、再往外也不是別棟的牆
-      const here = footprints.buildingAt(qx, qz);
-      if (here && !(arcade && here === b)) continue;
-      const farX = qx + nx * 1.4;
-      const farZ = qz + nz * 1.4;
-      const far = footprints.buildingAt(farX, farZ);
-      if (far && far !== b) continue;
-      const walk = surface.topOffset(qx, qz);
-      const y = heightAt(qx, qz) + Math.max(0, walk);
-      if (y + 2.7 > top) continue;
-      if (y < b._lowest - 0.5) continue; // 門前的地比建築還低很多（陡坡）
-      if (blockedAt(collision, qx, qz, 0.3, y + 0.35, y + 1.7, boxes)) continue;
-      if (blockedAt(collision, px + nx * 0.35, pz + nz * 0.35, 0.25, y + 0.35, y + 1.7, boxes)) continue;
-      const road = nearestRoad(qx + nx * 2, qz + nz * 2, 30);
-      let score = Math.min(length, 14) + (walk >= 0 ? 20 : 0) + (kind ? 12 : 0) + (road ? 10 - Math.min(10, road.distance / 2) : 0);
-      if (best && score <= best.score) continue;
-      best = { score, i, px, pz, qx, qz, nx, nz, tx, tz, y, width, arcade, kind, road, length };
-    }
+    const best = findDoor(b, ring, {
+      kinds,
+      wanted: doorWidth(use, area),
+      top,
+      lowest: b._lowest,
+      arcadeDepth: ARCADE_DEPTH,
+      heightAt,
+      surface,
+      footprints,
+      blocked: (x, z, radius, y0, y1) => blockedAt(collision, x, z, radius, y0, y1, boxes),
+      nearestRoad,
+    });
     if (!best) {
       stats.skipped++;
       continue;
@@ -254,11 +172,11 @@ export function buildDoors(map, { heightAt, surface, collision, footprints, grap
     if (!r.doors.isEmpty) group.add(staticMesh(r.doors.build(), doorMaterial, { cast: false, receive: true, name: `Doors ${key}` }));
     if (!r.signs.isEmpty) group.add(staticMesh(r.signs.build(), signMaterial, { cast: false, receive: false, name: `DoorSigns ${key}` }));
   }
-  return { group, doors, index: new DoorIndex(doors), signMaterial, stats };
+  return { group, doors, index: new DoorIndex(doors), signMaterial, signCells: atlas.cells, stats };
 }
 
 /** 一扇門：門框、門板（玻璃門有中間的分隔與把手）、雨遮、招牌 */
-function addDoorMesh(r, door, rand, cells) {
+function addDoorMesh(r, door, rand, cells, signTint = null) {
   const { x, z, y, nx, nz, tx, tz, width: w, use } = door;
   const g = r.doors;
   const home = use === 'home';
@@ -323,10 +241,39 @@ function addDoorMesh(r, door, rand, cells) {
   const signY = y + h + 0.25;
   const maxTop = door.arcade ? y + ARCADE_HEIGHT - 0.15 : Infinity;
   if (signY + signH > maxTop) return;
-  const bg = rgb(info.sign[0]);
+  const bg = rgb(signTint ?? info.sign[0]);
   slab(0, signW + 0.08, signY - 0.04, signH + 0.08, 0.16, bg.map((c) => c * 0.7), false);
   face(r.signs, 0.165, signW, signY, signH, null, cell);
   if (!door.arcade) slab(0, w + 0.6, y + h + 0.06, 0.07, 0.55, rgb('#8f969c'));
+}
+
+const TINT = '#ff00ff'; // 每一扇可以換顏色的地方（門板、招牌的盒子）：先塗這個記號
+const MODEL_WIDTH = { home: 1.3, shop: 1.9, big: 2.6 };
+/** 門板有哪些顏色（線性空間） */
+export const LEAF_COLORS = HOME_DOORS.map(rgb);
+/** 招牌盒子的顏色 */
+export const signColor = (use) => rgb(USES[use].sign?.[0] ?? '#9aa4b2').map((c) => c * 0.7);
+
+/**
+ * [北台灣] 一扇門的模型（一整區幾百扇門用同一個模型一次畫，見 region/RegionDoors.js）：門口在原點、朝 +z。
+ * type：'home' 公寓大門、'shop' 店面、'big' 比較寬的。uv.x = 1 的地方乘上每一扇自己的顏色。
+ * sign：招牌那一面 { width, y, height, offset }（貼圖不一樣，另外畫）
+ */
+export function doorModel(type) {
+  const width = MODEL_WIDTH[type];
+  const g = new GeometryBuilder({ colors: true });
+  const signs = new GeometryBuilder();
+  const door = { x: 0, y: 0, z: 0, nx: 0, nz: 1, tx: 1, tz: 0, width, use: type === 'home' ? 'home' : 'store', arcade: false };
+  addDoorMesh({ doors: g, signs }, door, { pick: (list) => (list === HOME_DOORS ? TINT : list[0]) }, { store: { u0: 0, u1: 1, v0: 0, v1: 1 } }, TINT);
+  for (let k = 0; k < g.vertexCount; k++) {
+    const c = k * 3;
+    const own = g.colors[c + 1] === 0 && g.colors[c] > 0;
+    g.uvs[k * 2] = own ? 1 : 0;
+    // 門板、橫條紋：深淺留著；招牌的盒子：signColor 已經調暗了
+    if (own) g.colors[c] = g.colors[c + 1] = g.colors[c + 2] = type === 'home' ? g.colors[c] : 1;
+  }
+  const p = signs.positions;
+  return { geometry: g.build(), width, sign: p.length ? { width: p[3] - p[0], y: p[1], height: p[7] - p[1], offset: p[2] } : null };
 }
 
 /** 找最近的門（格子索引） */
@@ -335,11 +282,30 @@ export class DoorIndex {
     this.cellSize = cellSize;
     this.cells = new Map();
     this.byId = new Map();
+    this.add(doors);
+  }
+
+  add(doors) {
+    const size = this.cellSize;
     for (const door of doors) {
       this.byId.set(door.id, door);
-      const key = this._key(Math.floor(door.ax / cellSize), Math.floor(door.az / cellSize));
+      const key = this._key(Math.floor(door.ax / size), Math.floor(door.az / size));
       if (!this.cells.has(key)) this.cells.set(key, []);
       this.cells.get(key).push(door);
+    }
+  }
+
+  /** [北台灣] 走遠了，那一區的門拿掉 */
+  remove(doors) {
+    const size = this.cellSize;
+    for (const door of doors) {
+      if (this.byId.get(door.id) === door) this.byId.delete(door.id);
+      const key = this._key(Math.floor(door.ax / size), Math.floor(door.az / size));
+      const list = this.cells.get(key);
+      const at = list ? list.indexOf(door) : -1;
+      if (at < 0) continue;
+      if (list.length === 1) this.cells.delete(key);
+      else list.splice(at, 1);
     }
   }
 

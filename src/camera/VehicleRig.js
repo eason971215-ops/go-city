@@ -1,5 +1,6 @@
 import { Vector3 } from 'three';
 import { clamp, damp, dampAngle, smoothstep, wrapAngle } from '../utils/math.js';
+import { slopeDistance } from './slope.js';
 
 const IGNORE_FOR_CAMERA = new Set(['streetLight', 'tree', 'trafficLight']);
 const WALL_PADDING = 0.3;
@@ -116,9 +117,10 @@ export class VehicleRig {
 
     let allowed = this.collision.raycast(p.x, pivotY, p.z, backX, backY, backZ, wanted + WALL_PADDING, IGNORE_FOR_CAMERA) - WALL_PADDING;
     if (backY < -0.01) {
-      const groundY = this.groundHeightAt(p.x + backX * wanted, p.z + backZ * wanted, pivotY) + GROUND_PADDING;
+      const groundY = Math.min(p.y, this.groundHeightAt(p.x + backX * wanted, p.z + backZ * wanted, pivotY)) + GROUND_PADDING;
       allowed = Math.min(allowed, (pivotY - groundY) / -backY);
     }
+    allowed = Math.min(allowed, slopeDistance(this.groundHeightAt, p.x, pivotY, p.z, backX, backY, backZ, wanted, GROUND_PADDING));
     allowed = clamp(allowed, 1.2, wanted);
     if (this._distance === null || allowed < this._distance) this._distance = allowed;
     else this._distance = damp(this._distance, allowed, 3, dt);
@@ -126,7 +128,8 @@ export class VehicleRig {
     const d = this._distance;
     const rightX = Math.cos(yaw);
     const rightZ = -Math.sin(yaw);
-    this.camera.position.set(p.x + backX * d + rightX * shakeX, pivotY + backY * d + shakeY, p.z + backZ * d + rightZ * shakeX);
+    const low = this.groundHeightAt(p.x + backX * d, p.z + backZ * d, pivotY) + GROUND_PADDING; // 山坡：鏡頭抬到地面上
+    this.camera.position.set(p.x + backX * d + rightX * shakeX, Math.max(pivotY + backY * d, low) + shakeY, p.z + backZ * d + rightZ * shakeX);
     this.camera.rotation.set(pitch, yaw, 0);
   }
 

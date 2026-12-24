@@ -120,7 +120,7 @@ export class Weather {
   }
 
   /** running：遊戲進行中（暫停時天氣不會改變，但雨還是會下） */
-  update(dt, { camera, lights, running }) {
+  update(dt, { camera, lights, running, covered = false }) {
     const target = this._live ?? STATES[this.state]; // [即時天氣] 跟著台北天氣時不會自己變
     if (running && !this._live) {
       this.timer -= dt;
@@ -147,7 +147,7 @@ export class Weather {
 
     this.rainView.update(dt, {
       camera,
-      amount: this.rain,
+      amount: covered ? 0 : this.rain, // [北台灣隧道] 鏡頭在隧道裡面
       wind: this._wind,
       brightness: lerp(1, 0.4, lights) + this.flash * 0.8,
     });

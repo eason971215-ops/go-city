@@ -99,7 +99,7 @@ export class PoliceCars {
       const door = stations[pick.indexOf(car) % Math.max(1, stations.length)];
       const curb = door ? this._curbNear(door, car) : null;
       if (curb) {
-        car.place(curb.x, 0, curb.z, curb.yaw);
+        car.place(curb.x, game.vehicles.startHeight(curb.x, curb.z), curb.z, curb.yaw);
         car.followGround(game.vehicles.heightAt, 0, true);
         game.vehicles.refresh(car); // 停著（睡著）的車不會自己更新畫面上的位置
       }
@@ -224,7 +224,7 @@ export class PoliceCars {
     const spot = this._spawnSpot(playerPos, cop.car);
     if (!spot) return false;
     const car = cop.car;
-    car.place(spot.x, 0, spot.z, spot.yaw);
+    car.place(spot.x, this.game.vehicles.startHeight(spot.x, spot.z), spot.z, spot.yaw);
     car.followGround(this.game.vehicles.heightAt, 0, true);
     car.wake();
     car.driven = true;

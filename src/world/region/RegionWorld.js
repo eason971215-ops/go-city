@@ -20,17 +20,25 @@ import {
 } from 'three';
 import { FACADE_LAYOUT } from '../textures.js';
 import { RoofIndex } from '../roofIndex.js';
+import { RegionDoors } from './RegionDoors.js';
 import { RegionMap } from './RegionMap.js';
+import { RegionStreets } from './RegionStreets.js';
+import { RegionTunnels } from './RegionTunnels.js';
+import { RegionWoods } from './RegionWoods.js';
+import { freeAfterUpload, geometryOf } from './regionGeometry.js';
+import { SEA_LEVEL } from './regionHeights.js';
+import { fetchBytes } from './tileFormat.js';
 
 /**
  * [北台灣] 無縫的大地圖：信義區＋松山機場（core）照舊用原本做得很細的地圖，
  * 外面的台北、新北、基隆、桃園、新竹、宜蘭切成 1 公里一格，玩家附近的格子才載入（背景執行緒算頂點），走遠了拆掉。
  * 更遠的地方是整個北台灣的低解析度地形（每 300 公尺一點）和海面。
- * 資料：public/data/north（tools/north/ 產生）。地圖資料 © OpenStreetMap 貢獻者。
+ * 資料：public/data/north（tools/north/ 產生）。地圖資料 © OpenStreetMap 貢獻者；OpenStreetMap 沒有的房子：3D-GloBFP（CC BY 4.0）。
  *
  * 接到遊戲的地方：
  * - world.terrain.sampleHeight：信義區外面改成這裡的高度（所有系統的「地面高度」都會用到）
  * - world.collision：玩家附近的建築外牆、橋的欄杆和橋墩（方塊）＋橋面（可以開上去的路面）＋屋頂（可以站上去）
+ * - 隧道、地下道（RegionTunnels.js）：人、車在隧道裡面時，「地面高度」是隧道的路面
  * - 信義區的東西（地形、道路、樹…）只畫在信義區範圍裡面（clipping plane），外面交給這裡
  */
 const BAND = 150; // 和 regionWorker.js 一樣：信義區外圍 150 公尺慢慢接到信義區的地形
@@ -52,41 +60,16 @@ const METALNESS = { apartment: 0, office: 0.08, glass: 0.55, brick: 0 };
 
 const tileKey = (i, j) => (i + 500) * 1000 + (j + 500);
 
-async function fetchBytes(url) {
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`讀不到地圖資料（${response.status}）：${url}`);
-  let bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
-    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
-    bytes = new Uint8Array(await new Response(stream).arrayBuffer());
-  }
-  return bytes;
+/** 讀 manifest.json */
+export async function loadManifest(base) {
+  return JSON.parse(new TextDecoder().decode(await fetchBytes(`${base}manifest.json`)));
 }
 
-/** 上傳到顯示卡以後，記憶體裡的那一份就不要了（北台灣的格子很多，省下幾十 MB） */
-function freeAfterUpload() {
-  this.array = null;
-}
-
-function geometryOf(data) {
-  const g = new BufferGeometry();
-  g.setAttribute('position', new BufferAttribute(data.position, 3));
-  g.setAttribute('normal', new BufferAttribute(data.normal, 3));
-  g.setAttribute('uv', new BufferAttribute(data.uv, 2));
-  if (data.color) g.setAttribute('color', new BufferAttribute(data.color, 3));
-  g.setIndex(new BufferAttribute(data.index, 1));
-  g.computeBoundingBox();
-  g.computeBoundingSphere();
-  for (const a of Object.values(g.attributes)) a.onUpload(freeAfterUpload);
-  g.index.onUpload(freeAfterUpload);
-  return g;
-}
-
-/** 片段著色器：某個範圍裡面不畫（遠景地形、海面不要蓋到已經載入的格子、信義區） */
-function addMask(material, uniforms, key) {
+/** 片段著色器：某個範圍裡面不畫（遠景地形、海面不要蓋到已經載入的格子、信義區）；at：看哪個位置（裙邊看外面那一格） */
+function addMask(material, uniforms, key, at = '(modelMatrix * vec4(transformed, 1.0)).xyz', head = '') {
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
-    shader.vertexShader = `varying vec3 vRegionPos;\n${shader.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n  vRegionPos = (modelMatrix * vec4(transformed, 1.0)).xyz;')}`;
+    shader.vertexShader = `varying vec3 vRegionPos;\n${head}${shader.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>\n  vRegionPos = ${at};`)}`;
     shader.fragmentShader = `uniform sampler2D regionMask;\nuniform vec4 maskRect;\nuniform vec4 coreRect;\nvarying vec3 vRegionPos;\n${shader.fragmentShader.replace(
       'void main() {',
       `void main() {
@@ -99,9 +82,15 @@ function addMask(material, uniforms, key) {
 }
 
 export class RegionWorld {
-  constructor(world, { base, quality = 'high' } = {}) {
+  constructor(world, { base, quality = 'high', manifest = null } = {}) {
     this.world = world;
     this.base = base;
+    this.m = manifest; // World 已經先讀好的 manifest.json
+    this.quality = quality;
+    this.tunnels = null; // 隧道、地下道
+    this.streets = null; // 玩家附近細緻的街道（車道、人行道、紅綠燈）
+    this.woods = null; // 玩家附近的樹林
+    this.doors = null; // 每棟房子的大門（走進建築）
     this.loadRadius = quality === 'low' ? 1500 : 2400;
     this.textureSize = quality === 'low' ? 256 : 512; // 地面的圖（每格 1 公里）
     this.unloadRadius = this.loadRadius + 900;
@@ -123,7 +112,7 @@ export class RegionWorld {
   async init(report) {
     const world = this.world;
     await report?.(0.97, '讀取北台灣地圖（台北、新北、基隆、桃園、新竹、宜蘭）…');
-    const m = JSON.parse(new TextDecoder().decode(await fetchBytes(`${this.base}manifest.json`)));
+    const m = this.m ?? (await loadManifest(this.base));
     this.m = m;
     this.size = m.tile;
     this.grid = m.grid;
@@ -157,6 +146,7 @@ export class RegionWorld {
     await this._buildOverview(m);
     this._buildSea();
     this._makeMaterials();
+    this.tunnels = new RegionTunnels(this);
     world.root.add(this.group);
 
     // 背景執行緒
@@ -164,7 +154,7 @@ export class RegionWorld {
     this.worker.onmessage = (event) => this._onMessage(event.data);
     this.worker.onerror = (event) => console.warn('[北台灣] 背景執行緒錯誤', event.message);
     const { columns, rows, bayWidth } = this._facadeLayout();
-    this.worker.postMessage({
+    const init = {
       type: 'init',
       texture: this.textureSize,
       base: new URL(this.base, window.location.href).href,
@@ -177,11 +167,20 @@ export class RegionWorld {
       areaClasses: m.areaClasses,
       lineClasses: m.lineClasses,
       styles: m.styles,
+      uses: m.uses, // 房子的種類（便利商店、住宅、學校…）
       facade: { columns, rows, bayWidth },
       xinyi: { heights: terrain.heights, segments: terrain.segments, half: terrain.half, cell: terrain.cellSize },
-    });
-
+    };
+    this.worker.postMessage(init);
     this._attach();
+    if (m.street) {
+      this.streets = new RegionStreets(this, init, { file: m.street.file, quality: this.quality });
+      this.woods = new RegionWoods(this, this.streets, { quality: this.quality });
+      if (world.doorIndex && m.uses) {
+        this.doors = new RegionDoors(this, { uses: m.uses, quality: this.quality });
+        this.streets.listen(this.doors);
+      }
+    }
     this.ready = true;
   }
 
@@ -193,7 +192,7 @@ export class RegionWorld {
   _attach() {
     const world = this.world;
     const c = this.core;
-    world.terrain.sampleHeight = (x, z) => this.heightAt(x, z);
+    world.terrain.sampleHeight = (x, z, maxTop) => this.heightAt(x, z, maxTop);
     const inCore = (x, z) => x > c.minX && x < c.maxX && z > c.minZ && z < c.maxZ;
 
     // 信義區的地圖資料有一些路、樹伸到範圍外（OpenStreetMap 整條路一起下載）：那些地方的高度是舊的，改由這裡負責
@@ -217,7 +216,7 @@ export class RegionWorld {
     const collision = world.collision;
     const outside = collision.boxes.filter((b) => b.tag !== 'building' && !inCore((b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2));
     collision.removeBoxes(outside);
-    collision.surfaces = collision.surfaces.map((fn) => (fn.everywhere ? fn : (x, z, maxTop) => (inCore(x, z) ? fn(x, z, maxTop) : -Infinity)));
+    collision.surfaces = collision.surfaces.map((fn) => (fn.everywhere ? fn : (x, z, maxTop) => (inCore(x, z) && !this.tunnels.openAt(x, z) ? fn(x, z, maxTop) : -Infinity)));
     collision.addSurface((x, z, maxTop) => this.deckAt(x, z, maxTop));
     collision.addSurface((x, z, maxTop) => this.roofAt(x, z, maxTop));
     collision.addSolid((x, z, low, high) => this.solidAt(x, z, low, high));
@@ -346,17 +345,45 @@ export class RegionWorld {
     const g = new PlaneGeometry(60000, 60000, 1, 1);
     g.rotateX(-Math.PI / 2);
     const material = new MeshStandardMaterial({ color: '#2d5d78', roughness: 0.32, metalness: 0.15 });
-    addMask(material, { ...this.maskUniforms, regionMask: { value: blankMask() } }, 'region-sea');
+    this.seaMaterial = material.clone();
+    addMask(material, this.maskUniforms, 'region-sea'); // 已經載入的格子自己鋪海面（_addSea）
     this.sea = new Mesh(g, material);
     this.sea.name = 'RegionSea';
-    this.sea.position.y = -1.5;
+    this.sea.position.y = SEA_LEVEL;
     this.group.add(this.sea);
+  }
+
+  /** 載入的格子：只在地形比海面低的地方鋪海面（地下道的路面也比海面低，但是地形沒有） */
+  _addSea(group, rects) {
+    if (!rects?.length) return;
+    const n = rects.length / 4;
+    const position = new Float32Array(n * 12);
+    const normal = new Float32Array(n * 12);
+    const index = [];
+    for (let k = 0; k < n; k++) {
+      const [x0, z0, x1, z1] = rects.subarray(k * 4, k * 4 + 4);
+      position.set([x0, SEA_LEVEL, z0, x0, SEA_LEVEL, z1, x1, SEA_LEVEL, z1, x1, SEA_LEVEL, z0], k * 12);
+      for (let q = 0; q < 4; q++) normal[k * 12 + q * 3 + 1] = 1;
+      index.push(k * 4, k * 4 + 1, k * 4 + 2, k * 4, k * 4 + 2, k * 4 + 3);
+    }
+    const g = new BufferGeometry();
+    g.setAttribute('position', new BufferAttribute(position, 3));
+    g.setAttribute('normal', new BufferAttribute(normal, 3));
+    g.setIndex(index);
+    g.computeBoundingSphere();
+    const mesh = new Mesh(g, this.seaMaterial);
+    mesh.name = 'RegionTileSea';
+    mesh.matrixAutoUpdate = false;
+    group.add(mesh);
   }
 
   // ---------------------------------------------------------------------------
   // 每一格畫面：載入近的、拆掉遠的
-  update(x, z) {
+  update(x, z, y = 0) {
     if (!this.ready) return;
+    this.streets?.update(x, y, z);
+    this.woods?.update(x, y, z);
+    this.doors?.update(x, z);
     this.sea.position.x = Math.round(x / 1000) * 1000;
     this.sea.position.z = Math.round(z / 1000) * 1000;
     // 背景執行緒做好的格子：每一格畫面放一格進場景（上傳到顯示卡分散開來）
@@ -427,6 +454,53 @@ export class RegionWorld {
     group.position.set(msg.i * size, 0, msg.j * size);
     group.updateMatrix();
     group.matrixAutoUpdate = false;
+    const texture = msg.ground ? this._addGround(group, msg) : null; // 整格在信義區裡面的（只有高架道路）沒有地面
+    const add = (data, material, name, cast = false) => {
+      if (!data) return null;
+      const mesh = new Mesh(geometryOf(data), material);
+      mesh.name = name;
+      mesh.castShadow = cast;
+      mesh.receiveShadow = true;
+      mesh.matrixAutoUpdate = false;
+      group.add(mesh);
+      return mesh;
+    };
+    // 地面的路：玩家附近會換成細緻的街道（RegionStreets），那時候這兩個先不畫
+    const flat = [add(msg.roads, this.roadMaterial, 'RegionRoads'), add(msg.marks, this.markMaterial, 'RegionMarks')].filter(Boolean);
+    add(msg.deckRoads, this.roadMaterial, 'RegionDeckRoads');
+    add(msg.deckMarks, this.markMaterial, 'RegionDeckMarks');
+    add(msg.bridges, this.bridgeMaterial, 'RegionBridges', true);
+    add(msg.rails, this.railMaterial, 'RegionRails');
+    for (const [style, data] of Object.entries(msg.walls)) add(data, this.wallMaterials[style] ?? this.wallMaterials.apartment, `RegionWalls-${style}`, true);
+    add(msg.roofs, this.roofMaterial, 'RegionRoofs', true);
+    this.tunnels.add(key, t, msg, group);
+    if (msg.ground) this._addSea(group, msg.sea);
+    group.traverse((o) => o.updateMatrix());
+    this.group.add(group);
+
+    Object.assign(t, {
+      state: 'ready',
+      group,
+      flat,
+      texture,
+      heights: msg.heights,
+      colliders: msg.colliders,
+      boxes: null,
+      lines: msg.lines,
+      wet: msg.wet,
+      deckGrid: this._indexDecks(msg.decks, msg.i * size, msg.j * size),
+      buildings: msg.stats.buildings,
+    });
+    this._addRoofs(t, msg.roofData);
+    this.stats.loaded++;
+    this.stats.buildings += msg.stats.buildings;
+    this._setMask(t.i, t.j, 255);
+    this.streets?.baseReady(t);
+    this.world.onRegionTile?.(t); // 小地圖之類的可以聽
+  }
+
+  /** 地形的網格和地表的貼圖 */
+  _addGround(group, msg) {
     const texture = new Texture(msg.ground);
     texture.flipY = false;
     texture.colorSpace = SRGBColorSpace;
@@ -447,76 +521,61 @@ export class RegionWorld {
     ground.receiveShadow = true;
     ground.matrixAutoUpdate = false;
     group.add(ground);
-    // 邊緣往下的裙邊：和遠景地形接的地方不會看到縫
-    group.add(this._skirt(terrain.position, msg.grid, ground.material));
-    const add = (data, material, name, cast = false) => {
-      if (!data) return;
-      const mesh = new Mesh(geometryOf(data), material);
-      mesh.name = name;
-      mesh.castShadow = cast;
-      mesh.receiveShadow = true;
-      mesh.matrixAutoUpdate = false;
-      group.add(mesh);
-    };
-    add(msg.roads, this.roadMaterial, 'RegionRoads');
-    add(msg.marks, this.markMaterial, 'RegionMarks');
-    add(msg.bridges, this.bridgeMaterial, 'RegionBridges', true);
-    add(msg.rails, this.railMaterial, 'RegionRails');
-    for (const [style, data] of Object.entries(msg.walls)) add(data, this.wallMaterials[style] ?? this.wallMaterials.apartment, `RegionWalls-${style}`, true);
-    add(msg.roofs, this.roofMaterial, 'RegionRoofs', true);
-    group.traverse((o) => o.updateMatrix());
-    this.group.add(group);
-
-    Object.assign(t, {
-      state: 'ready',
-      group,
-      texture,
-      heights: msg.heights,
-      colliders: msg.colliders,
-      boxes: null,
-      lines: msg.lines,
-      deckGrid: this._indexDecks(msg.decks, msg.i * size, msg.j * size),
-      buildings: msg.stats.buildings,
-    });
-    this._addRoofs(t, msg.roofData);
-    this.stats.loaded++;
-    this.stats.buildings += msg.stats.buildings;
-    this._setMask(t.i, t.j, 255);
-    this.world.onRegionTile?.(t); // 小地圖之類的可以聽
+    // 邊緣的裙邊：和遠景地形接的地方不會看到縫
+    group.add(this._skirt(terrain.position, msg.grid, msg.i * this.size, msg.j * this.size));
+    return texture;
   }
 
-  _skirt(position, grid, material) {
+  /**
+   * 細的地形和遠景地形的高度不一樣：沿著這一格的邊立一片牆，從低的那一邊補到高的那一邊（顏色和遠景地形一樣）。
+   * 隔壁那一格載入以後就不畫（著色器看外面那一格載入了沒）
+   */
+  _skirt(position, grid, ox, oz) {
     const DROP = 25;
-    const pts = [];
-    const edge = [];
-    for (let g = 0; g < grid; g++) edge.push(g); // 上
-    for (let g = 1; g < grid; g++) edge.push(g * grid + grid - 1); // 右
-    for (let g = grid - 2; g >= 0; g--) edge.push((grid - 1) * grid + g); // 下
-    for (let g = grid - 2; g > 0; g--) edge.push(g * grid); // 左
-    edge.push(0);
+    const last = grid - 1;
     const pos = [];
-    const uv = [];
-    for (const k of edge) {
-      const x = position[k * 3];
-      const y = position[k * 3 + 1];
-      const z = position[k * 3 + 2];
-      pos.push(x, y, z, x, y - DROP, z);
-      const u = x / this.size;
-      const v = z / this.size;
-      uv.push(u, v, u, v);
-    }
+    const color = [];
+    const outside = [];
     const index = [];
-    for (let k = 0; k < edge.length - 1; k++) {
-      const a = k * 2;
-      index.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+    const normal = [];
+    const sides = [
+      [(g) => g, 0, -1],
+      [(g) => g * grid + last, 1, 0],
+      [(g) => last * grid + g, 0, 1],
+      [(g) => g * grid, -1, 0],
+    ];
+    const tint = new Color();
+    for (const [at, dx, dz] of sides) {
+      const base = pos.length / 3;
+      for (let g = 0; g < grid; g++) {
+        const k = at(g);
+        const x = position[k * 3];
+        const y = position[k * 3 + 1];
+        const z = position[k * 3 + 2];
+        const far = this._overviewSurface(ox + x, oz + z);
+        pos.push(x, Math.max(y, far + 0.5), z, x, Math.min(y, far) - DROP, z);
+        this._overviewColor(ox + x, oz + z, tint);
+        for (let q = 0; q < 2; q++) {
+          color.push(tint.r, tint.g, tint.b);
+          normal.push(0, 1, 0); // 和地面一樣亮
+          outside.push(ox + Math.min(this.size - 5, Math.max(5, x)) + dx * 20, oz + Math.min(this.size - 5, Math.max(5, z)) + dz * 20);
+        }
+        if (g === last) continue;
+        const a = base + g * 2;
+        index.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+      }
     }
     const g = new BufferGeometry();
     g.setAttribute('position', new Float32BufferAttribute(pos, 3));
-    g.setAttribute('uv', new Float32BufferAttribute(uv, 2));
+    g.setAttribute('normal', new Float32BufferAttribute(normal, 3));
+    g.setAttribute('color', new Float32BufferAttribute(color, 3));
+    g.setAttribute('outside', new Float32BufferAttribute(outside, 2));
     g.setIndex(index);
-    g.computeVertexNormals();
     g.computeBoundingSphere();
-    if (!this.skirtMaterial) this.skirtMaterial = new MeshStandardMaterial({ color: '#4f5a44', roughness: 1, side: DoubleSide });
+    if (!this.skirtMaterial) {
+      this.skirtMaterial = new MeshStandardMaterial({ vertexColors: true, roughness: 1, side: DoubleSide });
+      addMask(this.skirtMaterial, this.maskUniforms, 'region-skirt', 'vec3(outside.x, 0.0, outside.y)', 'attribute vec2 outside;\n');
+    }
     const mesh = new Mesh(g, this.skirtMaterial);
     mesh.name = 'RegionSkirt';
     mesh.matrixAutoUpdate = false;
@@ -526,15 +585,17 @@ export class RegionWorld {
   _unload(key, t) {
     this._removeBoxes(t);
     this._removeRoofs(t);
+    this.tunnels.remove(key);
     this.group.remove(t.group);
     t.group.traverse((o) => {
       if (o.isMesh) {
         o.geometry.dispose();
-        if (o.material !== this.skirtMaterial && o.material.map === t.texture) o.material.dispose();
+        if (t.texture && o.material !== this.skirtMaterial && o.material.map === t.texture) o.material.dispose();
       }
     });
-    t.texture.image?.close?.();
-    t.texture.dispose();
+    t.texture?.image?.close?.();
+    t.texture?.dispose();
+    this.streets?.baseGone(t);
     this.tiles.delete(key);
     this._setMask(t.i, t.j, 0);
     this.stats.loaded--;
@@ -571,7 +632,8 @@ export class RegionWorld {
       const oz = t.j * this.size;
       while (budget > 0 && job.k < c.length) {
         const k = job.k;
-        t.boxes.push(collision.addOrientedBox(c[k] + ox, c[k + 1] + oz, c[k + 2], c[k + 3], c[k + 4], c[k + 5], c[k + 6], 'building'));
+        const lid = c[k + 3] < 0; // 隧道的天花板（見 tunnelMesh.js 的 wallBox）
+        t.boxes.push(collision.addOrientedBox(c[k] + ox, c[k + 1] + oz, c[k + 2], Math.abs(c[k + 3]), c[k + 4], c[k + 5], c[k + 6], lid ? 'ceiling' : 'building'));
         job.k += 7;
         budget--;
       }
@@ -707,12 +769,24 @@ export class RegionWorld {
 
   // ---------------------------------------------------------------------------
   // 地面高度
+  /** 在信義區（＋松山機場）那張地圖裡面 */
+  inCore(x, z) {
+    const c = this.core;
+    return x > c.minX && x < c.maxX && z > c.minZ && z < c.maxZ;
+  }
+
   _coreDistance(x, z) {
     const c = this.core;
     return Math.hypot(Math.max(c.minX - x, 0, x - c.maxX), Math.max(c.minZ - z, 0, z - c.maxZ));
   }
 
-  heightAt(x, z) {
+  /** 「地面」的高度；maxTop：人、車能踏上去的最高高度（在隧道裡面時是隧道的路面，沒有給就是地面上） */
+  heightAt(x, z, maxTop) {
+    return this.tunnels.heightAt(x, z, maxTop, this.terrainAt(x, z));
+  }
+
+  /** 地形的高度（不管隧道） */
+  terrainAt(x, z) {
     const c = this.core;
     if (x > c.minX && x < c.maxX && z > c.minZ && z < c.maxZ) return this.xinyiHeight(x, z);
     const size = this.size;
@@ -739,6 +813,28 @@ export class RegionWorld {
     return this.overviewHeight(x, z);
   }
 
+  /** 遠景地形畫出來的高度（和 _buildOverview 的三角形一樣） */
+  _overviewSurface(x, z) {
+    const { cols, rows, x0, z0, cell, heights: h } = this.ov;
+    const fx = Math.min(cols - 1.001, Math.max(0, (x - x0) / cell));
+    const fz = Math.min(rows - 1.001, Math.max(0, (z - z0) / cell));
+    const k = Math.floor(fz) * cols + Math.floor(fx);
+    const tx = fx % 1;
+    const tz = fz % 1;
+    if (tx + tz <= 1) return h[k] + (h[k + 1] - h[k]) * tx + (h[k + cols] - h[k]) * tz;
+    const c = h[k + cols + 1];
+    return c + (h[k + cols] - c) * (1 - tx) + (h[k + 1] - c) * (1 - tz);
+  }
+
+  _overviewColor(x, z, out) {
+    const { cols, rows, x0, z0, cell, heights, classes } = this.ov;
+    const gx = Math.min(cols - 1, Math.max(0, Math.round((x - x0) / cell)));
+    const gz = Math.min(rows - 1, Math.max(0, Math.round((z - z0) / cell)));
+    const k = gz * cols + gx;
+    const cls = classes[k] === 0 && heights[k] > 15 ? 3 : classes[k];
+    return out.copy(OV_COLORS[cls] ?? OV_COLORS[0]);
+  }
+
   /** 遠景地形的高度（還沒載入的地方） */
   overviewHeight(x, z) {
     const ov = this.ov;
@@ -752,6 +848,46 @@ export class RegionWorld {
     const h = ov.heights;
     const k = iz * ov.cols + ix;
     return (h[k] * (1 - tx) + h[k + 1] * tx) * (1 - tz) + (h[k + ov.cols] * (1 - tx) + h[k + ov.cols + 1] * tx) * tz;
+  }
+
+  /** 在海上（遠景地形的分類；岸邊不一定準） */
+  isSea(x, z) {
+    const { cols, rows, x0, z0, cell, classes } = this.ov;
+    const gx = Math.min(cols - 2, Math.max(0, Math.floor((x - x0) / cell)));
+    const gz = Math.min(rows - 2, Math.max(0, Math.floor((z - z0) / cell)));
+    const k = gz * cols + gx;
+    return [k, k + 1, k + cols, k + cols + 1].every((q) => classes[q] === 1);
+  }
+
+  /** 信義區外面的這一點是水（海、河、湖）。還沒載入的格子不知道，回傳 false */
+  wetAt(x, z) {
+    if (this.inCore(x, z)) return false;
+    const { size } = this;
+    const i = Math.floor(x / size);
+    const j = Math.floor(z / size);
+    const t = this.tiles.get(tileKey(i, j));
+    if (!t?.heights) return !this.available.has(tileKey(i, j)); // 沒有檔案的格子整格都是海
+    if (this.terrainAt(x, z) < SEA_LEVEL + 0.6) return true;
+    if (!t.wet) return false;
+    const n = Math.round(Math.sqrt(t.wet.length));
+    return t.wet[Math.floor(((z - j * size) / size) * n) * n + Math.floor(((x - i * size) / size) * n)] === 1;
+  }
+
+  /** [傳送陣] (x, z) 附近的地形、建築的牆、街道都放好了，可以找地方站了 */
+  settledAt(x, z, margin = 90) {
+    const { size, streets } = this;
+    for (let i = Math.floor((x - margin) / size); i <= Math.floor((x + margin) / size); i++) {
+      for (let j = Math.floor((z - margin) / size); j <= Math.floor((z + margin) / size); j++) {
+        const key = tileKey(i, j);
+        if (!this.available.has(key)) continue; // 海，或整格在信義區裡面
+        const t = this.tiles.get(key);
+        if (t?.state === 'failed') continue;
+        if (t?.state !== 'ready' || !t.boxes || this.boxQueue.some((job) => job.t === t)) return false;
+        const street = streets?.tiles.get(key)?.state;
+        if (streets && street !== 'ready' && street !== 'failed') return false;
+      }
+    }
+    return true;
   }
 
   /** 某一點有沒有載入細節（給除錯、測試用） */
@@ -769,11 +905,3 @@ function rectDistance(x0, z0, size, x, z) {
   return Math.hypot(Math.max(x0 - x, 0, x - (x0 + size)), Math.max(z0 - z, 0, z - (z0 + size)));
 }
 
-let _blank = null;
-function blankMask() {
-  if (!_blank) {
-    _blank = new DataTexture(new Uint8Array([0]), 1, 1, RedFormat, UnsignedByteType);
-    _blank.needsUpdate = true;
-  }
-  return _blank;
-}

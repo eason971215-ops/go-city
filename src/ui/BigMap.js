@@ -68,7 +68,9 @@ export class BigMap {
     this.cz = 0;
     this.zoom = OPEN_ZOOM; // 每公尺幾個像素
     this._image = game.minimap.mapImage();
-    this._places = collectPlaces(game.world);
+    this._corePlaces = collectPlaces(game.world);
+    this._places = this._corePlaces; // [北台灣] 打開地圖時加上玩家附近、信義區外面的店（_refreshPlaces）
+    this._chipCounts = new Map(); // 分類 → 顯示有幾個的文字
     this._visible = new Set(GROUPS.filter((group) => group.show).map((group) => group.id));
     this._w = 1;
     this._h = 1;
@@ -77,7 +79,7 @@ export class BigMap {
     this._drawn = []; // 這次畫出來、可以點的標誌 { x, y, item }
     this._cells = new Map(); // 已經畫了標誌的位置（避免重疊）
     this._hover = null;
-    this._popup = null; // { item, preview, outside }
+    this._popup = null; // { item, preview, loading（北台灣的路網還在下載）, beyond（整個地圖外面） }
     this._press = null;
     this._held = new Set();
     this._dirty = false;
@@ -96,9 +98,11 @@ export class BigMap {
     const touch = document.getElementById('app')?.classList.contains('is-touch');
     this.el.help.textContent = touch ? TOUCH_HELP : HELP; // [手機觸控]
     if (this._legendOpen === undefined) this._setLegendOpen(readLegend() ?? !touch); // 第一次打開：手機預設收起來
+    this._refreshPlaces();
     this._resize();
     this._centerOnPlayer();
     this.game.world.region?.map.loadRoads().then(() => (this._dirty = true)); // [北台灣] 主要道路：第一次打開才下載
+    this.game.navigation.wide?.load(); // [北台灣] 導航用的路網也先下載
     this._closePopup();
     this._setHover(null);
     this._updateNav();
@@ -164,7 +168,9 @@ export class BigMap {
       if (!count) continue;
       const use = USES[group.uses.find((u) => USES[u]) ?? 'store'];
       const chip = button('', 'bigmap-chip', () => this._toggleGroup(group, chip));
-      chip.append(dot(use.color, use.icon || use.label[0]), span('', group.label), span('bigmap-chip-count', String(count)));
+      const number = span('bigmap-chip-count', String(count));
+      this._chipCounts.set(group.id, number);
+      chip.append(dot(use.color, use.icon || use.label[0]), span('', group.label), number);
       chip.classList.toggle('is-off', !this._visible.has(group.id));
       legendList.append(chip);
     }
@@ -349,6 +355,21 @@ export class BigMap {
     ctx.lineWidth = width / zoom;
     ctx.stroke();
     ctx.setLineDash([]);
+  }
+
+  /** [北台灣] 信義區外面的店：玩家附近載入好的才知道在哪裡 */
+  _refreshPlaces() {
+    const far = this.game.world.region?.doors;
+    if (!far) return;
+    const near = [];
+    for (const door of far.loaded()) {
+      const place = placeOf(door);
+      if (place) near.push(place);
+    }
+    this._places = near.length ? [...this._corePlaces, ...near].sort((a, b) => a.rank - b.rank) : this._corePlaces;
+    const counts = new Map();
+    for (const place of this._places) counts.set(place.group.id, (counts.get(place.group.id) ?? 0) + 1);
+    for (const [id, el] of this._chipCounts) el.textContent = String(counts.get(id) ?? 0);
   }
 
   /** 店家、醫院…：重要的先畫，太擠的就不畫（放大才看得到） */
@@ -628,9 +649,20 @@ export class BigMap {
   // ---------- 卡片（點標誌後） ----------
 
   _openPopup(item) {
-    const outside = item.kind === 'point' && !this._inside(item.x, item.z);
-    const preview = outside ? null : this.game.navigation.preview(item.tx ?? item.x, item.tz ?? item.z);
-    this._popup = { item, preview, outside };
+    const beyond = item.kind === 'point' && this._beyond(item.x, item.z);
+    const x = item.tx ?? item.x;
+    const z = item.tz ?? item.z;
+    const loading = beyond ? null : this.game.navigation.loadFor(x, z); // [北台灣] 導航的路網還在下載
+    this._popup = { item, preview: beyond || loading ? null : this.game.navigation.preview(x, z), loading: Boolean(loading), beyond };
+    loading?.then((ok) => {
+      if (this._popup?.item !== item) return;
+      if (item.kind === 'point') item.name = this._pointName(item.x, item.z);
+      if (ok) this._openPopup(item);
+      else {
+        this._popup.loading = false;
+        this._fillPopup();
+      }
+    });
     this._setHover(null);
     this._fillPopup();
     this.el.popup.hidden = false;
@@ -638,7 +670,7 @@ export class BigMap {
   }
 
   _fillPopup() {
-    const { item, preview, outside } = this._popup;
+    const { item, preview, loading, beyond } = this._popup;
     const { el, game } = this;
     el.popupDot.style.background = item.color;
     el.popupDot.style.color = inkFor(item.color);
@@ -649,7 +681,9 @@ export class BigMap {
     const straight = Math.hypot((item.tx ?? item.x) - p.x, (item.tz ?? item.z) - p.z);
     const lines = [];
     if (item.address) lines.push(div('', `地址：${item.address}`));
-    if (outside) lines.push(div('', '這裡在地圖範圍外面，沒辦法導航'));
+    if (beyond) lines.push(div('', '這裡在地圖範圍外面，沒辦法導航'));
+    else if (loading) lines.push(div('', `直線 ${formatDistance(straight)}。正在載入北台灣的道路…`)); // [北台灣]
+    else if (!preview && game.navigation.wide?.failed) lines.push(div('', `直線 ${formatDistance(straight)}。道路資料下載失敗，檢查網路後再點一次`)); // [北台灣]
     else if (preview) lines.push(div('', `沿著道路 ${formatDistance(preview.length)}（直線 ${formatDistance(straight)}）`));
     else lines.push(div('', '找不到可以到這裡的路線'));
     if (preview && !this._isTarget(item)) {
@@ -672,7 +706,7 @@ export class BigMap {
     el.auto.disabled = !preview;
     const jailed = Boolean(game.police?.jail.active); // [逃獄]
     el.warp.textContent = jailed ? '✦ 逃獄，傳送到這裡' : '✦ 傳送到這裡';
-    el.warp.hidden = !game.teleporter?.owned || outside; // [傳送陣] 有傳送陣才出現；找不到路線的地方也可以傳送
+    el.warp.hidden = !game.teleporter?.owned || beyond; // [傳送陣] 有傳送陣才出現；找不到路線的地方也可以傳送
   }
 
   _placePopup() {
@@ -750,7 +784,7 @@ export class BigMap {
   /** [傳送陣] 「傳送到這裡」：現在不能傳送就在卡片上說明原因，可以就關掉地圖開始傳送 */
   _teleport() {
     const popup = this._popup;
-    if (!popup || popup.outside) return;
+    if (!popup || popup.beyond) return;
     const { item } = popup;
     const { teleporter } = this.game;
     const why = teleporter.blocked();
@@ -760,7 +794,7 @@ export class BigMap {
     }
     const at = item.follow?.() ?? { x: item.tx ?? item.x, z: item.tz ?? item.z }; // 會動的東西（車子、別的玩家）：現在的位置
     this.close();
-    teleporter.start({ x: at.x, z: at.z, name: item.name });
+    teleporter.start({ x: at.x, z: at.z, name: item.name, gap: item.kind === 'player' ? 1.6 : 0 });
   }
 
   _cancelNav() {
@@ -973,13 +1007,26 @@ export class BigMap {
   _pointAt(x, y) {
     const wx = this.cx + (x - this._w / 2) / this.zoom;
     const wz = this.cz + (y - this._h / 2) / this.zoom;
-    const road = this._inside(wx, wz) ? this.game.navigation.roadNameAt(wx, wz) : null;
-    return { kind: 'point', key: `point:${Math.round(wx)}:${Math.round(wz)}`, x: wx, z: wz, name: road ? `${road}附近` : '地圖上的這個位置', type: '你選的地點', icon: '★', color: NAV_COLOR };
+    return { kind: 'point', key: `point:${Math.round(wx)}:${Math.round(wz)}`, x: wx, z: wz, name: this._pointName(wx, wz), type: '你選的地點', icon: '★', color: NAV_COLOR };
+  }
+
+  /** 點的地方叫什麼：附近的路名；[北台灣] 信義區外面再加上附近的地名 */
+  _pointName(x, z) {
+    const road = this.game.navigation.roadNameAt(x, z);
+    const place = this._inside(x, z) ? null : this.game.world.region?.map.placeNear(x, z);
+    const name = [place, road].filter(Boolean).join(' ');
+    return name ? `${name}附近` : '地圖上的這個位置';
   }
 
   _inside(x, z) {
     const { bounds } = this.game.world.layout;
     return x > bounds.minX - 30 && x < bounds.maxX + 30 && z > bounds.minZ - 30 && z < bounds.maxZ + 30;
+  }
+
+  /** 玩家到不了的地方（整個地圖的外面） */
+  _beyond(x, z) {
+    const { roamBounds: b } = this.game.world;
+    return b ? x < b.minX || x > b.maxX || z < b.minZ || z > b.maxZ : !this._inside(x, z);
   }
 
   _setHover(item, x = 0, y = 0) {
@@ -1038,30 +1085,41 @@ export class BigMap {
   }
 }
 
+const groupOf = {};
+GROUPS.forEach((group, rank) => group.uses.forEach((use, k) => (groupOf[use] = { group, rank: rank * 100 + k })));
+
+/** 一扇門在地圖上的標誌；住宅不畫（null） */
+function placeOf(door) {
+  const info = groupOf[door.use];
+  const use = USES[door.use];
+  if (!info || !use) return null;
+  return {
+    kind: 'place',
+    key: `door:${door.id}`,
+    x: door.x, // 標誌畫在門口
+    z: door.z,
+    tx: door.ax ?? door.x, // 導航到門口前面的人行道
+    tz: door.az ?? door.z,
+    get name() {
+      return door.name || use.label; // [北台灣] 外面的店名要查路名，用到才查
+    },
+    type: use.label,
+    get address() {
+      return door.address || '';
+    },
+    icon: use.icon || use.label[0],
+    color: use.color,
+    group: info.group,
+    rank: info.rank,
+  };
+}
+
 /** 真實地圖的地點：每個店家／醫院／銀行…的門口一個標誌，加上捷運出入口；重要的排前面 */
 function collectPlaces(world) {
-  const groupOf = {};
-  GROUPS.forEach((group, rank) => group.uses.forEach((use, k) => (groupOf[use] = { group, rank: rank * 100 + k })));
   const places = [];
   for (const door of world.doors ?? []) {
-    const info = groupOf[door.use];
-    const use = USES[door.use];
-    if (!info || !use) continue; // 住宅不畫
-    places.push({
-      kind: 'place',
-      key: `door:${door.id}`,
-      x: door.x, // 標誌畫在門口
-      z: door.z,
-      tx: door.ax ?? door.x, // 導航到門口前面的人行道
-      tz: door.az ?? door.z,
-      name: door.name || use.label,
-      type: use.label,
-      address: door.address || '',
-      icon: use.icon || use.label[0],
-      color: use.color,
-      group: info.group,
-      rank: info.rank,
-    });
+    const place = door.region ? null : placeOf(door);
+    if (place) places.push(place);
   }
   const subway = world.map?.points?.subway;
   const station = USES.station;
